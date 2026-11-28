@@ -233,8 +233,36 @@ def test_git_guard_checks_only_given_files_and_reports_exit_one(tmp_path):
     assert result.returncode == 1 and "--no-verify" in result.stderr
 
 
-def test_hook_installer_writes_a_working_pre_commit_and_respects_foreign_hooks(tmp_path):
+def test_git_hook_finds_program_via_workspace_config_and_never_passes_silently(tmp_path, monkeypatch, capsys):
+    import json
+
+    import project_tasks
+    from material_core import git_hook
+
+    code, content = tmp_path / "programm", tmp_path / "inhalt"
+    (code / git_hook.GUARD).parent.mkdir(parents=True)
+    (code / git_hook.GUARD).touch()
+    config = tmp_path / "config/material-ui/workspace.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({str(code): str(content)}), encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(git_hook, "PACKAGE", tmp_path / "kein-paket")
+    # Arbeitskopie unterhalb des Inhaltsordners, ausserhalb jedes Programmverzeichnisses.
+    outside = Path("/nirgendwo")
+    assert git_hook.find_code(outside / "unterricht") is None
+    config.write_text(json.dumps({str(code): str(outside)}), encoding="utf-8")
+    assert git_hook.find_code(outside / "unterricht") == code
+    assert git_hook.find_code(project_tasks.CODE_DIR / "unterricht") == project_tasks.CODE_DIR
+
+    monkeypatch.setattr(git_hook, "git", lambda *args: b"ab_x.qmd\0" if args[0] == "diff" else b"/nirgendwo/unterricht\n")
+    config.write_text("{}", encoding="utf-8")
+    assert git_hook.main() == 1 and "nicht gefunden" in capsys.readouterr().err
+
+
+def test_hook_installer_writes_a_working_pre_commit_and_respects_foreign_hooks(tmp_path, monkeypatch):
+    import json
     import subprocess
+    import sys
 
     import project_tasks
     from invoke import Context
@@ -245,6 +273,14 @@ def test_hook_installer_writes_a_working_pre_commit_and_respects_foreign_hooks(t
     project_tasks.konventionen_hook(context, pfad=str(repo))
     hook = repo / ".git/hooks/pre-commit"
     assert hook.stat().st_mode & 0o111
+    text = hook.read_text(encoding="utf-8")
+    for local in (str(Path.home()), str(project_tasks.CODE_DIR), sys.executable, str(tmp_path)):
+        assert local not in text
+    config = tmp_path / "config/material-ui/workspace.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({str(project_tasks.CODE_DIR): str(tmp_path)}), encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("MATERIAL_UI_PYTHON", sys.executable)
     (repo / "ab_x.qmd").write_text(BAD, encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "ab_x.qmd"], check=True)
     commit = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]

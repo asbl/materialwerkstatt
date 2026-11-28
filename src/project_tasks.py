@@ -1345,17 +1345,9 @@ def konventionen_hook(_ctx, pfad: str = "unterricht", entfernen: bool = False) -
         hook.unlink(missing_ok=True)
         print(f"Hook entfernt: {hook}")
         return
-    guard = CODE_DIR / "src" / "material_core" / "conventions_guard.py"
+    template = CODE_DIR / "src" / "material_core" / "git_hook.py"
     hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text(
-        "#!/bin/sh\n"
-        f"{HOOK_MARKER}\n"
-        "# Prueft nur die Dateien dieses Commits; Umgehen bewusst mit `git commit --no-verify`.\n"
-        'root="$(git rev-parse --show-toplevel)"\n'
-        "git diff --cached --name-only --diff-filter=ACMR -z \\\n"
-        f'  | xargs -0 -r python3 -I "{guard}" files --root "$root"\n',
-        encoding="utf-8",
-    )
+    hook.write_bytes(template.read_bytes())
     hook.chmod(0o755)
     print(f"Hook installiert: {hook}")
 
