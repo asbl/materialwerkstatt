@@ -2693,6 +2693,50 @@ pythonRunner: skulpt
         self.assertEqual(fixed_python["minorVersion"], 116)
         self.assertEqual(fixed_python["preloadedDependencies"][0]["minorVersion"], 110)
 
+    def test_code_question_sort_runtime_fix_patches_shared_and_runtime_libraries(self) -> None:
+        from course_sync.classes import H5PLibraryManager
+        from course_sync.classes.h5p_library_manager import (
+            CODE_QUESTION_SORT_RESPONSE_NEEDLE as buggy,
+            CODE_QUESTION_SORT_RESPONSE_REPLACEMENT as fixed,
+        )
+
+        runtime_dir = self.root / ".h5p-runtime"
+        runtime_libraries_dir = runtime_dir / "libraries"
+        shared_libraries_dir = self.root / "ressourcen" / "libraries"
+        script_paths = []
+        for root in (shared_libraries_dir, runtime_libraries_dir):
+            library_dir = root / "H5P.CodeQuestion-6.141"
+            script_path = library_dir / "dist" / "h5p-content-code-question.js"
+            script_path.parent.mkdir(parents=True)
+            script_path.write_text(f"prefix{buggy}suffix", encoding="utf-8")
+            script_paths.append(script_path)
+
+        manager = H5PLibraryManager(
+            workspace_lock=threading.RLock(),
+            runtime_dir=runtime_dir,
+            runtime_content_dir=runtime_dir / "content",
+            runtime_libraries_dir=runtime_libraries_dir,
+            runtime_downloads_dir=runtime_dir / "downloads",
+            shared_libraries_dir=shared_libraries_dir,
+            courses_dir=self.root / "kurse",
+            release_repo="repo",
+            release_tag="tag",
+            asset_prefixes={},
+            custom_short_names={},
+            ensure_directory=lambda path: path.mkdir(parents=True, exist_ok=True),
+            read_json=lambda path: json.loads(path.read_text(encoding="utf-8")),
+            read_json_or_default=lambda path, default: default if not path.exists() else json.loads(path.read_text(encoding="utf-8")),
+            write_json=lambda path, payload: path.write_text(json.dumps(payload), encoding="utf-8"),
+            fetch_json=lambda url: {},
+            download_file=lambda url, destination: None,
+        )
+
+        manager.ensure_code_question_sort_runtime_fix()
+        manager.ensure_code_question_sort_runtime_fix()
+
+        for script_path in script_paths:
+            self.assertEqual(script_path.read_text(encoding="utf-8"), f"prefix{fixed}suffix")
+
     def test_update_custom_libraries_from_github_downloads_latest_release_to_shared_and_runtime(self) -> None:
         from course_sync.classes import H5PLibraryManager
 

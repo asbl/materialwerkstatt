@@ -19,6 +19,14 @@ class H5PLibraryAssetSpec(TypedDict):
     releaseTag: str
 
 
+# H5P flattens content-type prototypes with jQuery.extend at runtime. The
+# non-enumerable ``currentSortOrder`` getter on H5P.CodeQuestion.prototype is
+# lost that way, so getResponse() throws on undefined.join() and checkAction()
+# aborts before evaluate(): "Antwort prüfen" shows no feedback for sortItems.
+CODE_QUESTION_SORT_RESPONSE_NEEDLE = 'e.isSortQuestion()?e.currentSortOrder.join("[,]")'
+CODE_QUESTION_SORT_RESPONSE_REPLACEMENT = 'e.isSortQuestion()?e.sortItemsMode.currentSortOrder.join("[,]")'
+
+
 class H5PLibraryManager:
     """Manages local H5P runtime libraries and their dependencies."""
 
@@ -230,6 +238,34 @@ class H5PLibraryManager:
             dependency_updates={"H5P.CodeQuestion": 110},
         )
 
+    def ensure_code_question_sort_runtime_fix(self) -> None:
+        """Repair xAPI response building for H5P.CodeQuestion sort questions.
+
+        H5P core replaces a content type's prototype with a jQuery.extend copy,
+        which drops non-enumerable getters defined via Object.defineProperty.
+        That includes ``currentSortOrder`` on H5P.CodeQuestion.prototype, so
+        ``getResponse()`` calls ``join`` on ``undefined``. The exception stops
+        ``checkAction()`` before ``evaluate()``; clicking "Antwort prüfen" then
+        shows neither feedback, score nor explanation. Reading the order from
+        ``sortItemsMode`` directly avoids the lost getter.
+
+        The patch is applied to the shared libraries (exported packages) and to
+        the runtime copies (preview player), and is safe to call repeatedly.
+        Newer library builds without the known expression are left untouched.
+        """
+        for root in (self._shared_libraries_dir, self._runtime_libraries_dir):
+            for library_dir in sorted(root.glob("H5P.CodeQuestion-*")):
+                script = library_dir / "dist" / "h5p-content-code-question.js"
+                if not script.is_file():
+                    continue
+                source = script.read_text(encoding="utf-8")
+                if CODE_QUESTION_SORT_RESPONSE_NEEDLE not in source:
+                    continue
+                script.write_text(
+                    source.replace(CODE_QUESTION_SORT_RESPONSE_NEEDLE, CODE_QUESTION_SORT_RESPONSE_REPLACEMENT, 1),
+                    encoding="utf-8",
+                )
+
     def _extract_library_root_from_archive_to(self, archive: ZipFile, library_root: str, destination_root: Path) -> Path:
         destination = destination_root / Path(library_root).name
         if destination.exists():
@@ -332,6 +368,7 @@ class H5PLibraryManager:
                     }
                 )
 
+            self.ensure_code_question_sort_runtime_fix()
             self.ensure_registered_local_libraries()
             return updated
 
@@ -394,6 +431,7 @@ class H5PLibraryManager:
                 raise RuntimeError(f"Im Export-Ordner '{export_dir}' wurden keine passenden H5P-Libraries gefunden.")
 
             updated.extend(self._install_missing_dependencies_from_local_export(export_dir, updated))
+            self.ensure_code_question_sort_runtime_fix()
             self.ensure_registered_local_libraries()
             return updated
 
@@ -825,6 +863,7 @@ class H5PLibraryManager:
 
             self.ensure_custom_h5p_libraries()
             self.ensure_python_question_multiple_choice_runtime_fix()
+            self.ensure_code_question_sort_runtime_fix()
             self.ensure_registered_local_libraries()
             self.ensure_h5p_math_display_registered()
 
