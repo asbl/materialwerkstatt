@@ -116,6 +116,13 @@ def test_deck_save_writes_scene_and_rejects_invalid_payloads(deck_root):
 
     assert client.post("/api/deck/save", json={"path": "unterricht/deck.excalidraw", "scene": "{nope"}).status_code == 400
     assert client.post("/api/deck/save", json={"path": "unterricht/deck.excalidraw", "scene": "{\"elements\": 5}"}).status_code == 400
+    # Eine Szene, die die Present-App nicht laden koennte, wird nicht gespeichert.
+    assert client.post("/api/deck/save", json={
+        "path": "unterricht/deck.excalidraw", "scene": json.dumps({"elements": [{"type": "frame"}]})
+    }).status_code == 400
+    assert client.post("/api/deck/save", json={
+        "path": "unterricht/deck.excalidraw", "scene": json.dumps({"elements": [{"id": "x"}], "files": []})
+    }).status_code == 400
     assert client.post("/api/deck/save", json={"path": "unterricht/deck.excalidraw"}).status_code == 400
     assert client.post("/api/deck/save", json={"path": "../draussen.excalidraw", "scene": scene}).status_code == 400
 

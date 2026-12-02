@@ -465,3 +465,125 @@ def test_slides_endpoint_reports_full_queue_as_conflict(material_root):
     assert response.status_code == 409
     assert response.json['error']['code'] == 'conflict'
     assert 'Auftragswarteschlange ist voll' in response.json['error']['message']
+
+
+def test_slide_author_id_stays_out_of_the_heading(material_root):
+    from excalideck.outline import parse_outline
+
+    source = material_root / 'slide.qmd'
+    source.write_text(set_template('## Einstieg {#einstieg}\n\nFrage\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    slide = parse_outline(source).slides[0]
+    # Die Kennung gehoert zur Folie, nicht in die Ueberschrift.
+    assert slide.title == 'Einstieg'
+    assert slide.slide_id == 'einstieg'
+
+
+def test_slide_rebuild_keeps_annotations_when_the_heading_is_renamed(material_root):
+    import json
+    from material_ui.slides import annotations_path
+
+    source = material_root / 'slide.qmd'
+    source.write_text(set_template('## Einstieg {#einstieg}\n\nFrage\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    slides = material_app.services().slides
+    deck, _ = slides.ensure(source)
+    old_frame = next(element['id'] for element in json.loads(deck.read_text(encoding='utf-8'))['elements']
+                     if element.get('type') == 'frame')
+    sidecar = annotations_path(deck)
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text(json.dumps({'type': 'excalidraw', 'elements': [
+        {'id': 'folien-notiz', 'type': 'freedraw', 'frameId': old_frame,
+         'customData': {'presenterAnnotation': True, 'annotationSlide': old_frame}}], 'files': {}}), encoding='utf-8')
+    # Titel korrigieren, Kennung behalten: die Anmerkungen der Stunde bleiben.
+    source.write_text(source.read_text(encoding='utf-8').replace('## Einstieg {#einstieg}', '## Ein neuer Einstieg {#einstieg}'))
+    _, _, warning = slides.rebuild(source)
+    assert warning is None
+    new_frame = next(element['id'] for element in json.loads(deck.read_text(encoding='utf-8'))['elements']
+                     if element.get('type') == 'frame')
+    assert new_frame != old_frame
+    carried = json.loads(sidecar.read_text(encoding='utf-8'))['elements']
+    assert carried[0]['frameId'] == new_frame
+    assert carried[0]['customData']['annotationSlide'] == new_frame
+
+
+def test_slide_rebuild_follows_slides_when_the_order_changes(material_root):
+    import json
+    from material_ui.slides import annotations_path
+
+    source = material_root / 'slide.qmd'
+    body = '## Erste {#erste}\n\nA\n\n## Zweite {#zweite}\n\nB\n'
+    source.write_text(set_template(body, 'src/quarto/templates/slide-template.typst', 'typst'))
+    slides = material_app.services().slides
+    deck, _ = slides.ensure(source)
+    erste = next(element['id'] for element in json.loads(deck.read_text(encoding='utf-8'))['elements']
+                 if element.get('type') == 'frame' and element.get('name') == 'Erste')
+    sidecar = annotations_path(deck)
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text(json.dumps({'type': 'excalidraw', 'elements': [
+        {'id': 'folien-notiz', 'type': 'freedraw', 'frameId': erste,
+         'customData': {'presenterAnnotation': True, 'annotationSlide': erste}}], 'files': {}}), encoding='utf-8')
+    # Folien tauschen die Plaetze: Die Anmerkung gehoert weiterhin zu "Erste",
+    # obwohl deren Rechteck jetzt an anderer Stelle liegt.
+    source.write_text(source.read_text(encoding='utf-8').replace(
+        body, '## Zweite {#zweite}\n\nB\n\n## Erste {#erste}\n\nA\n'))
+    _, _, warning = slides.rebuild(source)
+    assert warning is None
+    moved = next(element['id'] for element in json.loads(deck.read_text(encoding='utf-8'))['elements']
+                 if element.get('type') == 'frame' and element.get('name') == 'Erste')
+    carried = json.loads(sidecar.read_text(encoding='utf-8'))['elements']
+    assert carried[0]['frameId'] == moved
+    assert moved != erste
+
+
+def test_frame_mapping_pairs_older_decks_by_geometry():
+    from material_ui.slides import frame_mapping
+
+    def scene(frame_id, name, x=0):
+        return {'elements': [{'id': frame_id, 'type': 'frame', 'name': name,
+                              'x': x, 'y': 0, 'width': 1600, 'height': 900}]}
+
+    # Decks ohne Folienkennung: gleiche Lage und gleicher Titel passen zusammen.
+    assert frame_mapping(scene('alt', 'Einstieg'), scene('neu', 'Einstieg')) == {'alt': 'neu'}
+    # Alles andere bleibt ohne Zuordnung, damit nichts auf die falsche Folie wandert.
+    assert frame_mapping(scene('alt', 'Einstieg'), scene('neu', 'Ausstieg')) == {}
+    assert frame_mapping(scene('alt', 'Einstieg'), scene('neu', 'Einstieg', x=2000)) == {}
+
+
+def test_two_deck_locks_do_not_deadlock_in_opposite_order(tmp_path):
+    import threading
+    import time
+    from material_ui.slides import deck_locks
+
+    first, second = tmp_path / 'erstes.excalidraw', tmp_path / 'zweites.excalidraw'
+    barrier = threading.Barrier(2)
+
+    def work(pair):
+        barrier.wait(5)
+        with deck_locks(*pair):
+            # Ohne feste Reihenfolge warten beide Laeufe hier aufeinander.
+            time.sleep(0.05)
+
+    threads = [threading.Thread(target=work, args=(pair,))
+               for pair in ((first, second), (second, first))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert not any(thread.is_alive() for thread in threads)
+
+
+def test_deck_lock_entries_do_not_accumulate(tmp_path):
+    import gc
+    from material_ui import slides as module
+
+    deck = tmp_path / 'deck.excalidraw'
+
+    def use():
+        lock = module.deck_lock(deck)
+        with lock:
+            pass
+        del lock
+
+    use()
+    gc.collect()
+    # Der Eintrag gehoert zum laufenden Zugriff, nicht fuer immer zum Pfad.
+    assert deck.resolve() not in module._LOCKS

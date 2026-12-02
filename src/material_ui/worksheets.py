@@ -12,7 +12,7 @@ from material_core.state import shared_file
 from material_core.filesystem import atomic_write_text
 from material_ui.config import AppConfig
 from material_ui.errors import InvalidInput
-from material_ui.slides import deck_lock
+from material_ui.slides import deck_lock, deck_locks
 
 
 class WorksheetStore:
@@ -52,7 +52,7 @@ class WorksheetStore:
             legacy = self._safe(self.root / 'build' / 'artefakte' / source.relative_to(self.root) / target.name)
             marker = legacy.parent / '.besprechung-migriert'
             if legacy.is_file() and not marker.exists() and not target.exists():
-                with deck_lock(legacy), deck_lock(target):
+                with deck_locks(legacy, target):
                     if not target.exists():
                         # Copy the entire private directory, including history and annotations.
                         # Leave the original intact until normal build cleanup removes it.
@@ -118,9 +118,10 @@ class WorksheetStore:
             self._safe(new_dir)
             if new_dir.exists() and old_dir != new_dir:
                 raise FileExistsError('Am Ziel liegen bereits gespeicherte Besprechungen.')
+            deck_paths = []
             for deck in sorted(old_dir.rglob('*.excalidraw')) if old_dir.exists() else []:
-                locks.enter_context(deck_lock(deck))
-                locks.enter_context(deck_lock(new_dir / deck.relative_to(old_dir)))
+                deck_paths.extend((deck, new_dir / deck.relative_to(old_dir)))
+            locks.enter_context(deck_locks(*deck_paths))
             before = self.links()
 
             def replace(value):

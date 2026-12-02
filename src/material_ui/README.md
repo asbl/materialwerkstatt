@@ -174,6 +174,10 @@ Build-Ordner mit den eingebetteten Bildern nicht unbegrenzt wächst. Anmerkungen
 deren Folie es nicht mehr gibt, entfallen beim Neuaufbau: Der Folienauftrag meldet
 das als `annotation_warning`, und die Fassung davor liegt in der Sicherung.
 Konnten Anmerkungen gar nicht übertragen werden, bleiben sie unverändert liegen.
+Anmerkungen hängen an der Folie, nicht an ihrer Position: Jeder Frame trägt eine
+Kennung aus der Überschrift (`## Einstieg {#einstieg}`) oder ersatzweise aus dem
+Folientitel. Mit gesetzter Kennung überstehen Anmerkungen auch ein Umbenennen,
+ohne Kennung überstehen sie Textänderungen und eine geänderte Reihenfolge.
 „Slides“ prüft Quelle, Design und die Inhalte eingebundener Bilder: Ein aktuelles Deck bleibt einschließlich seiner
 Anmerkungen erhalten; ein fehlendes oder veraltetes Deck wird neu erzeugt.
 Die Prüfung verwendet einen Stempel unter `.material-source/` im Build-Ordner.

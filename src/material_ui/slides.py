@@ -6,8 +6,9 @@ import os
 import tempfile
 import threading
 import time
+import weakref
 from pathlib import Path
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 
 from excalideck.generator import generate_deck
 from excalideck.processes import process_scope
@@ -19,7 +20,10 @@ from material_core.filesystem import atomic_copy_file, atomic_write_text
 from material_ui.jobs import ResourceJobQueue
 
 _LOCKS_GUARD = threading.Lock()
-_LOCKS: dict[Path, threading.RLock] = {}
+# Schwache Referenzen: Der Eintrag verschwindet, sobald kein Lauf mehr auf dem
+# Deck arbeitet. Ein Halten ueber die Laufzeit hinaus wuerde je Deck einen
+# Eintrag fuer immer behalten.
+_LOCKS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 
 # Sicherungen je Deck: die Juengsten bleiben als Rueckfall erhalten, aeltere
 # wuerden den Build-Ordner mit eingebetteten Bildern unbegrenzt wachsen lassen.
@@ -27,8 +31,27 @@ BACKUP_LIMIT = 10
 
 
 def deck_lock(deck: Path):
+    key = deck.resolve()
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(deck.resolve(), threading.RLock())
+        lock = _LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def deck_locks(*decks: Path):
+    """Mehrere Deck-Locks in stabiler Reihenfolge nehmen.
+
+    Zwei Deck-Locks in beliebiger Reihenfolge koennen sich mit einem zweiten
+    Lauf verklemmen, der dieselben Decks in anderer Reihenfolge nimmt. Sortiert
+    nach Pfad ist die Ordnung fuer alle Aufrufer gleich.
+    """
+    with ExitStack() as stack:
+        for deck in sorted({deck.resolve() for deck in decks}):
+            stack.enter_context(deck_lock(deck))
+        yield
 
 
 def annotations_path(deck: Path) -> Path:
@@ -58,22 +81,55 @@ def _reading_frames(scene) -> list:
     return sorted(frames, key=lambda element: (element.get('y') or 0, element.get('x') or 0))
 
 
+def _frame_key(frame) -> str | None:
+    """Folienkennung eines Frames, falls der Build eine vergeben hat."""
+    custom = frame.get('customData')
+    key = custom.get('slideKey') if isinstance(custom, dict) else None
+    return key if isinstance(key, str) and key else None
+
+
+def _by_frame_key(frames) -> dict:
+    """Frames mit eindeutiger Folienkennung; doppelte Kennungen bleiben aussen vor.
+
+    Doppelte entstehen etwa beim Duplizieren einer Folie in der Present-App:
+    Sie werden nicht gepaart, damit keine Anmerkung auf die falsche Folie wandert.
+    """
+    keyed = [(key, frame) for key, frame in ((_frame_key(frame), frame) for frame in frames) if key]
+    counts: dict[str, int] = {}
+    for key, _ in keyed:
+        counts[key] = counts.get(key, 0) + 1
+    return {key: frame for key, frame in keyed if counts[key] == 1}
+
+
 def frame_mapping(old_scene, new_scene) -> dict:
     """Frame-IDs der alten auf die neue Deck-Fassung abbilden.
 
     Der Folienbau vergibt bei jedem Durchlauf neue Element-IDs; Anmerkungen
-    haengen an Folien, nicht an IDs. Frames gelten als gleiche Folie, wenn
-    Rechteck und Titel uebereinstimmen: Umbenannte, verschobene, entfernte
-    oder neu eingefuegte Folien bleiben bewusst ohne Abbildung, damit nie
-    still eine Anmerkung auf die falsche Folie wandert.
+    haengen an Folien, nicht an IDs. Zugeordnet wird ueber die stabile
+    Folienkennung (`customData.slideKey`): Sie stammt aus der Autoren-ID
+    `{#…}` der Ueberschrift oder aus dem Folientitel und ueberlebt damit eine
+    geaenderte Reihenfolge, mit gesetzter ID auch das Umbenennen.
+
+    Decks ohne Kennung (aeltere Fassungen) werden wie bisher ueber Rechteck und
+    Titel gepaart. Ohne Abbildung bleibt eine Folie bewusst ohne Zuordnung,
+    damit nie still eine Anmerkung auf die falsche Folie wandert.
     """
+    old_frames = _reading_frames(old_scene)
+    new_frames = _reading_frames(new_scene)
+    old_by_key = _by_frame_key(old_frames)
+    new_by_key = _by_frame_key(new_frames)
+    mapping = {old_by_key[key]['id']: new_by_key[key]['id']
+               for key in old_by_key.keys() & new_by_key.keys()}
+    paired_old, paired_new = set(mapping), set(mapping.values())
+
     def rect_key(frame):
         return (round(frame.get('x') or 0, 1), round(frame.get('y') or 0, 1),
                 round(frame.get('width') or 0, 1), round(frame.get('height') or 0, 1))
 
-    mapping = {}
-    old_by_rect = {rect_key(frame): frame for frame in _reading_frames(old_scene)}
-    for frame in _reading_frames(new_scene):
+    old_by_rect = {rect_key(frame): frame for frame in old_frames if frame['id'] not in paired_old}
+    for frame in new_frames:
+        if frame['id'] in paired_new:
+            continue
         old = old_by_rect.get(rect_key(frame))
         if old is not None and old.get('name') == frame.get('name'):
             mapping[old['id']] = frame['id']

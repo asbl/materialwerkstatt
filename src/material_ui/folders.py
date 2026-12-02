@@ -11,7 +11,7 @@ from werkzeug.exceptions import NotFound
 from material_core.builds import OUTPUT_ARTIFACT_DIR, OUTPUT_ROOT
 from material_core.filesystem import atomic_write_bytes, atomic_write_text
 from material_ui.errors import InvalidInput
-from material_ui.slides import deck_lock
+from material_ui.slides import deck_locks
 from material_ui.units import UnitService
 
 
@@ -113,10 +113,13 @@ class FolderService:
             decks = list(source.rglob('*.excalidraw'))
             if artifact_tree is not None:
                 decks.extend(artifact_tree.rglob('*.excalidraw'))
+            deck_paths = []
             for deck in sorted(decks):
-                destination = (target / deck.relative_to(source)) if deck.is_relative_to(source) else new_artifacts / deck.relative_to(old_artifacts)
-                locks.enter_context(deck_lock(deck))
-                locks.enter_context(deck_lock(destination))
+                deck_paths.append(deck)
+                deck_paths.append((target / deck.relative_to(source)) if deck.is_relative_to(source) else new_artifacts / deck.relative_to(old_artifacts))
+            # Quell- und Zielseite in stabiler Reihenfolge nehmen, damit zwei
+            # gleichzeitige Umbenennungen sich nicht verklemmen.
+            locks.enter_context(deck_locks(*deck_paths))
             with self.repository.lock:
                 self.source_folder(value)
                 if not source.is_dir():

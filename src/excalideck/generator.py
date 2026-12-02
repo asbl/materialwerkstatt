@@ -801,6 +801,43 @@ def _build_scene(outline: DeckOutline, scene, base_dir: Path):
         x_offset += SLIDE_PITCH
 
 
+def _slide_key(title: str) -> str:
+    """Stabile Kennung aus dem Folientitel, solange keine `{#id}` gesetzt ist."""
+    slug = re.sub(r'[^0-9a-zäöüß]+', '-', title.strip().lower()).strip('-')
+    return slug or 'folie'
+
+
+def _slide_keys(slides) -> list[str]:
+    """Folienkennungen in Deckreihenfolge; gleiche Titel werden durchnummeriert."""
+    counts: dict[str, int] = {}
+    keys = []
+    for slide in slides:
+        base = slide.slide_id or _slide_key(slide.title)
+        counts[base] = counts.get(base, 0) + 1
+        keys.append(base if counts[base] == 1 else f'{base}#{counts[base]}')
+    return keys
+
+
+def _mark_slide_keys(output: Path, keys: list[str]) -> None:
+    """Frames mit ihrer Folienkennung versehen.
+
+    Excaligen kennt keine customData. Die Kennung wird deshalb nach dem
+    Speichern an den Frames in Dokumentreihenfolge ergaenzt. Passt die Anzahl
+    nicht, bleibt das Deck ohne Kennungen; die Zuordnung faellt dann auf
+    Rechteck und Titel zurueck, statt Kennungen zu raten.
+    """
+    data = json.loads(output.read_text(encoding='utf-8'))
+    frames = [element for element in data.get('elements', [])
+              if isinstance(element, dict) and element.get('type') == 'frame']
+    if len(frames) != len(keys):
+        warnings.warn(f'Folienkennungen nicht zugeordnet: {len(frames)} Frames, {len(keys)} Folien.')
+        return
+    for frame, key in zip(frames, keys):
+        custom = frame.get('customData')
+        frame['customData'] = {**(custom if isinstance(custom, dict) else {}), 'slideKey': key}
+    output.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+
+
 def generate_deck(
     outline_path: Path,
     *,
@@ -823,4 +860,5 @@ def generate_deck(
     _build_scene(outline, scene, outline_path.parent)
     output.parent.mkdir(parents=True, exist_ok=True)
     scene.save(str(output))
+    _mark_slide_keys(output, _slide_keys(outline.slides))
     return output
