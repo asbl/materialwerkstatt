@@ -103,7 +103,7 @@ def test_explicit_design_rebuild_backs_up_annotations(tmp_path):
     assert service.ensure(source) == (deck, False)
     assert deck.read_bytes() == previous
     write_outline(source, "fussball")
-    rebuilt, backup = service.rebuild(source)
+    rebuilt, backup, _ = service.rebuild(source)
     assert backup.read_bytes() == previous
     assert rebuilt.read_bytes() != previous
     updated = rebuilt.read_bytes()

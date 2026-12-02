@@ -169,6 +169,11 @@ Dateistand erscheint als Konflikt. Auto-Render nach dem Speichern lädt nicht
 neu. Vorhandene Decks werden einschließlich ihrer Anmerkungen unter einem
 eindeutigen Sicherungsnamen aufbewahrt. Separate Anmerkungen werden in
 `.material-annotations/<Sicherungsname>` mitgesichert und vom neuen Deck entfernt.
+Je Deck bleiben die zehn jüngsten Sicherungen erhalten; ältere entfallen, damit der
+Build-Ordner mit den eingebetteten Bildern nicht unbegrenzt wächst. Anmerkungen,
+deren Folie es nicht mehr gibt, entfallen beim Neuaufbau: Der Folienauftrag meldet
+das als `annotation_warning`, und die Fassung davor liegt in der Sicherung.
+Konnten Anmerkungen gar nicht übertragen werden, bleiben sie unverändert liegen.
 „Slides“ prüft Quelle, Design und die Inhalte eingebundener Bilder: Ein aktuelles Deck bleibt einschließlich seiner
 Anmerkungen erhalten; ein fehlendes oder veraltetes Deck wird neu erzeugt.
 Die Prüfung verwendet einen Stempel unter `.material-source/` im Build-Ordner.

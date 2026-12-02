@@ -409,3 +409,54 @@ assert.deepEqual(parseTagInput(null), []);
 '''.replace("MODULE", json.dumps(module))
     result = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+
+def test_slides_panel_reports_failures_and_annotation_warnings():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js ist nicht installiert")
+    module = (Path(__file__).resolve().parents[1] / "material_ui/static/slides-panel.js").as_uri()
+    script = '''
+import assert from "node:assert/strict";
+import { createSlidesController } from MODULE;
+
+const slide = { path: "folie.qmd", session: 1 };
+const other = { path: "anderes.qmd", session: 2 };
+
+// Dokumente werden je Abruf verbraucht: so laesst sich ein Wechsel waehrend
+// des laufenden Auftrags nachstellen.
+async function scenario(job, documents) {
+  const reported = [], opened = [];
+  const button = { disabled: false };
+  let calls = 0;
+  const controller = createSlidesController({
+    api: async (endpoint) => endpoint === "/api/slides/ensure" ? { job_id: "job-1" } : job,
+    button,
+    getDocument: () => documents[Math.min(calls++, documents.length - 1)],
+    flush: async () => {},
+    setStatus: (message, mode) => reported.push([message, mode]),
+    openDeck: (deck) => opened.push(deck)
+  });
+  await controller.playSlides();
+  return { reported, opened, button };
+}
+
+// Fehlschlag nach Dokumentwechsel bleibt sichtbar; die Ursache ist benannt.
+const failed = await scenario({ running: false, ok: false, message: "Typst fehlgeschlagen" },
+  [slide, slide, other, other]);
+assert.deepEqual(failed.reported, [["Präsentation fehlgeschlagen: Typst fehlgeschlagen", "error"]]);
+assert.deepEqual(failed.opened, []);
+assert.equal(failed.button.disabled, false);
+
+// Fehlt die Meldung im Auftrag, steht dort der Ersatztext statt "undefined".
+const silent = await scenario({ running: false, ok: false }, [slide]);
+assert.deepEqual(silent.reported, [["Präsentation fehlgeschlagen: Auftrag fehlgeschlagen.", "error"]]);
+
+// Der Hinweis zu nicht uebertragenen Anmerkungen geht der Erfolgsmeldung vor.
+const warned = await scenario({ running: false, ok: true, generated: true, deck: "folie.excalidraw",
+  annotation_warning: "1 Anmerkung ohne passende Folie wurde nicht übertragen." }, [slide]);
+assert.deepEqual(warned.reported, [["1 Anmerkung ohne passende Folie wurde nicht übertragen.", "error"]]);
+assert.deepEqual(warned.opened, ["folie.excalidraw"]);
+'''.replace("MODULE", json.dumps(module))
+    result = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr

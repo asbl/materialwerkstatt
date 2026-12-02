@@ -724,7 +724,10 @@ export default function App() {
       setSaveState("saved");
       return true;
     } catch (error) {
-      if (error.status === 426) setNotice(error.message);
+      // Der Speicherknopf zeigt "Fehler"; die Ursache gehoert dazu, sonst bleibt
+      // offen, ob Deck, Anmerkungen oder die Verbindung zum Server klemmen.
+      setNotice(error.status === 426 ? error.message
+        : `Speichern fehlgeschlagen: ${error.message || "unbekannte Ursache"}`);
       setSaveState("error");
       return false;
     } finally {
