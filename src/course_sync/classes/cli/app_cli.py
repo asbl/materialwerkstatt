@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 
 
 def build_arg_parser(default_port: int) -> argparse.ArgumentParser:
@@ -76,6 +77,13 @@ def build_arg_parser(default_port: int) -> argparse.ArgumentParser:
         "--site-url",
         default="",
         help="Oeffentliche Root-URL fuer Canonical-Links und CNAME, z.B. https://courses.example.org.",
+    )
+    export_site_parser.add_argument(
+        "--xapi-endpoint",
+        default=os.environ.get("H5P_XAPI_ENDPOINT", ""),
+        help="xAPI-lite-LRS-Endpunkt (z.B. /xapi/statements auf dem Online-Material-Server). "
+        "Wird in die statischen H5P-Player injiziert (Code aus sessionStorage, Schluessel 'code'); "
+        "ohne Code bleibt die Nutzung lokal. Standard: H5P_XAPI_ENDPOINT aus der Umgebung.",
     )
 
     update_libraries_parser = subparsers.add_parser(

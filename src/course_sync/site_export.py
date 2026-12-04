@@ -16,6 +16,7 @@ from material_core.publication import publish_files, safe_member
 
 from course_sync.classes.platform_sync_state import record_site_export_state
 from course_sync.classes.course_secrets import apply_secret_replacements, load_course_secrets, sanitize_h5p_package
+from course_sync.classes.xapi_inject import inject_xapi_lrs
 
 
 class StaticSiteExporter:
@@ -212,7 +213,7 @@ class StaticSiteExporter:
         return names
 
 
-    def _write_static_h5p_player(self, player_path: Path, *, title: str, content_dir: Path, package_href: str) -> None:
+    def _write_static_h5p_player(self, player_path: Path, *, title: str, content_dir: Path, package_href: str, xapi_endpoint: str = "") -> None:
         player_dir = player_path.parent
         h5p_json_path = self._relative_url(player_dir, content_dir)
         escaped_title = html.escape(title)
@@ -229,9 +230,7 @@ class StaticSiteExporter:
             },
             ensure_ascii=False,
         )
-        self._write_text_if_changed(
-            player_path,
-            f"""<!doctype html>
+        page = f"""<!doctype html>
     <html lang=\"de\">
       <head>
         <meta charset=\"utf-8\">
@@ -269,11 +268,13 @@ class StaticSiteExporter:
         </script>
       </body>
     </html>
-    """,
-        )
+    """
+        if xapi_endpoint:
+            page = inject_xapi_lrs(page, xapi_endpoint)
+        self._write_text_if_changed(player_path, page)
 
 
-    def export_static_site(self, output_dir: Path, course_dir: Path | list[Path] | None = None, site_url: str = "") -> list[Path]:
+    def export_static_site(self, output_dir: Path, course_dir: Path | list[Path] | None = None, site_url: str = "", xapi_endpoint: str = "") -> list[Path]:
         output = output_dir.resolve()
         courses = course_dir if isinstance(course_dir, list) else [course_dir] if course_dir is not None else self.application.list_course_dirs()
         root = self.application.ROOT_DIR.resolve()
@@ -316,7 +317,7 @@ class StaticSiteExporter:
                     except OSError:
                         shutil.copy2(existing, target)
             export_state: dict[str, dict[str, str]] = {}
-            written = self._render_site(staging, course_dir, site_url, export_state)
+            written = self._render_site(staging, course_dir, site_url, export_state, xapi_endpoint)
             current = self._load_export_manifest(staging)
             if "index.html" not in current:
                 raise ValueError("Export enthält keine Startseite.")
@@ -334,6 +335,7 @@ class StaticSiteExporter:
         course_dir: Path | list[Path] | None = None,
         site_url: str = "",
         export_state: dict[str, dict[str, str]] | None = None,
+        xapi_endpoint: str = "",
     ) -> list[Path]:
         normalized_site_url = self._normalize_site_url(site_url)
         if isinstance(course_dir, list):
@@ -427,6 +429,7 @@ class StaticSiteExporter:
                     title=self._read_h5p_title(package_source, question.title),
                     content_dir=target_content_dir,
                     package_href=self._relative_url(target_player_path.parent, target_package_path),
+                    xapi_endpoint=xapi_endpoint,
                 )
                 copied_players[question.identifier] = self._relative_url(course_site_dir, target_player_path)
                 written_paths.append(target_player_path)

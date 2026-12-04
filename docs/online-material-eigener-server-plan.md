@@ -148,7 +148,8 @@ Schema 1 siehe `docs/foerdermaterial-und-empfehlungen.md`):
   (`X-Code:`) — nie im Query-String, damit er nicht in Server-Logs landet. Die Einstiegsseite liest
 das Fragment, legt den Code in `sessionStorage`, und entfernt es per `history.replaceState` aus der
 Adresszeile (Muster: miniworlds `#lti=`).
-- Apps auf derselben Domain lesen den Code aus `sessionStorage` (`report.js`, Abschnitt 5).
+- Apps auf derselben Domain lesen den Code aus `sessionStorage` (Schlüssel **`code`**, von der
+  Einstiegsseite gesetzt; `report.js` Abschnitt 5, H5P-xAPI-Inject Abschnitt 6).
 
 ### 4.2 LTI 1.3 — der Server übergibt den Code
 
@@ -224,6 +225,14 @@ Sicherheit: TLS, Backend nur auf `127.0.0.1`, `limit_req` auf Code-/LTI-Endpunkt
 Query-Strings mit Codes loggen (nginx-Log ohne `$args` für `/api`), Pepper aus
 Docker-Secret (`_FILE`-Variante wie miniworlds-lti).
 
+**LRS-Inject in H5P-Pakete (course_sync):** Beim statischen Export (`course-sync export-site
+--xapi-endpoint /xapi/statements` oder Umgebungsvariable `H5P_XAPI_ENDPOINT`) injiziert
+`course_sync/classes/xapi_inject.py` vor dem h5p-standalone-Bootstrap ein Skript
+(Marker `data-xapi-lrs`, idempotent), das `window.H5PIntegration.lrs` setzt:
+`endpoint` = der xAPI-lite-Endpunkt, `auth = "Basic " + btoa(code + ":xapi")` mit dem Code aus
+`sessionStorage["code"]`. Ohne Code wird nichts gesetzt — die Seite bleibt lokal. Der Server
+nimmt den Code als Basic-User entgegen (Abschnitt oben: „Code als X-Code oder Basic-User“).
+
 ---
 
 ## 7. Auswertung für die Lehrkraft (`/lehrkraft`)
@@ -285,7 +294,7 @@ Zertifikatsrestlaufzeit, `sites.json`). Monitoring über die bestehende externe 
 | 2 | Codes + LTI-Bridge + Einstiegsseite mit `#code` (Port miniworlds-lti) — **umgesetzt**: 2a Codes-API (Bearer PUBLISH_KEY, Klartext einmalig, Label `ABCD-****`), 2b LTI 1.3 (`/lti/login|launch|jwks`, Pseudonym-HMAC mit Schuljahres-Salz, find-or-create Bindung mit Fernet-verschlüsseltem Code, Redirect `/#code=…`, `/api/whoami`), Einstiegsseite `webroot/` (Zeitstrahl aus Manifest, Code nie in URL/Logs). Phase-0-Audit B1 (frame-ancestors fürs LTI-Iframe via OM_LTI_FRAME_ANCESTORS) und B2 (limit_req-Raten) im Installer mit behoben. 32 Server-Tests + 3 Node-Tests grün | 1 Woche |
 | 3 | `core/report.js` in mathe-lernapps (Events an `/api/events` bei Code+https, sonst No-Op) **und** Empfang im `online-material`-Repo (`POST /api/events`: Hash-Verifikation, Dedup per Event-ID, 401 bei unbekannt/abgelaufen) — **umgesetzt**: 8 Node-Tests + 12 Server-Tests grün | 1 Woche |
 | 4 | Lehrkraft-Dashboard mit den Auswertungen aus Abschnitt 7 + CSV/JSON-Export — **umgesetzt** (`/lehrkraft` im `online-material`-Repo: Bcrypt-Login, Übersicht je Code, Detail, CSV/JSON; 22 Server-Tests grün) | 1–2 Wochen |
-| 5 | H5P interaktiv über xAPI-lite + „welcher Code was“ im Dashboard — **umgesetzt**: `POST/GET /xapi/statements` + `/xapi/about` im `online-material`-Repo (Code als X-Code oder Basic-User; actor/Freitext werden nicht gespeichert; Dedup per Statement-ID), Dashboard-Code-Detail zeigt H5P-Aktivität. Offen: LRS-Endpunkt in H5P-Pakete beim Publish injizieren (course_sync). 46 Server-Tests grün | 1–2 Wochen |
+| 5 | H5P interaktiv über xAPI-lite + „welcher Code was“ im Dashboard — **umgesetzt**: `POST/GET /xapi/statements` + `/xapi/about` im `online-material`-Repo (Code als X-Code oder Basic-User; actor/Freitext werden nicht gespeichert; Dedup per Statement-ID), Dashboard-Code-Detail zeigt H5P-Aktivität. LRS-Endpunkt in H5P-Pakete beim Publish injizieren: **umgesetzt** in course_sync (`classes/xapi_inject.py`, `site_export` injiziert `H5PIntegration.lrs` in die statischen H5P-Player, gesteuert per `course-sync export-site --xapi-endpoint` bzw. `H5P_XAPI_ENDPOINT`; Code aus `sessionStorage`, ohne Code lokaler Betrieb). 46 Server-Tests + 5 Inject-Tests grün | 1–2 Wochen |
 | 6 | Datenschutz (AVV, Schule), Betriebsdoku, Schuljahres-Rotation — **umgesetzt (code-seitig)**: Löschkonzept (`app/cleanup.py`: Ablauf → Codes samt Events/xAPI weg, beim Start + `POST /api/admin/cleanup`; Sperren löscht sofort), VVT/TOM/AVV-Doku in `online-material/docs/datenschutz.md`, Salz-Rotation im Runbook. 50 Server-Tests grün. Offen: AVV mit der Schule unterschreiben | laufend |
 
 Früher Nutzen nach Phase 1–2: Zeitstrahl + bereinigte Arbeitsblätter + Fördermaterial online,

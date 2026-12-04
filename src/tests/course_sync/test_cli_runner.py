@@ -153,10 +153,10 @@ class CliRunnerTests(unittest.TestCase):
         self.assertEqual(captured, [None])
 
     def test_run_cli_command_export_site_prints_exported_paths(self) -> None:
-        args = SimpleNamespace(command="export-site", course="python-2026", output=str(self.root_dir / "public"), site_url="https://courses.example.org")
+        args = SimpleNamespace(command="export-site", course="python-2026", output=str(self.root_dir / "public"), site_url="https://courses.example.org", xapi_endpoint="/xapi/statements")
         parser = DummyParser()
         exported_path = self.root_dir / "public" / "index.html"
-        captured: list[tuple[Path, Path | None, str]] = []
+        captured: list[tuple[Path, Path | None, str, str]] = []
 
         with patch("builtins.print") as print_mock:
             run_cli_command(
@@ -175,10 +175,10 @@ class CliRunnerTests(unittest.TestCase):
                 print_moodle_ping_report=lambda _report: None,
                 build_course_status=lambda _course_dir: {},
                 print_course_status=lambda _status: None,
-                export_static_site=lambda output_dir, course_dir, site_url: captured.append((output_dir, course_dir, site_url)) or [exported_path],
+                export_static_site=lambda output_dir, course_dir, site_url, xapi_endpoint="": captured.append((output_dir, course_dir, site_url, xapi_endpoint)) or [exported_path],
             )
 
-        self.assertEqual(captured, [(self.root_dir / "public", self.course_dir, "https://courses.example.org")])
+        self.assertEqual(captured, [(self.root_dir / "public", self.course_dir, "https://courses.example.org", "/xapi/statements")])
         print_mock.assert_called_once_with(Path("public/index.html"))
 
     def test_run_cli_command_export_site_accepts_multiple_courses(self) -> None:
@@ -189,10 +189,11 @@ class CliRunnerTests(unittest.TestCase):
             courses=["miniworlds_examples", "python-2026"],
             output=str(self.root_dir / "public"),
             site_url="https://courses.example.org",
+            xapi_endpoint="",
         )
         parser = DummyParser()
         exported_path = self.root_dir / "public" / "index.html"
-        captured: list[tuple[Path, Path | list[Path] | None, str]] = []
+        captured: list[tuple[Path, Path | list[Path] | None, str, str]] = []
 
         run_cli_command(
             args,
@@ -210,10 +211,10 @@ class CliRunnerTests(unittest.TestCase):
             print_moodle_ping_report=lambda _report: None,
             build_course_status=lambda _course_dir: {},
             print_course_status=lambda _status: None,
-            export_static_site=lambda output_dir, course_dir, site_url: captured.append((output_dir, course_dir, site_url)) or [exported_path],
+            export_static_site=lambda output_dir, course_dir, site_url, xapi_endpoint="": captured.append((output_dir, course_dir, site_url, xapi_endpoint)) or [exported_path],
         )
 
-        self.assertEqual(captured, [(self.root_dir / "public", [second_course_dir, self.course_dir], "https://courses.example.org")])
+        self.assertEqual(captured, [(self.root_dir / "public", [second_course_dir, self.course_dir], "https://courses.example.org", "")])
 
     def test_run_cli_command_export_chapter_prints_exported_package_paths(self) -> None:
         args = SimpleNamespace(command="export-chapter", course="python-2026", chapter="012-miniworlds", output=None)
