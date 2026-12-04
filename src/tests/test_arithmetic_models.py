@@ -683,6 +683,34 @@ def test_punktefeld_teilung_zeichnet_farbige_teilfelder_mit_mittiger_zahl(tmp_pa
         assert any(abs(float(text.attrib["x"]) - centre) < 0.01 and text.text in {"60", "24"} for text in drawing.findall(".//svg:text", SVG))
 
 
+def test_punktefeld_rand_keine_laesst_teilflaechen_ohne_strich(tmp_path):
+    result = render("[Modell punktefeld | zeilen=6 | spalten=14 | teilung=10 | rand=keine]", "typst", tmp_path)
+    assert result.returncode == 0, result.stderr
+    drawing = ET.parse(next(tmp_path.glob("*.svg"))).getroot()
+    rects = drawing.findall(".//svg:rect", SVG)
+    assert len(rects) == 2
+    assert {rect.attrib["stroke"] for rect in rects} == {"none"}
+    assert all("fill-opacity" not in rect.attrib for rect in rects)
+
+
+def test_punktefeld_decke_ja_zeichnet_schreibfelder_ueber_den_punkten(tmp_path):
+    result = render(
+        "[Modell punktefeld | zeilen=6 | spalten=14 | teilung=10 | produkt=ja | seiten=ja | rand=keine | decke=ja]",
+        "typst", tmp_path)
+    assert result.returncode == 0, result.stderr
+    drawing = ET.parse(next(tmp_path.glob("*.svg"))).getroot()
+    rects = drawing.findall(".//svg:rect", SVG)
+    assert len(rects) == 4  # zwei Teilflächen, darüber zwei Schreibfelder
+    assert all(rect.attrib["stroke"] == "none" for rect in rects)
+    assert all(float(rect.attrib["fill-opacity"]) < 1 for rect in rects[2:])
+    assert sorted(text.text for text in drawing.findall(".//svg:text", SVG)) == ["10", "24", "4", "6", "60"]
+    dots = drawing.findall(".//svg:circle", SVG)
+    assert len(dots) == 6 * 14
+    # Die Rahmen stehen im SVG nach den Punkten, damit diese abgedeckt werden.
+    kinder = list(drawing)
+    assert kinder.index(rects[-1]) > kinder.index(dots[-1])
+
+
 def test_punktefeld_seiten_ohne_teilung_nennt_zeilen_und_spalten(tmp_path):
     result = render("[Modell punktefeld | zeilen=5 | spalten=13 | seiten=ja]", "typst", tmp_path)
     assert result.returncode == 0, result.stderr
@@ -695,6 +723,8 @@ def test_punktefeld_seiten_ohne_teilung_nennt_zeilen_und_spalten(tmp_path):
     "[Modell punktefeld | zeilen=3 | spalten=5 | teilung=5]",
     "[Modell punktefeld | zeilen=3 | spalten=5 | teilung=x]",
     "[Modell punktefeld | zeilen=3 | spalten=5 | seiten=nein]",
+    "[Modell punktefeld | zeilen=3 | spalten=5 | teilung=4 | rand=manuell]",
+    "[Modell punktefeld | zeilen=3 | spalten=5 | teilung=4 | decke=manuell]",
 ])
 def test_punktefeld_teilung_und_seiten_lehnen_ungueltige_werte_ab(tmp_path, marker):
     assert render(marker, "typst", tmp_path).returncode != 0
