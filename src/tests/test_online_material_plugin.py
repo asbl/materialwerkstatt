@@ -135,6 +135,19 @@ def test_build_manifest_due_faellt_auf_tagesende():
     assert manifest["stunden"][0]["due"] == "2026-12-01T23:59:00"
 
 
+def test_make_package_zip_mit_relativen_pfaden(tmp_path):
+    target = tmp_path / "build/online/klasse-05"
+    (target / "material/x").mkdir(parents=True)
+    (target / "manifest.json").write_text('{"schema": 1}', encoding="utf-8")
+    (target / "material/x/ab.pdf").write_bytes(b"%PDF")
+    package = publication.make_package(target)
+    import io, zipfile
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        names = sorted(zf.namelist())
+    assert names == ["klasse-05/manifest.json", "klasse-05/material/x/ab.pdf"]
+    assert all(not n.startswith("/") and ".." not in n.split("/") for n in names)
+
+
 def test_stage_materials_schreibt_web_pfade_ins_manifest(tmp_path):
     # Build-Quelle liegt unter build/pdf/... mit ggfs. abweichendem Dateinamen (output_filename).
     src = tmp_path / "build/pdf/unterricht/mathematik/klasse-05/ab_bereinigt_online.pdf"

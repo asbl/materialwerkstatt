@@ -118,15 +118,37 @@ def register(ctx) -> None:
         if not isinstance(payload, dict):
             raise InvalidInput("JSON-Body fehlt.")
         klasse = _normalize_klasse(payload.get("klasse"))
+        if not klasse:
+            raise InvalidInput("klasse fehlt (z. B. 05).")
         dry_run = payload.get("dry_run", True) is not False
-        target_env = os.environ.get("OM_PUBLISH_TARGET", "")
-        src = root / "build/online" / (klasse or "alle")
+        src = root / "build/online" / klasse
         if not (src / "manifest.json").is_file():
             raise InvalidInput("Kein Build vorhanden — zuerst /build aufrufen.")
+        # Bevorzugt: HTTPS-POST ans Server-API (OM_PUBLISH_URL + OM_PUBLISH_KEY); sonst rsync.
+        publish_url = os.environ.get("OM_PUBLISH_URL", "").rstrip("/")
+        publish_key = os.environ.get("OM_PUBLISH_KEY", "")
+        if publish_url and publish_key:
+            if dry_run:
+                return {"dry_run": True, "url": f"{publish_url}/api/publish?klasse={klasse}",
+                        "method": "POST application/zip (Roh-Body), Bearer OM_PUBLISH_KEY"}
+            import tempfile
+            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+                tmp.write(publication.make_package(src))
+                tmp_path = tmp.name
+            try:
+                response = subprocess.run(
+                    ["curl", "-sS", "-X", "POST", "-H", f"Authorization: Bearer {publish_key}",
+                     "-H", "Content-Type: application/zip", "--data-binary", f"@{tmp_path}",
+                     "--max-time", "600", f"{publish_url}/api/publish?klasse={klasse}"],
+                    capture_output=True, text=True, check=True)
+            finally:
+                os.unlink(tmp_path)
+            return {"dry_run": False, "url": publish_url, "response": response.stdout.strip()}
+        target_env = os.environ.get("OM_PUBLISH_TARGET", "")
         command = ["rsync", "-a", "--delete", str(src) + "/", target_env or "<OM_PUBLISH_TARGET>"]
         if dry_run or not target_env:
             return {"dry_run": True, "command": " ".join(command),
-                    "hinweis": "OM_PUBLISH_TARGET setzen (z. B. andreas@169.58.201.195:/srv/online-material/html/) und dry_run:false für echtes Publish."}
+                    "hinweis": "OM_PUBLISH_URL+OM_PUBLISH_KEY (HTTPS) oder OM_PUBLISH_TARGET (rsync, z. B. andreas@169.58.201.195:/srv/online-material/html/) setzen und dry_run:false für echtes Publish."}
         subprocess.run(command, check=True)
         return {"dry_run": False, "published": target_env, "from": src.relative_to(root).as_posix()}
 

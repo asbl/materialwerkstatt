@@ -11,10 +11,12 @@ Version) und vorhandener, aktueller PDF.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import shutil
+import zipfile
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -174,6 +176,20 @@ def stage_materials(root, target, manifest):
     (target / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return copied
+
+
+def make_package(target):
+    """build/online/<klasse>/ als ZIP (Bytes) — für POST /api/publish auf den Server.
+
+    Nur reguläre Dateien, flache relative Pfade; das Server-Ende validiert erneut (Zip-Slip).
+    """
+    target = Path(target)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(target.rglob("*")):
+            if path.is_file():
+                zf.write(path, path.relative_to(target.parent).as_posix())
+    return buffer.getvalue()
 
 
 def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated):
