@@ -220,10 +220,10 @@ QMD-Dokumente verweisen über das Metadatenfeld „Deck“ (Frontmatter `deck:`)
 eine `.excalidraw`-Datei; verknüpfte Dokumente zeigen in der Ordnerliste einen
 eigenen Play-Knopf, und die Volltextsuche durchsucht auch die Textelemente
 aller Decks. Ohne Material-UI-Kontext (etwa beim Start über `inv deck-present`)
-bleibt die App nutzbar und speichert per Download. Die App selbst liegt als
-Vite-Build in `src/excalideck/present/` und wird einmalig mit `inv deck-present`
-gebaut; fehlt der Build, liefern die Present-Routen einen klaren Hinweis statt
-der App.
+bleibt die App nutzbar und speichert per Download. Die Installation und das
+Update der Material-UI bauen die App automatisch mit Vite in
+`src/excalideck/present/dist/`. Mit `inv deck-present-build` lässt sie sich
+bei Bedarf separat neu bauen.
 
 Der Trenner zwischen Editor und PDF-Vorschau lässt sich ziehen; mit Fokus auf dem
 Trenner ändern auch die Pfeiltasten die Breite. Das Vollbild-Icon über dem PDF
@@ -250,6 +250,7 @@ Dokumentwechsel wird das bisherige Protokoll verworfen.
 - `tags.py`: Tag-Vokabular, Hierarchieeinstellungen und Umbenennung; `DocumentService` delegiert seine bisherigen Tag-Methoden an diesen Dienst.
 - `static/unit-editor.js`, `static/unit-data.js`: Einheitenbearbeitung mit Konfliktvergleich sowie reine Zusammenführungs-/Filterfunktionen. `static/units.js` bleibt der Einstieg der Ansicht.
 - `static/unit-dates.js`, `static/unit-new-form.js`, `static/unit-filters.js`: Termineformular der Einheitenkarte, Formular „Neue Lerneinheit“ und Filterleiste. Sie erhalten Zustand und Hilfen als Argumente (`createUnitDates`, `createUnitNewForm`) bzw. sind reine Funktionen und lesen keinen Closure-Zustand von `units.js`.
+- `static/unit-attach-form.js`, `static/unit-theme-delete.js`, `static/unit-completion.js`: „Vorhandenen Ordner einbinden“, „Thema löschen“ und der Fertig-Status, ebenfalls als Fabriken mit übergebenem Zustand.
 - `static/unit-assign.js`, `static/pointer-drag.js`: Einheit einer Stunde zuweisen und Einsätze auf freie Stunden verschieben, jeweils per Auswahl (Tastatur, Touch) und als Ziehen am Griff. Heute (Plugin „kalender“) bittet den Kern über `material-ui:assign-unit` (`detail`: `event`, `row`, `trigger`, `notify`, `reload`) um die Auswahl unter der Stunde.
 - `static/image-import.js`: Bildimport mit Sitzungsprüfung und Einfügen ins Dokument.
 - `static/app.css` bis `static/app-modes.css`: Host-Stylesheet in neun geordneten Teilen (Tokens und Kopfzeile, Navigation, Arbeitsbereich, Bedienelemente,
@@ -295,8 +296,11 @@ Dokumentwechsel wird das bisherige Protokoll verworfen.
 - `static/workspace-modes.js`, `static/path-resolvers.js`: Kern-Registries für Plugin-Arbeitsmodi und Pfad-Resolver; die Kurs-UI liegt im Plugin (`plugins/kurse/assets/`).
 - `static/images.js`: Bildbearbeitung und Canvas-Ressourcen.
 - `static/templates.js`: Template-Auswahl über die serverseitige Metadaten-API.
-- `static/modals.js`, `static/theme.js`: Dialogverwaltung mit Fokusfalle sowie
-  Hell-/Dunkel-/System-Umschaltung mit `localStorage`-Voreinstellung.
+- `static/modals.js`: Dialogverwaltung mit Fokusfalle.
+- `static/theme.js`, `static/theme-boot.js`, `static/app-themes.css`: Kataloge der hellen und
+  dunklen Paletten und der Akzentfarben sowie die Betriebsart System/hell/dunkel; die Farbwerte
+  stehen in den Stylesheets, die Wahl liegt in `localStorage`, das Boot-Skript setzt sie vor dem
+  ersten Aufbau (siehe `docs/material-ui-architektur.md`, „Farbschema“).
 - `static/shortcuts.js`: Shortcut-Liste und Baustein-Autocomplete im Editor.
 - `static/picker.js`: Materialauswahl mit Facets, Scoring und Volltexttreffern.
 - `static/tabs.js`: Tab-Leiste der geöffneten Dokumente mit Persistenz.
@@ -392,7 +396,10 @@ Aktivieren) und erhält `onActivate`/`onDeactivate`; die beiden Kernansichten te
 dagegen die vorhandene Ordnernavigation, die bei Plugin-Ansichten ganz ausgeblendet wird.
 Beim Ansichtswechsel laeuft zuerst ein Wächter: Eine offene, ungespeicherte
 Kursaktivität wird wie bisher ueber `confirmDiscardOrSave()` abgesichert, bevor die
-Ansicht wechselt. Die zuletzt gewaehlte Ansicht steht unter
+Ansicht wechselt. Ansichten mit `replacesWorkspace` (heute das Schulbuchregal) besetzen
+die Arbeitsfläche selbst; der Kern liest das ueber `views.replacesWorkspace(id)`, nimmt
+den Dokumentpfad aus der Adresse und holt ihn beim Wechsel in die Ordneransicht zurueck.
+Die zuletzt gewaehlte Ansicht steht unter
 `localStorage["material-ui:active-view"]` und wird beim Neuladen wiederhergestellt;
 Plugin-Ansichten werden erst nach dem Laden des Plugins zurueckgeholt, unbekannte IDs
 fallen auf die Ordneransicht zurueck. Der Rail laesst sich bei vielen Ansichten scrollen.
@@ -613,6 +620,43 @@ reicht Kurs-MDX unverändert als `?path=` durch; die Auflösung übernimmt der
 registrierte Resolver. Abschaltbar über `inv plugin-disable kurse` (nach Neustart
 entfallen Kurs-Routen, Kurs-Einträge im Index und die Kurs-Ansicht).
 
+## Schulbuch-Plugin (`schulbuecher`)
+
+Die Ansicht **Schulbücher** zeigt die PDFs aus
+`ressourcen/quellen/<fach>/schulbücher/` im Inhaltsordner inklusive
+Unterordnern. Auch die Schreibweise `schulbuecher` wird unterstützt. Das
+Regal zeigt die erste PDF-Seite als Umschlag und übernimmt Titel und
+optionale ISBN aus dem Dateinamen, z. B. `Mathematik 5 (ISBN 978-0-00-000000-2).pdf`.
+
+Im Reader führen die Inhaltsleiste, die Eingabe der PDF-Seite und die
+Pfeiltasten durchs Buch. Es gibt Einzel- und Doppelseiten, Zoom, Vollbild
+und einen Link zum Original-PDF. Falls vorhanden, übernimmt der Reader
+die Kapitel aus der PDF-Gliederung. Bei Scans verwendet er bereits
+vorhandene OCR-Texte der Wissensbasis, um Kapitelanfänge und Unterkapitel
+wie „1.1 Zählen“ zu erkennen. Erkannte gedruckte Seitenzahlen erscheinen
+zusätzlich zur PDF-Seite („S. 3 · 5“). Geschätzte Kapitel weist der Reader
+als solche aus („Kapitel aus dem erkannten Text geschätzt“) und zählt sie
+als gesichert, wenn die gedruckten Seitenzahlen die Sprungziele bestätigen.
+
+In der Gliederung bleibt das Kapitel markiert, in dem die aktuelle Seite
+liegt; bei verschachtelten Kapiteln gewinnt das tiefste. Der Pfeil neben
+einem Kapitel klappt die Unterkapitel auf oder zu; ein Klick auf den Titel
+springt an den Kapitelanfang und klappt sie zugleich auf. Der Aufklappzustand
+bleibt beim Wechsel zwischen Inhalt, Lesezeichen und Notizen erhalten.
+Unter **Kapitel bearbeiten** lassen sich Kapitel in jedem Buch ergänzen,
+korrigieren, verschieben und löschen; mit „Unterkapitel hinzufügen“ entsteht
+eine untergeordnete Zeile. Leseposition, bearbeitete Kapitel, Lesezeichen
+und Notizen werden pro Inhaltsordner und Buch im lokalen Browserspeicher
+gespeichert.
+
+Cover und Seiten trägt der Server unter einer Versionsadresse
+(`?v=<Dateistand>`) aus: Erst dadurch darf der Browser sie dauerhaft
+behalten, ohne nach einem PDF-Tausch veraltete Bilder zu zeigen. Gerenderte
+Seiten liegen zusätzlich in einem Speicher-Cache (Budget 64 MB), das Regal
+selbst wird über den Dateistand zwischengespeichert. Cover und Seiten eines
+Buchs rendern unter einer Sperre je Buch, damit parallele Tabs
+verschiedener Bücher nicht aufeinander warten.
+
 ## Wissen-Plugin (`wissen`)
 
 Das eingebaute Plugin `wissen` zeigt das Kompetenzraster und die Abdeckung pro
@@ -830,24 +874,31 @@ DAV-Fehlermeldungen mit möglicherweise enthaltenen Zugangsdaten.
 
 ## Erinnerungen-Plugin (`erinnerungen`)
 
-Desktop-Benachrichtigungen bei geschlossener UI als eigenes Plugin mit
-`"dependsOn": {"@calendar": ">=0.3.0"}`: Termine, TODOs und Zeitzone kommen ueber das
-Interface `ctx.service("calendar")` (`events(from, to)`, `tasks()`, `timezone()`),
-nicht direkt ueber das Kalender-Plugin. Ein Hintergrund-Worker (Takt 30 s,
-`ctx.workers`) prueft ueber `ctx.windows.live_count()`, ob ein App-Fenster offen ist;
-ist keines offen, sendet er pro Tag einmal `notify-send` (ohne `notify-send` nur
-Log) fuer Termine, die im Vorlauffenster beginnen, und fuer heute faellige TODOs
-(Dedup über `reminders.json` im Plugin-Speicher, 7 Tage Aufbewahrung). Feiertage,
-ausgefallene Stunden und erledigte TODOs werden nicht erinnert. Einstellungen liegen
-im eigenen Plugin-Speicher (`desktopReminders`, Standard an; `reminderMinutes`,
-Standard 15) und sind ueber die Aktion „Erinnerungen“ in der Kalender-/Agenda-
-Werkzeugleiste erreichbar (`GET/POST /api/plugins/erinnerungen/settings`,
-`GET /api/plugins/erinnerungen/status` mit `sentToday`). Die Benachrichtigung trägt
-App-Name „Material-UI“ und Icon (`notify-send --app-name=… --icon=…`), als Text den
-Titel plus relevante Angaben: beim Termin Uhrzeit, Ort und Kalender, beim TODO
-„Heute fällig“ bzw. „Heute eingeplant · fällig am …“ samt verknüpfter Unterrichtsstunde.
-Reine Logik und Benachrichtigung sind in `plugins/erinnerungen/reminders.py` getrennt
-(``due_reminders`` / ``ReminderNotifier``, ``notify`` zum Testen austauschbar).
+Das Plugin liest Termine, offene TODOs und die Zeitzone über `@calendar >= 0.3.0`.
+Der laufende Server prüft alle 30 Sekunden, welche Erinnerungen fällig sind.
+Er sendet Termine im Vorlauffenster einzeln, auch über Mitternacht hinweg.
+Heute fällige oder eingeplante TODOs kommen zusammen in einer Sammelmeldung
+(Anzahl und bis zu fünf Titel), damit bei vielen Aufgaben nicht ein Dutzend
+Popups auf einmal erscheint. Feiertage, ausgefallene Stunden und erledigte
+TODOs werden übersprungen.
+
+Der Versand verwendet `notify-send --print-id` (ab Version 0.8), um die Annahme
+durch den Desktop-Dienst zu bestätigen. Bei einem Fehler pausiert der automatische
+Versand mindestens 60 Sekunden. Bestätigte Zustellungen speichert der Server in
+`reminders.json` (7 Tage Aufbewahrung). Schlägt das Speichern fehl, behält der
+laufende Server die Bestätigung im Speicher und versucht den Schreibvorgang
+erneut.
+
+Unter „Mehr → Erinnerungen“ in Kalender oder Agenda liegen die Einstellungen
+für `desktopReminders` (standardmäßig aktiv), `notifyWhenOpen` (standardmäßig aus)
+und `reminderMinutes` (standardmäßig 15). Der Dialog zeigt den Versandstatus und
+den Grund für eine Pause. „Testbenachrichtigung senden“ prüft den Desktop-Dienst
+der aktuellen Sitzung unabhängig von diesen Einstellungen. COSMIC verwendet
+dafür den freedesktop.org-Benachrichtigungsdienst.
+
+Die API bietet `GET/POST /api/plugins/erinnerungen/settings`,
+`GET /api/plugins/erinnerungen/status` mit `sentToday` und `deliveryState`
+sowie `POST /api/plugins/erinnerungen/test`.
 
 ## Suche, Git und Oberfläche
 

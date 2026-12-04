@@ -57,7 +57,10 @@ export function createViewRegistry({ state, rail, sections, onLeaveActive, saveA
     let previousGroup = null;
     for (const button of rail?.querySelectorAll(".index-rail-button") || []) {
       const view = byButton.get(button);
-      const group = view ? groupOf(view) : null;
+      // Knoepfe ohne Ansicht (etwa der Aufklapp-Knopf der eingeklappten Rail)
+      // gliedern die Gruppen nicht mit und unterbrechen sie nicht.
+      if (!view) continue;
+      const group = groupOf(view);
       button.classList.toggle("rail-group-start", previousGroup !== null && group !== previousGroup);
       previousGroup = group;
     }
@@ -117,7 +120,7 @@ export function createViewRegistry({ state, rail, sections, onLeaveActive, saveA
     syncRail();
     // Persistieren, bevor die Aktivierung läuft: onActivate darf awaiten, ohne dass
     // die gespeicherte Ansicht des Wechsels hinten nachhaengt.
-    if (persistChoice) saveActiveView(id);
+    if (persistChoice) saveActiveView(id, previous?.id);
     if (view.section) {
       view.section.hidden = false;
       if (!view.mounted) {
@@ -152,6 +155,9 @@ export function createViewRegistry({ state, rail, sections, onLeaveActive, saveA
     // Löst eine gespeicherte oder frühere View-ID (siehe `aliases` der Ansicht) auf.
     resolve: (id) => (views.has(id) ? id : aliases.get(id) || id),
     view: (id) => views.get(id),
+    // Ansichten mit `replacesWorkspace` besetzen die Arbeitsfläche selbst; der Kern
+    // hält dann den Dokumentpfad aus der Adresse heraus, bis die Ansicht verlassen wird.
+    replacesWorkspace: (id) => Boolean(views.get(id)?.replacesWorkspace),
     activeId: () => state.navigationView,
   };
 }

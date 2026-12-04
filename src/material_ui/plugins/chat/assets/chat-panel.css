@@ -29,7 +29,14 @@
 }
 .chat-dock-header strong { flex: 1; }
 .chat-thread-select { margin: 6px 12px 0; min-width: 0; width: calc(100% - 24px); }
-.chat-new { background: var(--accent); color: var(--accent-contrast); }
+/* Kopfzeile ruhig halten: nur "Neuer Chat" ist die Hauptaktion. */
+.chat-dock-header button {
+  background: var(--panel);
+  color: var(--text);
+  border-color: var(--border);
+}
+.chat-dock-header .chat-new { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
+.chat-dock-header .chat-delete:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--panel)); }
 .chat-context {
   margin: 0;
   padding: 4px 12px;

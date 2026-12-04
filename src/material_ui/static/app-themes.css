@@ -1,0 +1,263 @@
+/* Weitere Farbschemata, waehlbar im Reiter „Darstellung“ der Einstellungen.
+   app.css setzt die Standardpaletten „hell“ und „dunkel“; hier folgen die
+   Varianten. Jeder Palettenblock gilt fuer <html data-palette="…"> und fuer die
+   Vorschau im Dialog ([data-theme-preview="…"]): so stehen die Farbwerte nur an
+   einer Stelle. data-theme bleibt die Betriebsart ("" = System, sonst hell oder
+   dunkel), data-palette nennt das gewaehlte Theme. */
+
+:root[data-theme="light"],
+:root[data-palette^="light"] { color-scheme: light; }
+:root[data-palette^="dark"] { color-scheme: dark; }
+
+/* Honig: warmes Papierweiss, Ocker als Akzent. */
+:root[data-palette="light-warm"],
+[data-theme-preview="light-warm"] {
+  color-scheme: light;
+  --bg: #f7f2e7;
+  --panel: #fffdf7;
+  --text: #2b2519;
+  --muted: #6f6455;
+  --border: #e2d8c5;
+  --accent: #8a5a1e;
+  --accent-hover: #6e4715;
+  --accent-contrast: #ffffff;
+  --overlay: rgba(36, 28, 16, 0.58);
+  --danger: #b02a1c;
+  --danger-hover: #8e2013;
+  --danger-contrast: #ffffff;
+  --success: #2a6b3a;
+  --kurs-badge: #7a4bb5;
+  --token-highlight: #965f10;
+  --token-frontmatter: #7b4b9a;
+  --token-command: #7a4a10;
+  --token-command-name: #9c5410;
+  --token-command-argument: #5e6a10;
+  --token-heading: #19654f;
+  --token-list: #8f5a15;
+  --token-inline: #74500f;
+}
+
+/* Nordlicht hell: kuehles Blaugrau, Blau als Akzent. */
+:root[data-palette="light-nord"],
+[data-theme-preview="light-nord"] {
+  color-scheme: light;
+  --bg: #e9eef3;
+  --panel: #fbfcfe;
+  --text: #262b33;
+  --muted: #5f6b7a;
+  --border: #cfd8e3;
+  --accent: #3d6b93;
+  --accent-hover: #2f5578;
+  --accent-contrast: #ffffff;
+  --overlay: rgba(20, 26, 34, 0.58);
+  --danger: #b02a3a;
+  --danger-hover: #8e1f2c;
+  --danger-contrast: #ffffff;
+  --success: #2c7350;
+  --kurs-badge: #7657c4;
+  --token-highlight: #965f10;
+  --token-frontmatter: #7e56a0;
+  --token-command: #6d4a1a;
+  --token-command-name: #98561a;
+  --token-command-argument: #55690f;
+  --token-heading: #176a5f;
+  --token-list: #8a5a1c;
+  --token-inline: #6f4d13;
+}
+
+/* Klar: weisses Papier mit kraeftigen Kontrasten. */
+:root[data-palette="light-contrast"],
+[data-theme-preview="light-contrast"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --panel: #ffffff;
+  --text: #0b0d10;
+  --muted: #454c55;
+  --border: #767f8b;
+  --accent: #0b5f6f;
+  --accent-hover: #084a57;
+  --accent-contrast: #ffffff;
+  --overlay: rgba(0, 0, 0, 0.7);
+  --danger: #a11207;
+  --danger-hover: #7d0d05;
+  --danger-contrast: #ffffff;
+  --success: #14632f;
+  --kurs-badge: #5b21b6;
+  --token-highlight: #8a5b00;
+  --token-frontmatter: #6b3f86;
+  --token-command: #5c2c00;
+  --token-command-name: #8a3600;
+  --token-command-argument: #3f5200;
+  --token-heading: #0b5c45;
+  --token-list: #7a4600;
+  --token-inline: #5c3800;
+}
+
+/* Sepia: warmes Dunkelbraun, Bernstein als Akzent. */
+:root[data-palette="dark-warm"],
+[data-theme-preview="dark-warm"] {
+  color-scheme: dark;
+  --bg: #1b1815;
+  --panel: #24201b;
+  --text: #f1eae0;
+  --muted: #b4a891;
+  --border: #453d33;
+  --accent: #e8b26b;
+  --accent-hover: #f2c98f;
+  --accent-contrast: #2a1c07;
+  --overlay: rgba(0, 0, 0, 0.66);
+  --danger: #ff9b86;
+  --danger-hover: #ffb8a6;
+  --danger-contrast: #2b0b08;
+  --success: #9cd7a5;
+  --kurs-badge: #cbb0f5;
+  --token-highlight: #edb35c;
+  --token-frontmatter: #cfa3dd;
+  --token-command: #e6bd8f;
+  --token-command-name: #f7b172;
+  --token-command-argument: #c9d67e;
+  --token-heading: #8fd7ad;
+  --token-list: #e5b184;
+  --token-inline: #e6bd8f;
+}
+
+/* Nordlicht dunkel: blaues Dunkelgrau, helles Blau als Akzent. */
+:root[data-palette="dark-nord"],
+[data-theme-preview="dark-nord"] {
+  color-scheme: dark;
+  --bg: #1b2028;
+  --panel: #242b34;
+  --text: #e7edf4;
+  --muted: #a0aebd;
+  --border: #3a4450;
+  --accent: #8db4d6;
+  --accent-hover: #b0cbe4;
+  --accent-contrast: #10202c;
+  --overlay: rgba(0, 0, 0, 0.62);
+  --danger: #ff9a9a;
+  --danger-hover: #ffb6b6;
+  --danger-contrast: #2b0b0b;
+  --success: #93d6b4;
+  --kurs-badge: #b7a6f2;
+  --token-highlight: #e2aa55;
+  --token-frontmatter: #c3a0e2;
+  --token-command: #dcb894;
+  --token-command-name: #eeae7a;
+  --token-command-argument: #bfd383;
+  --token-heading: #7fd2c8;
+  --token-list: #dcaa8a;
+  --token-inline: #dcb894;
+}
+
+/* Nacht: Schwarz mit hohen Kontrasten. */
+:root[data-palette="dark-contrast"],
+[data-theme-preview="dark-contrast"] {
+  color-scheme: dark;
+  --bg: #08090b;
+  --panel: #12151a;
+  --text: #ffffff;
+  --muted: #c3cad4;
+  --border: #6b7683;
+  --accent: #7fe0d0;
+  --accent-hover: #a5f0e4;
+  --accent-contrast: #04201d;
+  --overlay: rgba(0, 0, 0, 0.78);
+  --danger: #ff9f92;
+  --danger-hover: #ffc0b8;
+  --danger-contrast: #2b0b08;
+  --success: #9ae8b3;
+  --kurs-badge: #cfc2ff;
+  --token-highlight: #f3b95f;
+  --token-frontmatter: #d8b3ef;
+  --token-command: #f0c79a;
+  --token-command-name: #ffc08a;
+  --token-command-argument: #dbe98f;
+  --token-heading: #93e6cd;
+  --token-list: #f0c19b;
+  --token-inline: #f0c79a;
+}
+
+/* Akzentfarben: unabhaengig von der Palette waehlbar. Je Name ein heller und ein
+   dunkler Satz (Akzent, Hover, Kontrastschrift); welcher gilt, entscheidet das
+   Farbschema der Seite. Die Regeln stehen nach den Paletten und haben dieselbe
+   Spezifitaet, damit der gewaehlte Akzent die Palette uebersteuert. Ohne
+   data-accent bleibt der Akzent der Palette. */
+[data-accent="petrol"], [data-accent-preview="petrol"] {
+  --accent-light: #226b7b; --accent-light-hover: #195361; --accent-light-contrast: #ffffff;
+  --accent-dark: #79c9bc; --accent-dark-hover: #9eddd2; --accent-dark-contrast: #102e2b;
+}
+[data-accent="blue"], [data-accent-preview="blue"] {
+  --accent-light: #2a5db0; --accent-light-hover: #214a8f; --accent-light-contrast: #ffffff;
+  --accent-dark: #8fb6ef; --accent-dark-hover: #b3ceff; --accent-dark-contrast: #10203a;
+}
+[data-accent="green"], [data-accent-preview="green"] {
+  --accent-light: #2f7a3f; --accent-light-hover: #255f31; --accent-light-contrast: #ffffff;
+  --accent-dark: #8fd6a8; --accent-dark-hover: #b0e6c1; --accent-dark-contrast: #0d2a17;
+}
+[data-accent="ochre"], [data-accent-preview="ochre"] {
+  --accent-light: #9a6212; --accent-light-hover: #7c4e0e; --accent-light-contrast: #ffffff;
+  --accent-dark: #e2b168; --accent-dark-hover: #f0c88d; --accent-dark-contrast: #2d1c05;
+}
+[data-accent="violet"], [data-accent-preview="violet"] {
+  --accent-light: #6b3fb5; --accent-light-hover: #573196; --accent-light-contrast: #ffffff;
+  --accent-dark: #bda2f7; --accent-dark-hover: #d2c1fb; --accent-dark-contrast: #241340;
+}
+[data-accent="red"], [data-accent-preview="red"] {
+  --accent-light: #b02a1c; --accent-light-hover: #8e2013; --accent-light-contrast: #ffffff;
+  --accent-dark: #ff9f92; --accent-dark-hover: #ffc0b8; --accent-dark-contrast: #2b0b08;
+}
+:root[data-accent],
+[data-accent-preview] { --accent: var(--accent-light); --accent-hover: var(--accent-light-hover); --accent-contrast: var(--accent-light-contrast); }
+:root[data-palette^="dark"][data-accent],
+:root[data-palette^="dark"] [data-accent-preview] { --accent: var(--accent-dark); --accent-hover: var(--accent-dark-hover); --accent-contrast: var(--accent-dark-contrast); }
+/* Themes zeigen in ihrer Vorschau den gewaehlten Akzent: helle Paletten den
+   hellen, dunkle den dunklen Wert. Ohne Akzentwahl fehlen --accent-light/-dark,
+   dann bleibt der Palettenakzent. */
+[data-theme-preview^="light"] { --swatch-accent: var(--accent-light); }
+[data-theme-preview^="dark"] { --swatch-accent: var(--accent-dark); }
+
+/* Reiter „Darstellung“: Betriebsart und Theme-Auswahl mit Farbvorschau. Die
+   Betriebsarten sind Umschalter, deshalb abweichend von der gefuellten
+   Standard-Schaltflaeche: gewaehlt wird gefuellt, sonst nur Umriss. */
+.theme-modes { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0 var(--space-4); }
+.theme-modes button { flex: 1 1 150px; background: var(--panel); border-color: var(--border); color: var(--text); }
+.theme-modes button:hover { background: var(--panel); border-color: var(--accent); color: var(--text); }
+.theme-modes button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--space-2); margin: var(--space-2) 0 var(--space-4); }
+.theme-card { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text); text-align: left; }
+.theme-card:hover { border-color: var(--accent); background: var(--panel); }
+.theme-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.theme-card-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.theme-card-text strong { font-size: var(--fs-md); }
+.theme-card-text small { color: var(--muted); font-size: var(--fs-xs); }
+.theme-card[aria-pressed="true"] .theme-card-text strong::after { content: " · aktiv"; color: var(--accent); font-weight: 400; }
+/* Akzentwahl als Chips mit Farbpunkt. */
+.theme-accents { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0 var(--space-4); }
+.accent-choice { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--text); }
+.accent-choice:hover { background: var(--panel); border-color: var(--accent); color: var(--text); }
+.accent-choice[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.accent-dot { width: 14px; height: 14px; border-radius: var(--radius-pill); background: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent); }
+/* Im Kontrastmodus erzwingt der Browser eigene Farben. Die Farbvorschauen behalten
+   ihre Farbe, denn dafuer sind sie da; gewaehlte Akzente bekommen zusaetzlich eine
+   Textmarke, weil Umriss und Ring in diesem Modus wegfallen. */
+@media (forced-colors: active) {
+  .theme-swatch, .theme-swatch::before, .theme-swatch::after,
+  .accent-dot { forced-color-adjust: none; }
+  .theme-modes button[aria-pressed="true"]::after,
+  .accent-choice[aria-pressed="true"] > span:last-child::after { content: " · aktiv"; }
+}
+
+/* Vorschau: Flaechenfarbe, Panel mit Textzeilen und der Akzent des Themes. */
+.theme-swatch { position: relative; flex: 0 0 auto; width: 52px; height: 34px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-xs); }
+.theme-swatch::before {
+  content: "";
+  position: absolute;
+  inset: 4px 4px 4px 13px;
+  background:
+    linear-gradient(var(--text), var(--text)) 5px 6px / 14px 2px no-repeat,
+    linear-gradient(var(--muted), var(--muted)) 5px 12px / 20px 2px no-repeat,
+    var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+.theme-swatch::after { content: ""; position: absolute; left: 4px; top: 6px; width: 5px; height: 22px; background: var(--swatch-accent, var(--accent)); border-radius: var(--radius-pill); }

@@ -236,7 +236,7 @@ def register_deck_routes(app: Flask, runtime) -> None:
     def present_index():
         if not _present_built():
             raise ServiceUnavailable(
-                "Present-App ist noch nicht gebaut. Einmalig `inv deck-present` ausfuehren."
+                "Präsentationsansicht fehlt. Bitte `inv deck-present-build` ausführen."
             )
         html = (PRESENT_DIST / "index.html").read_text(encoding="utf-8")
         token = json.dumps(app.config["MATERIAL_CSRF_TOKEN"])
@@ -257,6 +257,6 @@ def register_deck_routes(app: Flask, runtime) -> None:
     def present_asset(filename):
         if not _present_built():
             raise ServiceUnavailable(
-                "Present-App ist noch nicht gebaut. Einmalig `inv deck-present` ausfuehren."
+                "Präsentationsansicht fehlt. Bitte `inv deck-present-build` ausführen."
             )
         return send_from_directory(PRESENT_DIST, filename)

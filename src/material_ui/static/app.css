@@ -2,7 +2,11 @@
    Die Stylesheets werden in der Reihenfolge app*.css geladen (siehe templates/index.html);
    die Aufteilung folgt dem urspruenglichen Aufbau, die Kaskade bleibt unveraendert. */
 
-:root {
+/* Standardpalette "hell". Derselbe Block faerbt die Vorschau im Einstellungsdialog
+   ([data-theme-preview]), damit jeder Farbwert genau einmal dasteht. Weitere
+   Paletten: app-themes.css. */
+:root,
+[data-theme-preview="light"] {
   color-scheme: light dark;
   --bg: #f1f4f8;
   --panel: #ffffff;
@@ -80,7 +84,9 @@
   }
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+[data-theme-preview="dark"] {
+  color-scheme: dark;
   --bg: #16181b;
   --panel: #202327;
   --text: #eceff3;
@@ -428,8 +434,30 @@ body {
   background: color-mix(in srgb, var(--accent) 16%, var(--panel));
 }
 
+/* Eingeklappt bleibt die Rail als Symbolleiste stehen: Ansichtswechsel und
+   Aufklappen funktionieren ohne Umweg ueber den Index-Kopf. */
 .workspace.index-collapsed .index-rail {
+  width: 100%;
+  padding: var(--space-2) 2px;
+  border-right: 0;
+}
+
+.workspace.index-collapsed .index-main {
   display: none;
+}
+
+.workspace.index-collapsed .rail-label {
+  display: none;
+}
+
+.index-rail-expand {
+  display: none;
+  order: 1;
+  margin-top: auto;
+}
+
+.workspace.index-collapsed .index-rail-expand {
+  display: flex;
 }
 
 .index-main {
@@ -539,7 +567,46 @@ body {
 }
 
 .folder-navigation summary h3 {
-  display: inline;
+  margin: 0;
+}
+
+/* Die Ansicht heisst schon im Index-Kopf; die Abschnittszeile bleibt als
+   schlanker Auf-/Zuklapp-Pfeil, damit der Name nicht doppelt dasteht. */
+#folderNavDetails > summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 2px 2px 4px;
+  list-style: none;
+  color: var(--muted);
+}
+
+#folderNavDetails > summary::-webkit-details-marker {
+  display: none;
+}
+
+#folderNavDetails > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform .15s ease;
+}
+
+#folderNavDetails:not([open]) > summary::before {
+  transform: rotate(-45deg);
+}
+
+/* Der gewaehlte Ordner bleibt beim Scrollen sichtbar, samt Pfadsuche. */
+#folderViewControls {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 6px 0 10px;
+  background: var(--panel);
 }
 
 .workspace.kurs-mode .folder-navigation {

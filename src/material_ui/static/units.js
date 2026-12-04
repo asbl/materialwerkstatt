@@ -1,4 +1,4 @@
-import { renderUnitPlanning, editPlanningMarker, clearUnitPlanningCache } from './unit-planning.js';
+import { renderUnitPlanning, editPlanningMarker, clearUnitPlanningCache, preloadUnitPlanning } from './unit-planning.js';
 import { openAssignPicker, openMovePicker, bindUnitDrag } from './unit-assign.js';
 import { startPointerDrag } from './pointer-drag.js';
 import { escapeHtml as esc, materialIcon, pairMaterialEntries, materialDisplay, normalizeSearch } from './ui-utils.js';
@@ -7,7 +7,10 @@ export { mergeUnitData, unitMatchesTags } from "./unit-data.js";
 import { createUnitEditor } from "./unit-editor.js";
 import { createUnitDates } from './unit-dates.js';
 import { createUnitNewForm } from './unit-new-form.js';
-import { filterMenuHtml, bindFilterMenu, unitGroups, matchesCompletion, passesFilters, normalizeCompletion } from './unit-filters.js';
+import { createUnitThemeDelete } from './unit-theme-delete.js';
+import { createUnitAttachForm } from './unit-attach-form.js';
+import { createUnitCompletion, hasDoneToggle } from './unit-completion.js';
+import { filterMenuHtml, bindFilterMenu, unitGroups, matchesCompletion, matchesSearch, passesFilters, normalizeCompletion, filtersActive, activeFilterChips } from './unit-filters.js';
 
 // Themen normalisieren (Gross-/Kleinschreibung, Whitespace), damit Dropdowns und
 // Loeschdialog dasselbe Thema trotz abweichender Schreibweise wiedererkennen.
@@ -30,64 +33,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     const host = document.createElement('span');
     container.append(host); actionSlots.set(host, unit);
     for (const action of unitActions.values()) mountUnitAction(action, unit, host);
-    const done = document.createElement('button');
-    done.type = 'button';
-    done.dataset.unitDone = '';
-    done.textContent = unit.data.fertig ? '✓ Fertig' : 'Als fertig markieren';
-    done.disabled = unit.data.fertig === true || saving.has(unit.path);
-    done.addEventListener('click', async () => {
-      if (saving.has(unit.path)) return;
-      const status = section.querySelector('[data-status]');
-      if (drafts.has(unit.path) || quickDates.has(unit.path)) {
-        status.textContent = 'Bitte zuerst die offenen Änderungen der Einheit speichern.';
-        return;
-      }
-      saving.add(unit.path); completionControls(unit.path, true);
-      status.textContent = 'Fertig-Status wird gespeichert …';
-      try {
-        const saved = await api('/api/units', { method: 'POST', body: JSON.stringify({
-          path: unit.path, revision: unit.revision, data: { ...unit.data, fertig: true },
-        }) });
-        saving.delete(unit.path);
-        applyCompletion(saved);
-      } catch (error) {
-        status.textContent = error.message;
-        completionControls(unit.path, false);
-      } finally { saving.delete(unit.path); }
-    });
-    container.append(done);
-  }
-  // Arbeitsblätter und Präsentationen tragen einen eigenen Fertig-Status.
-  const hasDoneToggle = entry => entry.worksheet === true || entry.presentation === true;
-  function applyCompletion(saved) {
-    const unit = units.find(item => item.path === saved.path);
-    if (!unit) return;
-    Object.assign(unit, saved);
-    for (const entry of unit.materialEntries || []) {
-      if (hasDoneToggle(entry)) entry.fertig = saved.data.arbeitsblaetter_fertig?.[entry.path] ?? saved.data.fertig === true;
-    }
-    for (const card of section.querySelectorAll('[data-unit-path]')) {
-      if (card.dataset.unitPath !== unit.path) continue;
-      const done = unit.data.fertig === true;
-      const badge = card.querySelector('.unit-completion');
-      if (badge) {
-        badge.textContent = done ? 'Fertig' : 'In Bearbeitung';
-        badge.classList.toggle('is-done', done);
-      }
-      for (const toggle of card.querySelectorAll('[data-worksheet-done]')) {
-        toggle.checked = unit.materialEntries?.find(entry => entry.path === toggle.dataset.worksheetDone)?.fertig === true;
-      }
-      for (const button of card.querySelectorAll('[data-unit-done]')) button.textContent = done ? '✓ Fertig' : 'Als fertig markieren';
-      if (!matchesCompletion({ data: { fertig: done } }, completionFilter)) card.remove();
-    }
-    completionControls(unit.path, false);
-    section.querySelector('[data-status]').textContent = '';
-  }
-  function completionControls(path, disabled) {
-    for (const card of section.querySelectorAll('[data-unit-path]')) {
-      if (card.dataset.unitPath !== path) continue;
-      for (const control of card.querySelectorAll('[data-worksheet-done], [data-unit-done]')) control.disabled = disabled || (control.hasAttribute('data-unit-done') && units.find(unit => unit.path === path)?.data.fertig === true);
-    }
+    container.append(doneButton(unit));
   }
   function registerAction(action) {
     if (!action?.id || typeof action.mount !== 'function' || unitActions.has(action.id)) throw new Error('Ungültige oder doppelte Einheitenaktion.');
@@ -103,16 +49,22 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       }
     };
   }
-  let groupDefaults = [];
-  let section, units = [], schoolClass = '', schoolTerm = '', schoolYear = '', showUndated = false, tagFilter = '', completionFilter = '', subjectFilter = '', groupFilter = '', onlyUndated = false;
-  let movingMaterial = false;
   const drafts = new Map();
-  let draftKey = '';
   const saving = new Set();
+  const { doneButton, applyCompletion, completionControls } = createUnitCompletion({ api, getSection: () => section,
+    getUnits: () => units, getCompletionFilter: () => completionFilter, saving,
+    hasOpenChanges: path => drafts.has(path) || quickDates.has(path), render: () => render() });
+  let groupDefaults = [];
+  let section, units = [], schoolClass = '', schoolTerm = '', schoolYear = '', showUndated = false, tagFilter = '', completionFilter = '', subjectFilter = '', groupFilter = '', onlyUndated = false, searchFilter = '';
+  let searchTimer, pendingFocus = '';
+  // Ladefehler bleiben sichtbar, bis ein Reload sie aufloest: render() baut die
+  // Sektion neu auf und wuerde eine Meldung in [data-status] sonst verlieren.
+  let loadErrors = [];
+  let movingMaterial = false;
+  let draftKey = '';
   const justCreated = new Set();
   let newUnitDraft = null;
-  let attachDraft = null, attaching = false;
-  let themeDeleteDraft = null, deletingTheme = false;
+  let attachDraft = null;
   let pendingPlanning = null;
   let workspaceKey = '', active = false, skipCapture = true, scrollTimer;
   let selectedUnitPath = '', lastDocumentPath = '', pendingRevealPath = '';
@@ -121,11 +73,30 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
   function persistWorkspace() {
     if (!workspaceKey) return;
     try {
-      sessionStorage.setItem(workspaceKey, JSON.stringify({ schoolClass, schoolTerm, schoolYear, showUndated, tagFilter, completionFilter, subjectFilter, groupFilter, onlyUndated,
+      sessionStorage.setItem(workspaceKey, JSON.stringify({ schoolClass, schoolTerm, schoolYear, showUndated, tagFilter, completionFilter, subjectFilter, groupFilter, onlyUndated, searchFilter,
         newUnitDraft, attachDraft, selectedUnitPath, lastDocumentPath, pendingRevealPath, expanded: [...expanded], scrollPositions: [...scrollPositions],
         quickDates: [...quickDates] }));
     } catch { /* In-memory drafts still survive view changes if storage is unavailable. */ }
   }
+  const filterState = () => ({ schoolYear, tagFilter, completionFilter, subjectFilter, groupFilter, onlyUndated, searchFilter });
+  // Filter gelten pro Auswahl: ein Klassenwechsel behaelt nur das Schuljahr,
+  // „Filter zurücksetzen“ leert auch das.
+  function resetFilters({ keepYear = true } = {}) {
+    if (!keepYear) schoolYear = '';
+    subjectFilter = ''; groupFilter = ''; tagFilter = ''; completionFilter = ''; onlyUndated = false; searchFilter = '';
+  }
+  function clearFilter(key) {
+    if (key === 'schoolYear') schoolYear = '';
+    else if (key === 'subject') subjectFilter = '';
+    else if (key === 'group') groupFilter = '';
+    else if (key === 'tag') tagFilter = '';
+    else if (key === 'completion') completionFilter = '';
+    else if (key === 'onlyUndated') onlyUndated = false;
+    else if (key === 'search') searchFilter = '';
+  }
+  // Fokus nach einem Filterwechsel zurückgeben: render() ersetzt die ganze
+  // Sektion, sonst landet der Fokus auf dem Body.
+  function renderFocused(selector) { pendingFocus = selector; render(); }
   function captureView() {
     if (!active || skipCapture || !section) return;
     for (const details of section.querySelectorAll('details[data-state-key]')) expanded.set(details.dataset.stateKey, details.open);
@@ -167,8 +138,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       || new Date().toLocaleDateString('sv-SE'));
   }
   const uses = unit => (unit.data.einsatz || []).filter(use => (!schoolYear || year(use.datum) === schoolYear)
-    && (!schoolTerm || term(use.datum) === schoolTerm));
-  function classChoices() {
+    && (!schoolTerm || term(use.datum) === schoolTerm));  function classChoices() {
     const choices = new Map();
     for (const unit of displayedUnits()) {
       const grade = Number(unit.klasse.replace('klasse-', ''));
@@ -186,9 +156,13 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
   }
   const dateSummary = unit => {
     const dates = [...new Set(uses(unit).map(use => use.datum))].sort();
-    const multipleYears = new Set(dates.map(value => value.slice(0, 4))).size > 1;
-    return dates.map(value => `<time datetime="${esc(value)}" title="${labelDate(value)}">${multipleYears ? labelDate(value) : labelDate(value).slice(0, 5)}</time>`).join(' · ')
-      || (unit.data.datumsneutral ? 'wiederkehrend' : 'Ohne Datum');
+    if (!dates.length) return unit.data.datumsneutral ? 'wiederkehrend' : 'Ohne Datum';
+    // Ohne Schuljahresfilter sind die Jahre nicht eindeutig: dann das Jahr nennen.
+    const label = value => (schoolYear ? labelDate(value).slice(0, 5) : labelDate(value));
+    const more = dates.length > 1
+      ? ` <small class="unit-dates-more" title="${esc(dates.map(labelDate).join(' · '))}">+${dates.length - 1}</small>`
+      : '';
+    return `<time datetime="${esc(dates[0])}" title="${labelDate(dates[0])}">${label(dates[0])}</time>${more}`;
   };
   const firstDate = unit => uses(unit).map(use => use.datum).sort()[0] || '9999';
   function typeIcon(type) {
@@ -245,6 +219,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       if (schoolYear && !uses(owner).length && !owner.data.datumsneutral) schoolYear = '';
       if (!passesFilters(owner, { tagFilter, completionFilter: '' })) tagFilter = '';
       if (!matchesCompletion(owner, completionFilter)) completionFilter = '';
+      if (!matchesSearch(owner, searchFilter)) searchFilter = '';
       if (subjectFilter && owner.fach !== subjectFilter) subjectFilter = '';
       if (!passesFilters(owner, { groupFilter, onlyUndated, groupDefaults, schoolYear })) { groupFilter = ''; onlyUndated = false; }
       if (active) { render(); pendingRevealPath = ''; }
@@ -655,6 +630,58 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       ...units.filter(unit => unit.klasse === schoolClass).flatMap(unit => (unit.data.einsatz || []).map(use => use.lerngruppe)), value].filter(Boolean))].sort();
     return `<select name="lerngruppe"><option value="">Automatisch nach Schuljahr</option>${groups.map(group => `<option value="${esc(group)}" ${group === value ? 'selected' : ''}>${esc(group)}</option>`).join('')}</select>`;
   }
+  function renderFilterChips(container, count) {
+    container.replaceChildren();
+    const chips = activeFilterChips(filterState());
+    if (!chips.length) return;
+    const counter = document.createElement('span');
+    counter.className = 'unit-filter-count';
+    counter.setAttribute('role', 'status');
+    counter.textContent = `${count} ${count === 1 ? 'Einheit' : 'Einheiten'}`;
+    container.append(counter);
+    for (const chip of chips) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'unit-filter-chip'; button.dataset.filterChip = chip.key;
+      button.setAttribute('aria-label', `Filter ${chip.label} entfernen`);
+      button.title = `Filter ${chip.label} entfernen`;
+      button.textContent = chip.label;
+      const cross = document.createElement('span');
+      cross.setAttribute('aria-hidden', 'true'); cross.textContent = '×';
+      button.append(' ', cross);
+      button.onclick = () => { clearFilter(chip.key); renderFocused(chip.key === 'search' ? '[data-unit-search]' : '.unit-filters > summary'); };
+      container.append(button);
+    }
+    const reset = document.createElement('button');
+    reset.type = 'button'; reset.className = 'unit-filter-reset'; reset.dataset.filterReset = ''; reset.textContent = 'Filter zurücksetzen';
+    reset.onclick = () => { resetFilters({ keepYear: false }); renderFocused('[data-unit-search]'); };
+    container.append(reset);
+  }
+  function renderLoadErrors() {
+    const box = section.querySelector('[data-errors]');
+    if (!box) return;
+    box.replaceChildren();
+    for (const message of loadErrors) {
+      const line = document.createElement('p');
+      line.textContent = message;
+      box.append(line);
+    }
+  }
+  // Aufklappmenues der Leiste: Esc schliesst das offene Menue und gibt den Fokus
+  // an den Ausloeser zurueck; ein neues Menue schliesst die uebrigen.
+  function bindToolbarMenus() {
+    for (const menu of section.querySelectorAll('.unit-toolbar > details')) {
+      const summary = menu.querySelector(':scope > summary');
+      menu.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !menu.open) return;
+        event.preventDefault(); event.stopPropagation();
+        menu.open = false;
+        summary?.focus();
+      });
+      summary?.addEventListener('click', () => {
+        for (const other of section.querySelectorAll('.unit-toolbar > details[open]')) if (other !== menu) other.open = false;
+      });
+    }
+  }
   function render() {
     actionSlots.clear();
     captureView();
@@ -668,7 +695,8 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     section.innerHTML = `<h2 class="visually-hidden">Unterrichtseinheiten</h2>
       <div class="unit-class-badges" role="group" aria-label="Klasse">${classes.map(choice => `<button type="button" data-class="${esc(choice.schoolClass)}" data-term="${choice.half}" aria-label="${choice.label === 'E' ? 'Einführungsphase' : choice.half ? choice.label : `Klasse ${choice.label}`}" aria-pressed="${choice.key === selectedClass?.key}">${esc(choice.label)}</button>`).join('')}</div>
       <div class="unit-toolbar">
-        ${filterMenuHtml({ years, schoolYear, tagFilter, completionFilter, subjectFilter, groupFilter, onlyUndated,
+        <input type="search" class="unit-search" data-unit-search value="${esc(searchFilter)}" placeholder="Einheiten durchsuchen" aria-label="Einheiten durchsuchen">
+        ${filterMenuHtml({ years, schoolYear, tagFilter, completionFilter, subjectFilter, groupFilter, onlyUndated, searchFilter,
           subjects: [...new Set([...displayedUnits().map(unit => unit.fach), subjectFilter].filter(Boolean))].sort(),
           groups: [...new Set([...displayedUnits().filter(unit => unit.klasse === schoolClass).flatMap(unit => unitGroups(unit, groupDefaults, schoolYear)), groupFilter].filter(Boolean))].sort(),
           tags: [...new Set(displayedUnits().filter(unit => unit.klasse === schoolClass).flatMap(unit => unit.data.tags || []))].sort() })}
@@ -686,33 +714,45 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
         </details>
         <label class="unit-toggle"><input type="checkbox" data-show-undated ${showUndated ? 'checked' : ''}> Undatierte Einheiten bearbeiten</label>
       </div>
+      <div class="unit-filter-chips" data-filter-chips></div>
+      <div data-errors role="alert"></div>
       <div data-new-unit-form></div><div data-attach-form></div><div data-theme-delete-form></div><p data-status role="status"></p><div data-groups></div>`;
     watchDetails(section.querySelector('.unit-filters'), 'filters');
+    renderLoadErrors();
+    const visibleUnits = displayedUnits().filter(unit => unit.klasse === schoolClass && passesFilters(unit, { completionFilter, tagFilter, subjectFilter, groupFilter, onlyUndated, groupDefaults, schoolYear, searchFilter }) && (uses(unit).length || unit.data.datumsneutral || ((showUndated || onlyUndated) && !(unit.data.einsatz || []).length) || drafts.has(unit.path) || quickDates.has(unit.path) || (justCreated.has(unit.path) && !(unit.data.einsatz || []).length)));
+    const topicOf = unit => (unit.data.datumsneutral ? '' : unit.data.thema.split('/').map(part => part.trim()).filter(Boolean).join(' / '));
+    const topicKey = (klasse, fach, topic) => `topic:${klasse}:${fach}:${topic}`;
     const groups = new Map();
-    for (const unit of displayedUnits().filter(unit => unit.klasse === schoolClass && passesFilters(unit, { completionFilter, tagFilter, subjectFilter, groupFilter, onlyUndated, groupDefaults, schoolYear }) && (uses(unit).length || unit.data.datumsneutral || (showUndated && !(unit.data.einsatz || []).length) || drafts.has(unit.path) || quickDates.has(unit.path) || (justCreated.has(unit.path) && !(unit.data.einsatz || []).length)))) {
-      const topic = unit.data.datumsneutral ? '' : unit.data.thema.split('/').map(part => part.trim()).filter(Boolean).join(' / ');
-      if (!groups.has(topic)) groups.set(topic, { entries: [], first: '9999' });
-      const group = groups.get(topic);
+    for (const unit of visibleUnits) {
+      // Fach gehoert zum Gruppenschluessel: gleichnamige Themen zweier Faecher
+      // bleiben getrennt.
+      const topic = topicOf(unit), fach = unit.fach || '';
+      const key = `${fach}\u0000${topic}`;
+      if (!groups.has(key)) groups.set(key, { topic, fach, entries: [], first: '9999' });
+      const group = groups.get(key);
       group.entries.push(unit);
       if (firstDate(unit) < group.first) group.first = firstDate(unit);
     }
+    const multipleSubjects = new Set(visibleUnits.map(unit => unit.fach).filter(Boolean)).size > 1;
     const container = section.querySelector('[data-groups]');
-    // Reveal the chronological tree only once calendar rows are in place.
-    // Otherwise late dates split topics and move already visible unit cards.
-    container.hidden = true;
+    // Karten sofort zeigen: die Terminzeilen haengen sich ein, sobald der
+    // Kalender geantwortet hat. Bis dahin ist nur der Bereich „beschäftigt“.
     container.setAttribute('aria-busy', 'true');
-    const planningLoading = document.createElement('p');
-    planningLoading.className = 'unit-empty';
-    planningLoading.setAttribute('role', 'status');
-    planningLoading.textContent = 'Einheiten und Termine werden geladen …';
-    container.before(planningLoading);
+    renderFilterChips(section.querySelector('[data-filter-chips]'), visibleUnits.length);
     function renderGroups(nodes, parent) {
-      for (const [topic, node] of [...nodes].sort((a, b) => a[1].first.localeCompare(b[1].first) || a[0].localeCompare(b[0], 'de'))) {
+      for (const [key, node] of [...nodes].sort((a, b) => a[1].first.localeCompare(b[1].first) || a[1].topic.localeCompare(b[1].topic, 'de'))) {
+        const topic = node.topic;
         const group = document.createElement(topic ? 'details' : 'div');
         group.className = topic ? 'unit-topic' : 'unit-recurring';
         group.dataset.sortDate = node.first;
-        group.dataset.topicKey = `topic:${schoolClass}:${topic}`;
-        if (topic) { group.innerHTML = `<summary>${esc(topic)}</summary>`; group.open = true; }
+        // Ein Zuklappzustand pro Klasse, Fach und Thema; die Planung teilt Themen
+        // in mehrere Läufe und verwendet denselben Schlüssel.
+        group.dataset.topicKey = topicKey(schoolClass, node.fach, topic);
+        if (topic) {
+          const fach = multipleSubjects && node.fach ? `<small class="unit-fach">${esc(node.fach)}</small>` : '';
+          group.innerHTML = `<summary>${esc(topic)}${fach}</summary>`;
+          watchDetails(group, group.dataset.topicKey, true);
+        }
         for (const unit of node.entries.sort((a, b) => firstDate(a).localeCompare(firstDate(b)) || a.data.titel.localeCompare(b.data.titel, 'de'))) {
           const card = document.createElement('details');
           card.className = `unit-card${unit.data.typ === 'klausur' ? ' unit-exam' : ''}`;
@@ -752,9 +792,20 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       }
     }
     renderGroups(groups, container);
-    if (!groups.size) container.textContent = classes.length
-      ? 'Keine Einheiten für diese Auswahl. Über „Hinzufügen“ kannst du eine Lerneinheit anlegen oder einen Ordner einbinden.'
-      : 'Noch keine Unterrichtseinheiten angelegt. Über „Auswählen“ oben lässt sich vorhandenes Material durchsuchen, über „Hinzufügen“ eine erste Lerneinheit anlegen.';
+    if (!groups.size) {
+      const empty = document.createElement('p');
+      empty.className = 'unit-empty';
+      empty.textContent = classes.length
+        ? 'Keine Einheiten für diese Auswahl. Über „Hinzufügen“ kannst du eine Lerneinheit anlegen oder einen Ordner einbinden.'
+        : 'Noch keine Unterrichtseinheiten angelegt. Über „Material suchen“ oben lässt sich vorhandenes Material durchsuchen, über „Hinzufügen“ eine erste Lerneinheit anlegen.';
+      if (filtersActive(filterState())) {
+        const reset = document.createElement('button');
+        reset.type = 'button'; reset.className = 'unit-filter-reset'; reset.dataset.filterReset = ''; reset.textContent = 'Filter zurücksetzen';
+        reset.onclick = () => { resetFilters({ keepYear: false }); renderFocused('[data-unit-search]'); };
+        empty.append(' ', reset);
+      }
+      container.append(empty);
+    }
     const planningOptions = { host: container, api, schoolClass, schoolYear, schoolTerm, watchDetails,
       assign: (event, row, trigger) => assignToLesson(event, row, trigger),
       move: (event, row, trigger, unitPath) => moveLesson(event, row, trigger, unitPath),
@@ -769,22 +820,28 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       }
     };
     // RevealNavigationTarget muss spaeteren Fokus anstaendig liefern koennen:
-    // Die Gruppenliste bleibt versteckt, bis die Kalenderdaten da sind, und
-    // focus() auf nicht dargestellte Elemente bleibt wirkungslos.
+    // Terminzeilen und freie Stunden entstehen nachtraeglich, focus() auf noch
+    // nicht dargestellte Elemente bleibt wirkungslos.
     pendingPlanning = renderUnitPlanning(planningOptions);
-    pendingPlanning.finally(() => {
-      container.hidden = false;
-      container.removeAttribute('aria-busy');
-      planningLoading.remove();
-    });
+    pendingPlanning.finally(() => container.removeAttribute('aria-busy'));
     section.querySelector('[data-new-marker]').onclick = () => editPlanningMarker(planningOptions);
-    bindFilterMenu(section, { onYear: value => { schoolYear = value; render(); }, onCompletion: value => { completionFilter = value; render(); },
-      onTags: value => { tagFilter = value; render(); },
-      onSubject: value => { subjectFilter = value; render(); }, onGroup: value => { groupFilter = value; render(); },
-      onOnlyUndated: value => { onlyUndated = value; render(); } });
-    section.querySelectorAll('[data-class]').forEach(button => { button.onclick = () => { schoolClass = button.dataset.class; schoolTerm = button.dataset.term; render(); }; });
-    section.querySelector('[data-show-undated]').onchange = event => { showUndated = event.target.checked; render(); };
-    section.querySelector('[data-refresh]').onclick = load;
+    bindFilterMenu(section, { onYear: value => { schoolYear = value; renderFocused('[data-year]'); }, onCompletion: value => { completionFilter = value; renderFocused('[data-completion-filter]'); },
+      onTags: value => { tagFilter = value; renderFocused('[data-tag-filter]'); },
+      onSubject: value => { subjectFilter = value; renderFocused('[data-subject-filter]'); }, onGroup: value => { groupFilter = value; renderFocused('[data-group-filter]'); },
+      // „Nur ohne Termin“ braucht die undatierten Einheiten; sonst bleibt der Filter wirkungslos.
+      onOnlyUndated: value => { onlyUndated = value; if (value) showUndated = true; renderFocused('[data-only-undated]'); } });
+    // Die Suche reagiert auf jeden Tastendruck, rendert aber gebündelt und gibt
+    // den Fokus samt Schreibmarke an das Feld zurück.
+    const searchInput = section.querySelector('[data-unit-search]');
+    searchInput.addEventListener('input', () => {
+      searchFilter = searchInput.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => renderFocused('[data-unit-search]'), 150);
+    });
+    searchInput.addEventListener('keydown', event => { if (event.key === 'Escape' && searchInput.value) { searchFilter = ''; renderFocused('[data-unit-search]'); } });
+    section.querySelectorAll('[data-class]').forEach(button => { button.onclick = () => { schoolClass = button.dataset.class; schoolTerm = button.dataset.term; resetFilters(); render(); }; });
+    section.querySelector('[data-show-undated]').onchange = event => { showUndated = event.target.checked; renderFocused('[data-show-undated]'); };
+    section.querySelector('[data-refresh]').onclick = () => load();
     section.querySelector('[data-new-unit]').onclick = () => {
       if (!newUnitDraft) newUnitDraft = { fach: units.find(unit => unit.klasse === schoolClass)?.fach || 'mathematik', klasse: schoolClass.replace('klasse-', '') || '05', titel: '', thema: '', datum: '', datumsneutral: false };
       persistWorkspace(); renderNewUnitForm(); section.querySelector(".unit-create-form [name=thema]")?.focus();
@@ -795,15 +852,28 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     renderThemeDeleteForm();
     markSelection();
     bindMenu('[data-add-menu]');
+    bindToolbarMenus();
     section.querySelector('[data-options-menu]').open = optionsOpen;
     section.querySelector('[data-options-menu] button').addEventListener('click', () => { section.querySelector('[data-options-menu]').open = false; });
-    section.dataset.positionKey = `${schoolClass}:${schoolTerm}:${schoolYear}:${tagFilter}:${completionFilter}:${subjectFilter}:${groupFilter}:${onlyUndated}`;
+    section.dataset.positionKey = `${schoolClass}:${schoolTerm}:${schoolYear}:${tagFilter}:${completionFilter}:${subjectFilter}:${groupFilter}:${onlyUndated}:${searchFilter}`;
     skipCapture = false;
+    // Der Fokus faellt beim Neuaufbau der Sektion auf den Body; nach einem
+    // Filterwechsel kehrt er zum bedienten Element zurueck.
+    if (pendingFocus) {
+      const target = section.querySelector(pendingFocus);
+      pendingFocus = '';
+      if (target) {
+        target.focus({ preventScroll: true });
+        if (target.type === 'search') {
+          try { target.setSelectionRange(target.value.length, target.value.length); } catch { /* Feld ohne Auswahlbereich */ }
+        }
+      }
+    }
     persistWorkspace();
     const position = scrollPositions.get(section.dataset.positionKey) || 0;
     if (active) section.scrollTop = position;
-    // Solange die Kalenderdaten laden, ist die Liste verborgen und zu kurz: der Browser setzt die
-    // Position dann auf 0 zurueck. Nach dem Aufbau wird sie wiederhergestellt.
+    // Die Terminzeilen kommen nachtraeglich; dabei kann die Liste ihre Hoehe
+    // aendern und der Browser die Position zuruecksetzen.
     const restoreKey = section.dataset.positionKey;
     pendingPlanning.finally(() => {
       if (active && position && section.dataset.positionKey === restoreKey && section.scrollTop < position) section.scrollTop = position;
@@ -814,9 +884,9 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     if (!unit) return;
     captureView(); skipCapture = true;
     selectedUnitPath = unit.path; pendingRevealPath = '';
-    schoolClass = unit.klasse; schoolYear = ''; schoolTerm = unitTerm(unit); tagFilter = ''; completionFilter = ''; subjectFilter = ''; groupFilter = ''; onlyUndated = false; showUndated = true;
+    schoolClass = unit.klasse; schoolYear = ''; schoolTerm = unitTerm(unit); searchFilter = ''; tagFilter = ''; completionFilter = ''; subjectFilter = ''; groupFilter = ''; onlyUndated = false; showUndated = true;
     const topic = unit.data.thema.split('/').map(part => part.trim()).filter(Boolean).join(' / ');
-    expanded.set(`topic:${unit.klasse}:${topic}`, true);
+    expanded.set(`topic:${unit.klasse}:${unit.fach || ''}:${topic}`, true);
     expanded.set(`unit:${unit.path}`, true);
   }
   function revealNavigationTarget() {
@@ -890,7 +960,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
   }
   const { renderNewUnitForm } = createUnitNewForm({ api, getSection: () => section, getUnits: () => units,
     getDraft: () => newUnitDraft, setDraft: value => { newUnitDraft = value; }, persistWorkspace, watchDetails,
-    normalizeThemeValue, isDeletingTheme: () => deletingTheme, openThemeDeleteDialog: seed => openThemeDeleteDialog(seed),
+    normalizeThemeValue, isDeletingTheme: () => isDeletingTheme(), openThemeDeleteDialog: seed => openThemeDeleteDialog(seed),
     onCreated: created => {
       justCreated.add(created.path); schoolClass = created.klasse; schoolYear = ''; schoolTerm = unitTerm(created); persistWorkspace();
       units = [...units.filter(unit => unit.path !== created.path), created];
@@ -900,313 +970,22 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       render(); revealNavigationTarget();
       section.querySelector('[data-status]').textContent = 'Lerneinheit angelegt.';
     } });
-  function openThemeDeleteDialog(seed = {}) {
-    if (deletingTheme) return;
-    const grade = /^(?:klasse-)?(\d{1,2})$/.exec((seed.klasse || schoolClass || '').trim());
-    const klassen = [...new Set(units.map(unit => unit.klasse))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
-    const klasse = grade ? `klasse-${grade[1].padStart(2, '0')}` : klassen[0] || '';
-    themeDeleteDraft = { klasse, fach: (seed.fach || '').trim(), thema: seed.thema || '', ersatz: '', ersatzNew: '' };
-    renderThemeDeleteForm();
-    section.querySelector('[data-theme-delete-form] [name=thema]')?.focus();
-  }
-  function renderThemeDeleteForm() {
-    const container = section.querySelector('[data-theme-delete-form]');
-    if (!container) return;
-    container.replaceChildren();
-    if (!themeDeleteDraft) return;
-    const form = document.createElement('form');
-    form.className = 'unit-create-form unit-theme-delete-form';
-    form.innerHTML = `<strong>Thema löschen</strong>
-      <div class="grid"><label>Fach<select name="fach" required></select></label><label>Klasse<select name="klasse" required></select></label></div>
-      <label>Zu löschendes Thema<select name="thema" required></select></label>
-      <label>Einheiten übernehmen in<select name="ersatz" required></select></label>
-      <div data-ersatz-new-wrap hidden><label>Neues Thema<input name="ersatz-new" placeholder="z. B. Potenzen"></label></div>
-      <p class="muted" data-theme-count></p>
-      <button type="submit" ${deletingTheme ? 'disabled' : ''}>Thema löschen</button><button type="button" data-cancel-theme-delete>Abbrechen</button><p role="status"></p>`;
-    const NEW_THEME = '__new__';
-    const themaSelect = form.elements['thema'];
-    const ersatzSelect = form.elements['ersatz'];
-    const ersatzWrap = form.querySelector('[data-ersatz-new-wrap]');
-    function klassen() { return [...new Set(units.map(unit => unit.klasse))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true })); }
-    function faecher() {
-      return [...new Set(units.filter(unit => unit.klasse === themeDeleteDraft.klasse).map(unit => unit.fach).filter(Boolean))]
-        .sort((a, b) => a.localeCompare(b, 'de'));
-    }
-    function themes() {
-      const fach = themeDeleteDraft.fach.toLocaleLowerCase('de');
-      return [...new Set(units.filter(unit => unit.klasse === themeDeleteDraft.klasse
-        && (unit.fach || '').toLocaleLowerCase('de') === fach).map(unit => unit.data.thema))]
-        .sort((a, b) => a.localeCompare(b, 'de'));
-    }
-    function affectedUnits(thema) {
-      return units.filter(unit => unit.klasse === themeDeleteDraft.klasse
-        && (unit.fach || '').toLocaleLowerCase('de') === themeDeleteDraft.fach.toLocaleLowerCase('de')
-        && normalizeThemeValue(unit.data.thema) === normalizeThemeValue(thema));
-    }
-    function optionNode(value) {
-      const option = document.createElement('option');
-      option.value = value; option.textContent = value;
-      return option;
-    }
-    function newOptionNode() {
-      const option = document.createElement('option');
-      option.value = NEW_THEME; option.textContent = '+ Neues Thema…'; option.dataset.new = '1';
-      return option;
-    }
-    function refreshBase() {
-      const list = klassen();
-      form.elements.klasse.replaceChildren(...list.map(optionNode));
-      form.elements.klasse.value = list.includes(themeDeleteDraft.klasse) ? themeDeleteDraft.klasse : list[0] || '';
-      themeDeleteDraft.klasse = form.elements.klasse.value;
-      const subjects = faecher();
-      form.elements.fach.replaceChildren(...subjects.map(optionNode));
-      const matchedFach = subjects.find(subject => subject.toLocaleLowerCase('de') === themeDeleteDraft.fach.toLocaleLowerCase('de'));
-      form.elements.fach.value = matchedFach || subjects[0] || '';
-      themeDeleteDraft.fach = form.elements.fach.value;
-      refreshThemes();
-    }
-    function refreshThemes() {
-      const list = themes();
-      themaSelect.replaceChildren(...list.map(optionNode));
-      const matched = list.find(theme => normalizeThemeValue(theme) === normalizeThemeValue(themeDeleteDraft.thema));
-      themaSelect.value = matched || list[0] || '';
-      themeDeleteDraft.thema = themaSelect.value;
-      refreshErsatz();
-    }
-    function refreshErsatz() {
-      const current = normalizeThemeValue(themeDeleteDraft.thema);
-      const remaining = themes().filter(theme => normalizeThemeValue(theme) !== current);
-      ersatzSelect.replaceChildren(...remaining.map(optionNode), newOptionNode());
-      const matched = themeDeleteDraft.ersatz
-        && remaining.find(theme => normalizeThemeValue(theme) === normalizeThemeValue(themeDeleteDraft.ersatz));
-      if (matched) {
-        ersatzSelect.value = matched;
-        ersatzWrap.hidden = true;
-        form.elements['ersatz-new'].required = false;
-      } else {
-        ersatzSelect.value = NEW_THEME;
-        ersatzWrap.hidden = false;
-        form.elements['ersatz-new'].required = true;
-        form.elements['ersatz-new'].value = themeDeleteDraft.ersatz || '';
+  const { openThemeDeleteDialog, renderThemeDeleteForm, isDeletingTheme } = createUnitThemeDelete({ api, getSection: () => section,
+    getUnits: () => units, getSchoolClass: () => schoolClass, normalizeThemeValue, load,
+    onThemeRemoved: (removed, replacement) => {
+      // Angefangene Formulare sollen das gelöschte Thema nicht versehentlich neu anlegen.
+      for (const draft of [newUnitDraft, attachDraft]) {
+        if (draft && normalizeThemeValue(draft.thema || '') === removed) draft.thema = replacement;
       }
-      updateCount();
-    }
-    function currentErsatzValue() {
-      return ersatzSelect.selectedOptions[0]?.dataset.new === '1'
-        ? form.elements['ersatz-new'].value.trim() : ersatzSelect.value;
-    }
-    function updateCount() {
-      const affected = affectedUnits(themeDeleteDraft.thema);
-      form.querySelector('[data-theme-count]').textContent = affected.length
-        ? `${affected.length} ${affected.length === 1 ? 'Einheit gehört' : 'Einheiten gehören'} zu diesem Thema.`
-        : 'Keine Einheiten mit diesem Thema.';
-    }
-    form.elements.klasse.addEventListener('change', () => {
-      themeDeleteDraft.klasse = form.elements.klasse.value;
-      themeDeleteDraft.fach = ''; themeDeleteDraft.thema = ''; themeDeleteDraft.ersatz = '';
-      refreshBase();
-    });
-    form.elements.fach.addEventListener('change', () => {
-      themeDeleteDraft.fach = form.elements.fach.value;
-      themeDeleteDraft.thema = ''; themeDeleteDraft.ersatz = '';
-      refreshThemes();
-    });
-    themaSelect.addEventListener('change', () => { themeDeleteDraft.thema = themaSelect.value; refreshErsatz(); });
-    ersatzSelect.addEventListener('change', () => {
-      const isNew = ersatzSelect.selectedOptions[0]?.dataset.new === '1';
-      themeDeleteDraft.ersatz = currentErsatzValue();
-      ersatzWrap.hidden = !isNew;
-      form.elements['ersatz-new'].required = isNew;
-      if (isNew) form.elements['ersatz-new'].focus();
-    });
-    form.elements['ersatz-new'].addEventListener('input', () => { themeDeleteDraft.ersatz = currentErsatzValue(); });
-    form.querySelector('[data-cancel-theme-delete]').onclick = () => {
-      if (deletingTheme) return;
-      themeDeleteDraft = null; renderThemeDeleteForm();
-    };
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (deletingTheme || !themeDeleteDraft) return;
-      const thema = themaSelect.value;
-      const ersatz = currentErsatzValue();
-      if (!ersatz) { form.querySelector('[role=status]').textContent = 'Bitte ein Ersatzthema angeben.'; return; }
-      const affected = affectedUnits(thema);
-      if (!window.confirm(`Thema „${thema}" löschen? ${affected.length} ${affected.length === 1 ? 'Einheit wechselt' : 'Einheiten wechseln'} zum Thema „${ersatz}".`)) return;
-      deletingTheme = true; form.querySelector('[type=submit]').disabled = true;
-      try {
-        const result = await api('/api/units/theme-delete', { method: 'POST',
-          body: JSON.stringify({ fach: themeDeleteDraft.fach, klasse: themeDeleteDraft.klasse, thema, ersatz }) });
-        const removed = normalizeThemeValue(result.removed || thema);
-        // Angefangene Formulare sollen das gelöschte Thema nicht versehentlich neu anlegen.
-        if (newUnitDraft && normalizeThemeValue(newUnitDraft.thema || '') === removed) { newUnitDraft.thema = result.ersatz; }
-        if (attachDraft && normalizeThemeValue(attachDraft.thema || '') === removed) { attachDraft.thema = result.ersatz; }
-        persistWorkspace();
-        themeDeleteDraft = null; renderThemeDeleteForm();
-        await load();
-        section.querySelector('[data-status]').textContent = `Thema gelöscht. ${result.updated.length} ${result.updated.length === 1 ? 'Einheit gehört' : 'Einheiten gehören'} jetzt zu „${result.ersatz}".`;
-      } catch (error) {
-        form.querySelector('[role=status]').textContent = error.message;
-        if (form.isConnected) form.querySelector('[type=submit]').disabled = false;
-      } finally { deletingTheme = false; }
-    };
-    if (!klassen().length) form.querySelector('[role=status]').textContent = 'Keine Klassen mit Einheiten gefunden.';
-    refreshBase();
-    container.append(form);
-  }
-  async function attachFolder(path = null, reload = false) {
-    if (!(await views.switchTo('units'))) return;
-    if (attachDraft && !reload && (!path || path === attachDraft.path)) { renderAttachForm(); return; }
-    section.querySelector('[data-status]').textContent = 'Ordner werden geladen…';
-    try {
-      const query = path ? `path=${encodeURIComponent(path)}` : `klasse=${encodeURIComponent(schoolClass)}`;
-      const payload = await api(`/api/units/folders?${query}`);
-      const today = new Date();
-      const datum = attachDraft?.datum || `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-      attachDraft = { folders: payload.folders, path: path || '', search: '', datum, lerngruppe: attachDraft?.lerngruppe || '', titel: '', thema: '' };
-      if (path && payload.folders[0]) {
-        attachDraft.titel = payload.folders[0].data.titel;
-        attachDraft.thema = payload.folders[0].data.thema;
-      }
-      persistWorkspace(); renderAttachForm();
-      section.querySelector(attachDraft.path ? '.unit-attach-form [name=datum]' : '[data-folder-search]')?.focus();
-      section.querySelector('[data-status]').textContent = payload.errors.join('\n');
-    } catch (error) { section.querySelector('[data-status]').textContent = error.message; }
-  }
-  function renderAttachForm() {
-    const container = section.querySelector('[data-attach-form]');
-    container.replaceChildren();
-    if (!attachDraft) return;
-    const form = document.createElement('form');
-    form.className = 'unit-attach-form unit-create-form';
-    form.innerHTML = `<strong>Vorhandenen Ordner einbinden</strong>
-      <label>Ordner suchen<input type="search" data-folder-search value="${esc(attachDraft.search)}" placeholder="Titel, Thema oder Ordnername"></label>
-      <label>Ordner<select data-folder-picker size="6" required></select></label>
-      <div data-attach-fields>
-        <p data-selected-folder class="unit-empty"></p><p data-existing-uses class="unit-empty"></p>
-        <label>Thema<select name="thema" required></select></label>
-        <div data-attach-theme-new hidden><label>Neues Thema<input name="thema-new" placeholder="z. B. Potenzen"></label></div>
-        <button type="button" data-theme-delete>Thema löschen…</button>
-        <label>Titel der Lerneinheit<input name="titel" required value="${esc(attachDraft.titel)}"></label>
-        <label>Datum<input name="datum" type="date" required value="${esc(attachDraft.datum)}"></label>
-        <label>Lerngruppe${groupSelect(attachDraft.lerngruppe)}</label>
-      </div>
-      <button type="submit" ${attaching ? 'disabled' : ''}>Einbinden und Datum speichern</button>
-      <button type="button" data-cancel-attach>Abbrechen</button><p role="status"></p>`;
-    const picker = form.querySelector('[data-folder-picker]');
-    const NEW_THEME = '__new__';
-    const themaSelect = form.elements['thema'];
-    const themaWrap = form.querySelector('[data-attach-theme-new]');
-    function selected() { return attachDraft.folders.find(folder => folder.path === attachDraft.path); }
-    function folderThemes(folder) {
-      return [...new Set(attachDraft.folders.filter(item => item.klasse === folder.klasse
-        && (item.fach || '').toLocaleLowerCase('de') === (folder.fach || '').toLocaleLowerCase('de'))
-        .map(item => item.data.thema))].sort((a, b) => a.localeCompare(b, 'de'));
-    }
-    function isNewTheme() { return themaSelect.selectedOptions[0]?.dataset.new === '1'; }
-    function currentThemaValue() { return isNewTheme() ? form.elements['thema-new'].value.trim() : themaSelect.value; }
-    function refreshAttachThemeOptions(currentValue) {
-      const folder = selected();
-      const list = folder ? folderThemes(folder) : [];
-      const normalized = currentValue ? normalizeThemeValue(currentValue) : '';
-      const matchedIndex = normalized ? list.findIndex(theme => normalizeThemeValue(theme) === normalized) : -1;
-      themaSelect.replaceChildren(...list.map(theme => {
-        const option = document.createElement('option');
-        option.value = theme; option.textContent = theme;
-        return option;
-      }));
-      const newOption = document.createElement('option');
-      newOption.value = NEW_THEME; newOption.textContent = '+ Neues Thema…'; newOption.dataset.new = '1';
-      themaSelect.append(newOption);
-      themaSelect.selectedIndex = matchedIndex === -1 ? list.length : matchedIndex;
-      themaWrap.hidden = !isNewTheme();
-      form.elements['thema-new'].required = isNewTheme();
-      if (isNewTheme()) form.elements['thema-new'].value = currentValue || '';
-      attachDraft.thema = currentThemaValue();
-    }
-    function updateSelection() {
-      const folder = picker.value === attachDraft.path && !picker.disabled ? selected() : null;
-      form.querySelector('[data-attach-fields]').hidden = !folder;
-      form.querySelector('[type=submit]').disabled = !folder || attaching;
-      form.querySelector('[data-selected-folder]').textContent = folder?.path || '';
-      form.querySelector('[data-existing-uses]').textContent = folder?.data.einsatz?.length
-        ? `Bisherige Einsätze bleiben erhalten: ${folder.data.einsatz.map(use => labelDate(use.datum)).join(' · ')}` : '';
-    }
-    function filterFolders() {
-      const needle = attachDraft.search.trim().toLocaleLowerCase('de');
-      const folders = attachDraft.folders.filter(folder => `${folder.path} ${folder.data.titel} ${folder.data.thema}`.toLocaleLowerCase('de').includes(needle));
-      picker.replaceChildren();
-      for (const folder of folders) {
-        const option = document.createElement('option');
-        option.value = folder.path;
-        const parts = folder.path.split('/');
-        const index = parts.findIndex(part => /^klasse-\d+$/.test(part));
-        option.textContent = `${folder.fach} · ${parts.slice(index + 1).join(' / ') || folder.data.titel}${folder.gespeichert ? ' · Zusammenfassung vorhanden' : ''}`;
-        option.title = folder.path;
-        picker.append(option);
-      }
-      if (!folders.some(folder => folder.path === attachDraft.path)) { attachDraft.path = ''; attachDraft.titel = ''; attachDraft.thema = ''; }
-      picker.value = attachDraft.path;
-      picker.disabled = !folders.length;
-      form.querySelector('[role=status]').textContent = folders.length ? '' : 'Keine passenden Ordner gefunden.';
-      updateSelection(); persistWorkspace();
-    }
-    picker.onchange = () => {
-      attachDraft.path = picker.value;
-      const folder = selected();
-      if (folder) {
-        attachDraft.titel = folder.data.titel; attachDraft.thema = folder.data.thema;
-        form.elements.titel.value = attachDraft.titel;
-        refreshAttachThemeOptions(attachDraft.thema);
-      }
-      updateSelection(); persistWorkspace();
-    };
-    form.querySelector('[data-folder-search]').oninput = event => { attachDraft.search = event.target.value; filterFolders(); };
-    for (const key of ['titel', 'datum', 'lerngruppe']) {
-      form.elements[key].oninput = () => { attachDraft[key] = form.elements[key].value; persistWorkspace(); };
-    }
-    themaSelect.addEventListener('change', () => {
-      themaWrap.hidden = !isNewTheme();
-      form.elements['thema-new'].required = isNewTheme();
-      if (isNewTheme()) form.elements['thema-new'].focus();
-      attachDraft.thema = currentThemaValue();
       persistWorkspace();
-    });
-    form.elements['thema-new'].addEventListener('input', () => { attachDraft.thema = currentThemaValue(); persistWorkspace(); });
-    form.querySelector('[data-theme-delete]').onclick = () => {
-      if (deletingTheme) return;
-      const folder = selected();
-      openThemeDeleteDialog({ fach: folder?.fach || '', klasse: folder?.klasse || schoolClass, thema: currentThemaValue() });
-    };
-    form.querySelector('[data-cancel-attach]').onclick = () => { if (!attaching) { attachDraft = null; persistWorkspace(); container.replaceChildren(); } };
-    form.onsubmit = async event => {
-      event.preventDefault();
-      const folder = selected();
-      if (!folder || attaching || picker.disabled || picker.value !== folder.path) return;
-      const payload = { path: folder.path, revision: folder.revision };
-      for (const key of ['titel', 'datum', 'lerngruppe']) payload[key] = form.elements[key].value.trim();
-      payload.thema = currentThemaValue();
-      attaching = true; form.querySelector('[type=submit]').disabled = true;
-      try {
-        const saved = await api('/api/units/attach', { method: 'POST', body: JSON.stringify(payload) });
-        schoolClass = saved.klasse; schoolYear = year(payload.datum); schoolTerm = unitTerm(saved); justCreated.add(saved.path); attachDraft = null; persistWorkspace();
-        await load();
-      } catch (error) {
-        const status = form.querySelector('[role=status]');
-        status.textContent = error.message;
-        if (error.status === 409) {
-          const reload = document.createElement('button');
-          reload.type = 'button'; reload.textContent = 'Ordnerdaten neu laden';
-          reload.onclick = () => attachFolder(folder.path, true);
-          status.append(reload);
-        }
-      }
-      finally { attaching = false; form.querySelector('[type=submit]').disabled = false; }
-    };
-    filterFolders(); updateSelection();
-    if (selected()) refreshAttachThemeOptions(attachDraft.thema);
-    container.append(form);
-
-  }
+    } });
+  const { attachFolder, renderAttachForm } = createUnitAttachForm({ api, views, getSection: () => section,
+    getSchoolClass: () => schoolClass, getDraft: () => attachDraft, setDraft: value => { attachDraft = value; },
+    persistWorkspace, groupSelect, labelDate, normalizeThemeValue, isDeletingTheme, openThemeDeleteDialog,
+    onAttached: async (saved, datum) => {
+      schoolClass = saved.klasse; schoolYear = year(datum); schoolTerm = unitTerm(saved); justCreated.add(saved.path); persistWorkspace();
+      await load();
+    } });
   const { renderQuickDates } = createUnitDates({ api, quickDates, savingDates, persistWorkspace, load, groupSelect, labelDate, year,
     unitTerm, existingDateRows, getSection: () => section,
     setView: view => { ({ schoolClass, schoolTerm, schoolYear } = view); } });
@@ -1220,13 +999,17 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       .map(item => item.data.thema),
     onDeleteTheme: seed => openThemeDeleteDialog(seed)
   });
-  async function load() {
+  async function load({ freshCalendar = true } = {}) {
     if (!section) return;
-    // Jeder explizite Reload holt frische Kalenderdaten; Filterwechsel innerhalb
-    // der Ansicht nutzen den Cache in unit-planning.js.
-    clearUnitPlanningCache();
+    // Nur ein bewusster Reload holt frische Kalenderdaten; Ansichtswechsel und
+    // Filterwechsel nutzen den Cache in unit-planning.js.
+    if (freshCalendar) clearUnitPlanningCache();
+    const unitsRequest = api('/api/units');
+    const groupsRequest = api('/api/plugins/kalender/unit-groups').catch(() => ({ rows: [] }));
+    // Bereits bekanntes Schuljahr: Termine parallel zu den Einheiten anfordern.
+    if (schoolYear) preloadUnitPlanning({ api, schoolYear });
     try {
-      const data = await api('/api/units');
+      const data = await unitsRequest;
       const key = `material-ui:unit-drafts:${data.project}`;
       if (key !== draftKey) {
         draftKey = key; drafts.clear();
@@ -1238,6 +1021,9 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
           completionFilter = normalizeCompletion(stored.completionFilter);
           subjectFilter = typeof stored.subjectFilter === 'string' ? stored.subjectFilter : '';
           groupFilter = typeof stored.groupFilter === 'string' ? stored.groupFilter : ''; onlyUndated = stored.onlyUndated === true;
+          searchFilter = typeof stored.searchFilter === 'string' ? stored.searchFilter : '';
+          // „Nur ohne Termin“ ist ohne die undatierten Einheiten nicht bedienbar.
+          if (onlyUndated) showUndated = true;
           newUnitDraft = stored.newUnitDraft || null; attachDraft = stored.attachDraft || null;
           selectedUnitPath = stored.selectedUnitPath || ''; lastDocumentPath = stored.lastDocumentPath || ''; pendingRevealPath = stored.pendingRevealPath || '';
           for (const [map, entries] of [[expanded, stored.expanded], [scrollPositions, stored.scrollPositions], [quickDates, stored.quickDates]]) {
@@ -1248,13 +1034,14 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
 
         try { for (const [path, draft] of JSON.parse(sessionStorage.getItem(key) || '[]')) drafts.set(path, draft); } catch { /* Ignore damaged storage. */ }
       }
-      groupDefaults = (await api('/api/plugins/kalender/unit-groups').catch(() => ({ rows: [] }))).rows;
+      preloadUnitPlanning({ api, schoolYear });
+      groupDefaults = (await groupsRequest).rows;
+      loadErrors = data.errors || [];
       units = data.units;
       applyNavigationTarget(); render();
       const path = getDocumentPath();
       if (!navigationTarget && path && path !== lastDocumentPath) documentOpened(path);
       if (pendingRevealPath && active) { const target = pendingRevealPath; pendingRevealPath = ''; selectUnit(target, true); }
-      section.querySelector('[data-status]').textContent = data.errors.join('\n');
     } catch (error) {
       let status = section.querySelector('[data-status]');
       if (!status) { status = document.createElement('p'); status.dataset.status = ''; section.prepend(status); }
@@ -1281,8 +1068,9 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       });
       window.addEventListener('pagehide', () => { captureView(); persistWorkspace(); });
     },
-    onRefresh: load,
-    onPrepare: load,
+    onRefresh: () => load(),
+    // Ansichtswechsel behalten die geladenen Termine; nur ein Reload holt sie neu.
+    onPrepare: () => load({ freshCalendar: false }),
     onActivate: () => {
       active = true; skipCapture = true;
       if (navigationTarget) revealNavigationTarget();

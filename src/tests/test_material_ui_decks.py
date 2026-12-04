@@ -434,6 +434,7 @@ def test_present_app_material_mode_sidecar_conflict_and_history(deck_root):
 
         # Externe Aenderung + Speichern in die Deck-Datei -> Konfliktdialog.
         deck.write_text(json.dumps({**SCENE, "elements": []}), encoding="utf-8")
+        expect(page.get_by_text("Deck wurde außerhalb dieser App neu gebaut.", exact=False)).to_be_visible(timeout=10000)
         page.get_by_role("button", name="Weitere Werkzeuge", exact=True).click()
         page.get_by_title(
             "Anmerkungen separat speichern: nur Anmerkungen werden gespeichert, das Deck bleibt unberührt"
@@ -537,6 +538,47 @@ def test_presenter_keeps_old_notes_local_after_deck_rebuild(deck_root):
         expect(page.locator('.deck-dirty-dot')).to_have_count(1)
         assert not sidecar.exists()
         assert not any(element['type'] == 'freedraw' for element in json.loads(deck.read_text())['elements'])
+        browser.close()
+
+
+def test_presenter_repaints_only_the_edited_thumbnail(deck_root):
+    if sync_playwright is None:
+        pytest.skip('Playwright ist nicht installiert')
+    if not deck_routes._present_built():
+        pytest.skip('Present-Build fehlt')
+    frames = [{'type': 'frame', 'id': f'frame-{index}', 'x': index * 1700, 'y': 0,
+               'width': 1600, 'height': 900, 'name': f'Folie {index}', 'isDeleted': False}
+              for index in range(1, 4)]
+    write_deck(deck_root / 'unterricht' / 'deck.excalidraw', {**SCENE, 'elements': frames})
+    with LiveServer(material_app.create_app(), free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(viewport={'width': 1280, 'height': 800})
+        page.goto(f'{url}/present/?path=unterricht/deck.excalidraw', wait_until='domcontentloaded')
+        page.wait_for_selector('text=1 / 3')
+        page.get_by_role('button', name='Folienübersicht').click()
+        # Gezeichnet ist eine Miniatur erst mit echter Groesse (Vorgabe ist 300).
+        page.wait_for_function(
+            "() => { const list = [...document.querySelectorAll('.deck-overview canvas')];"
+            " return list.length === 3 && list.every((canvas) => canvas.width > 0 && canvas.width !== 300); }")
+        page.evaluate("""() => {
+          window.__thumbnailPaints = [];
+          const original = CanvasRenderingContext2D.prototype.drawImage;
+          CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+            // Nur Zeichnungen in eine Miniatur zaehlen, nicht Excalidraws eigene Canvas.
+            const preview = this.canvas.closest('.deck-slide-preview');
+            if (preview && args[0] instanceof HTMLCanvasElement) {
+              window.__thumbnailPaints.push(preview.getAttribute('aria-label'));
+            }
+            return original.apply(this, args);
+          };
+        }""")
+        page.mouse.move(640, 400)
+        page.mouse.down()
+        page.mouse.move(820, 500, steps=20)
+        page.mouse.up()
+        page.wait_for_timeout(900)
+        # Ein Strich aendert eine Folie: nur deren Miniatur wird neu gezeichnet.
+        assert page.evaluate('window.__thumbnailPaints') == ['Folie 1 anzeigen']
         browser.close()
 
 

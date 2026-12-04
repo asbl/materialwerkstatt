@@ -2684,6 +2684,15 @@ def test_browser_moves_existing_use_with_keyboard_picker(app_with_kalender):
             picker.locator('[data-move-target]').press('Escape')
             assert page.locator('.unit-move-picker').count() == 0
             slot.locator('[data-move]').click()
+            # Das Suchfeld macht die Liste der freien Stunden handhabbar.
+            targets = page.locator('.unit-move-picker [data-move-target] option')
+            assert targets.count() == 1
+            page.locator('.unit-move-picker [data-move-search]').fill('zz-kein-treffer')
+            assert targets.count() == 0
+            assert page.locator('.unit-move-picker [data-move-empty]').is_visible()
+            assert page.locator('.unit-move-picker [type=submit]').is_disabled()
+            page.locator('.unit-move-picker [data-move-search]').fill('05c')
+            assert targets.count() == 1
             page.locator('.unit-move-picker [type=submit]').click()
             page.locator('[data-assign-undo]').wait_for()
             assert [use['datum'] for use in _unit(client, 'Vorhanden')['data']['einsatz']] == [tomorrow]

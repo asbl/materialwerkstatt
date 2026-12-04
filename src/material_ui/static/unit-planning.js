@@ -27,13 +27,29 @@ function cached(key, load) {
   return planningCache.get(key);
 }
 
+// Zeitfenster der Planung: ein gewaehltes Schuljahr oder das laufende einschliesslich
+// der Freistunden bis zum Schuljahresende. `queryFrom` beginnt immer am 1. August,
+// damit die Antwort unabhaengig vom heutigen Tag cachebar bleibt.
+export function planningQuery(schoolYear = '', today = new Date().toLocaleDateString('sv-SE')) {
+  const startYear = Number(schoolYear.split('/')[0]) || Number(today.slice(0, 4)) - (today.slice(5, 7) < '08' ? 1 : 0);
+  const from = schoolYear ? `${startYear}-08-01` : today;
+  return { startYear, from, to: schoolYear ? `${startYear + 1}-08-01` : `${startYear + 1}-07-31`, queryFrom: schoolYear ? from : `${startYear}-08-01` };
+}
+
+// Termine vorladen, waehrend units.js noch die Einheiten holt: renderUnitPlanning
+// findet die Antworten danach im Cache.
+export function preloadUnitPlanning({ api, schoolYear = '' }) {
+  const { queryFrom, to } = planningQuery(schoolYear);
+  cached(`events:${queryFrom}:${to}`, () => api(`/api/plugins/kalender/events?from=${queryFrom}&to=${to}`)).catch(() => {});
+  cached(`holidays:${queryFrom}:${to}`, () => api(`/api/plugins/kalender/holidays?from=${queryFrom}&to=${to}`)).catch(() => {});
+}
+
 // Enrich the existing unit tree; never render a second calendar alongside it.
 export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, schoolTerm, create, assign = null, move = null, watchDetails }) {
   const today = new Date().toLocaleDateString('sv-SE');
-  const startYear = Number(schoolYear.split('/')[0]) || Number(today.slice(0, 4)) - (today.slice(5, 7) < '08' ? 1 : 0);
-  const from = schoolYear ? `${startYear}-08-01` : today;
-  let to = schoolYear ? `${startYear + 1}-08-01` : `${startYear + 1}-07-31`;
-  const queryFrom = schoolYear ? from : `${startYear}-08-01`;
+  const range = planningQuery(schoolYear, today);
+  const { startYear, from, queryFrom } = range;
+  let { to } = range;
   try {
     const results = await Promise.allSettled([
       cached(`events:${queryFrom}:${to}`, () => api(`/api/plugins/kalender/events?from=${queryFrom}&to=${to}`)),
@@ -185,7 +201,9 @@ export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, s
         const summary = template.querySelector(':scope > summary');
         if (summary) {
           run.append(summary.cloneNode(true));
-          watchDetails?.(run, `section:${key}:${node.dataset.unitPath}`, true);
+          // Zuklappzustand folgt dem Thema (Klasse, Fach, Thema), nicht dem ersten
+          // Einheitenpfad eines Laufs: neue Termine teilen das Thema neu auf.
+          watchDetails?.(run, key, true);
         }
         host.append(run); previousOwner = key;
       }

@@ -119,26 +119,52 @@ export function openMovePicker({ row, trigger, unit, from, targets, api, reload,
   form.dataset.planningEntry = '';
   form.setAttribute('aria-label', `Einsatz vom ${dayLabel(from.startDate)} verschieben`);
   const time = event => (event.start && !event.allDay ? new Date(event.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '');
+  const targetLabel = target => `${new Date(`${target.startDate}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })} ${time(target)} ${target.title}`;
   form.innerHTML = options.length
-    ? `<label>Neuer Termin<select data-move-target>${options.map((target, index) => `<option value="${index}">${esc(new Date(`${target.startDate}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }))} ${esc(time(target))} ${esc(target.title)}</option>`).join('')}</select></label>
-       <button type="submit" class="unit-edit">Verschieben</button><button type="button" class="unit-edit" data-move-cancel>Abbrechen</button><p role="status" aria-live="polite" data-move-status></p>`
+    ? `<label>Ziel suchen<input type="search" data-move-search placeholder="Datum oder Titel" aria-label="Ziel suchen"></label>
+       <label>Neuer Termin<select data-move-target></select></label>
+       <button type="submit" class="unit-edit">Verschieben</button><button type="button" class="unit-edit" data-move-cancel>Abbrechen</button><p role="status" aria-live="polite" data-move-status></p>
+       <p class="unit-empty" data-move-empty hidden>Kein Termin passt zur Suche.</p>`
     : '<p class="unit-empty">Keine freie Stunde zum Verschieben. Freie Stunden erscheinen nur für kommende Termine ohne Einheit.</p>';
   const status = form.querySelector('[data-move-status]');
+  const select = form.querySelector('[data-move-target]');
+  const search = form.querySelector('[data-move-search]');
+  const submit = form.querySelector('[type=submit]');
+  // Suchfeld statt langer Liste: die Stunden des Schuljahres bleiben erreichbar,
+  // ohne dass ein Auswahlfeld hunderte Eintraege zeigt.
+  function filterTargets() {
+    const needle = lower(search.value).trim();
+    const shown = options.map((target, index) => ({ target, index }))
+      .filter(({ target }) => !needle || lower(targetLabel(target)).includes(needle));
+    select.replaceChildren(...shown.map(({ target, index }) => {
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = targetLabel(target);
+      return option;
+    }));
+    select.disabled = !shown.length;
+    if (submit) submit.disabled = !shown.length;
+    const empty = form.querySelector('[data-move-empty]');
+    if (empty) empty.hidden = Boolean(shown.length);
+    select.value = String(shown[0]?.index ?? '');
+  }
+  search?.addEventListener('input', filterTargets);
+  if (search) filterTargets();
   const close = () => { form.remove(); trigger?.setAttribute('aria-expanded', 'false'); trigger?.focus(); };
   form.querySelector('[data-move-cancel]')?.addEventListener('click', close);
   form.addEventListener('keydown', key => { if (key.key === 'Escape') { key.preventDefault(); key.stopPropagation(); close(); } });
-  form.onsubmit = async submit => {
-    submit.preventDefault();
-    const target = options[Number(form.querySelector('[data-move-target]')?.value)];
+  form.onsubmit = async submitEvent => {
+    submitEvent.preventDefault();
+    const target = options[Number(select?.value)];
     if (!target) return;
     if (isBlocked(unit)) { status.textContent = 'Bitte zuerst die offenen Änderungen der Einheit speichern.'; return; }
-    form.querySelector('[type=submit]').disabled = true; status.textContent = 'Einsatz wird verschoben …';
+    submit.disabled = true; status.textContent = 'Einsatz wird verschoben …';
     try { await moveAndReport({ api, unit, from, to: target, reload: async () => { form.remove(); await reload(); }, notify }); }
-    catch (error) { form.querySelector('[type=submit]').disabled = false; status.textContent = error.status === 409 ? conflictText : error.message; }
+    catch (error) { submit.disabled = false; status.textContent = error.status === 409 ? conflictText : error.message; }
   };
   row.after(form);
   trigger?.setAttribute('aria-expanded', 'true');
-  (form.querySelector('select') || form).focus?.();
+  (search || form).focus?.();
 }
 
 // Passt die Einheit zu Klasse (und, falls bekannt, Fach) der Stunde?
@@ -235,8 +261,10 @@ export function bindUnitDrag({ section, getUnits, api, reload, notify, isBlocked
       event: down, handle,
       onStart: () => {
         suppressClick = true; holder.classList.add('unit-dragging'); section.classList.add('is-dragging-unit');
-        // Zugeklappte freie Tage öffnen, damit ihre Stunden als Ziel erreichbar sind.
+        // Zugeklappte freie Tage und den eingeklappten Rest oeffnen, damit weit
+        // entfernte Stunden als Ziel erreichbar sind.
         section.querySelectorAll('.unit-plan-day:not([open])').forEach(day => { if (day.querySelector('[data-free-slot]')) day.open = true; });
+        section.querySelector('.unit-plan-more[aria-expanded="false"]')?.click();
       },
       onMove: move => {
         pointer = { x: move.clientX, y: move.clientY };

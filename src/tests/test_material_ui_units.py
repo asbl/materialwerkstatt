@@ -123,11 +123,15 @@ def test_sidebar_edits_and_filters_uses(tmp_path):
             page.locator('button[type=submit]').filter(has_text='Speichern').click()
             page.wait_for_function("document.querySelector('.unit-card > summary')?.textContent.startsWith('Bibi & Tina') && !document.querySelector('.unit-card > summary').textContent.includes('noch ohne')")
             expand_unit(page.locator('.unit-card'))
-            assert page.locator('.unit-card time').all_text_contents() == ['06.11.2026', '05.11.2027']
+            # Ohne Schuljahresfilter: naechster Termin mit Jahr, weitere Termine als Anzahl.
+            assert page.locator('.unit-card time').all_text_contents() == ['06.11.2026']
+            assert page.locator('.unit-card .unit-dates-more').inner_text() == '+1'
+            assert page.locator('.unit-card .unit-dates-more').get_attribute('title') == '06.11.2026 · 05.11.2027'
             open_unit_menu(page, '.unit-filters')
             page.locator('[data-year]').select_option('2027/2028')
             expand_unit(page.locator('.unit-card'))
             assert page.locator('.unit-card time').all_text_contents() == ['05.11']
+            assert page.locator('.unit-card .unit-dates-more').count() == 0
             page.reload(wait_until='networkidle')
             page.wait_for_selector('.unit-card')
             assert page.locator('#viewButton-units').get_attribute('aria-pressed') == 'true'
@@ -548,7 +552,7 @@ def test_class_timeline_is_flat_dated_and_supports_recurring_units(tmp_path):
             assert page.locator('.unit-topic > summary').all_text_contents() == ['Potenzen']
             assert page.locator('.unit-topic .unit-topic').count() == 0
             rows = page.locator('.unit-topic .unit-card > summary').all_text_contents()
-            assert rows == ['EinführungIn Bearbeitung28.10', 'Ganzzahlige ExponentenIn Bearbeitung03.11 · 04.11', 'RechengesetzeIn Bearbeitung10.11']
+            assert rows == ['EinführungIn Bearbeitung28.10', 'Ganzzahlige ExponentenIn Bearbeitung03.11 +1', 'RechengesetzeIn Bearbeitung10.11']
             assert page.locator('.unit-recurring .unit-card').count() == 2
             assert 'Ohne Termin' not in page.locator('[data-groups]').inner_text()
             assert 'Altes Thema' not in page.locator('[data-groups]').inner_text()
@@ -1211,7 +1215,9 @@ def test_quick_dates_survive_reload_and_append_multiple_dates(unit_app):
         assert saved.value.status == 200
         page.wait_for_function("!document.querySelector('.unit-quick-dates')")
         assert page.locator('[data-year]').input_value() == '2027/2028'
-        assert card.locator('time').all_text_contents() == ['10.11', '11.11']
+        # Naechster Termin plus Anzahl; die vollstaendige Liste steht im Tooltip.
+        assert card.locator('time').all_text_contents() == ['10.11']
+        assert card.locator('.unit-dates-more').inner_text() == '+1'
         assert [use['datum'] for use in service.read(parent)['data']['einsatz']] == ['2026-11-06', '2027-11-10', '2027-11-11']
         assert service.read(parent)['data']['kurzbeschreibung'] == 'Externe Notizen behalten'
         browser.close()
@@ -1371,14 +1377,14 @@ def test_class_badges_filter_school_year_and_split_upper_school_terms(unit_app):
         page.reload(wait_until='networkidle')
         assert selected.inner_text() == '10'
         page.get_by_role('button', name='Q2', exact=True).click()
-        assert page.locator('.unit-card > summary').all_text_contents() == ['Zweites HalbjahrIn Bearbeitung04.02']
+        assert page.locator('.unit-card > summary').all_text_contents() == ['Zweites HalbjahrIn Bearbeitung04.02.2027']
         page.reload(wait_until='networkidle')
         assert selected.inner_text() == 'Q2'
-        assert page.locator('.unit-card > summary').all_text_contents() == ['Zweites HalbjahrIn Bearbeitung04.02']
+        assert page.locator('.unit-card > summary').all_text_contents() == ['Zweites HalbjahrIn Bearbeitung04.02.2027']
         page.get_by_role('button', name='Q1', exact=True).click()
-        assert page.locator('.unit-card > summary').all_text_contents() == ['Erstes HalbjahrIn Bearbeitung04.11']
+        assert page.locator('.unit-card > summary').all_text_contents() == ['Erstes HalbjahrIn Bearbeitung04.11.2026']
         page.get_by_role('button', name='Q4', exact=True).click()
-        assert page.locator('.unit-card > summary').all_text_contents() == ['Viertes HalbjahrIn Bearbeitung04.02']
+        assert page.locator('.unit-card > summary').all_text_contents() == ['Viertes HalbjahrIn Bearbeitung04.02.2027']
         open_unit_menu(page, '.unit-filters')
         page.locator('[data-year]').select_option('2025/2026')
         assert badges.all_text_contents() == ['6']
@@ -1821,7 +1827,7 @@ def test_browser_planning_rebuilds_topics_and_survives_api_failures(failed_endpo
             status: host.querySelector('[role="status"]').textContent};
         }''', failed_endpoint)
         assert result['dates'] == ['2026-11-10', '2026-11-24', '2026-12-16']
-        assert result['key'] == 'section:potenzen:exam'
+        assert result['key'] == 'potenzen', 'Zuklappzustand haengt am Thema, nicht am ersten Einheitenpfad'
         assert result['closedOnRefresh']
         assert result['closedOnRebuild']
         assert result['topics'] == 1
@@ -2269,3 +2275,207 @@ def test_theme_delete_dialog_survives_api_error(tmp_path):
             browser.close()
     finally:
         app.extensions['material_runtime'].close()
+
+
+def test_search_chips_class_switch_and_only_undated(unit_app):
+    from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    app, service, parent = unit_app
+    for folder, titel, tags in ((parent, 'Arithmetik Grundlagen', ['grundlagen']),
+                                (parent / '01_einstieg', 'Übung Malkreuz', [])):
+        unit = service.read(folder)
+        unit['data'].update(titel=titel, tags=tags)
+        service.save(unit['path'], unit['data'], unit['revision'])
+    # Eine undatierte Einheit und eine zweite Klasse fuer Suche, Chips und Klassenwechsel.
+    draft = parent / '90_entwurf'
+    write_qmd(draft / 'ab.qmd')
+    unit = service.read(draft)
+    unit['data'].update(titel='Entwurf ohne Termin', einsatz=[])
+    service.save(unit['path'], unit['data'], unit['revision'])
+    other = service.config.root / 'unterricht/mathematik/klasse-06/grundrechnen'
+    write_qmd(other / 'ab.qmd')
+    unit = service.read(other)
+    unit['data'].update(titel='Grundrechnen Klasse 6', einsatz=[{'datum': '2026-11-06'}])
+    service.save(unit['path'], unit['data'], unit['revision'])
+
+    def titles(page):
+        return sorted(page.locator('.unit-card .unit-title').all_text_contents())
+
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+        page.goto(url, wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        page.wait_for_selector('.unit-card')
+        # Der Start oeffnet ein Dokument und damit dessen Klasse; hier bewusst Klasse 5 waehlen.
+        page.locator('[data-class="klasse-05"]').click()
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 2")
+        assert titles(page) == ['Arithmetik Grundlagen', 'Übung Malkreuz']
+
+        # Suche ignoriert Gross-/Kleinschreibung und Umlaute, alle Woerter muessen passen.
+        page.locator('[data-unit-search]').fill('uebung malkreuz')
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 1")
+        assert titles(page) == ['Übung Malkreuz']
+        assert page.evaluate('document.activeElement.dataset.unitSearch') == ''
+        assert page.locator('[data-filter-chip="search"]').inner_text().startswith('Suche „uebung malkreuz“')
+        assert page.locator('.unit-filter-count').inner_text() == '1 Einheit'
+
+        # Der Suchbegriff gehoert zum gespeicherten Zustand und ueberlebt den Reload.
+        page.reload(wait_until='networkidle')
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 1")
+        assert page.locator('[data-unit-search]').input_value() == 'uebung malkreuz'
+        page.locator('[data-filter-reset]').click()
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 2")
+        assert page.locator('[data-unit-search]').input_value() == ''
+        assert page.locator('[data-filter-chip]').count() == 0
+
+        # Ein Klassenwechsel setzt die Filter der alten Auswahl zurueck.
+        open_unit_menu(page, '.unit-filters')
+        page.locator('[data-tag-filter]').fill('grundlagen')
+        page.locator('[data-tag-filter]').press('Tab')
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 1")
+        assert page.locator('[data-filter-chip="tag"]').count() == 1
+        page.locator('[data-class="klasse-06"]').click()
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 1"
+                               " && document.querySelector('.unit-card .unit-title').textContent === 'Grundrechnen Klasse 6'")
+        assert page.locator('[data-filter-chip]').count() == 0
+        assert page.locator('[data-tag-filter]').input_value() == ''
+
+        # „Nur ohne Termin“ macht die undatierten Einheiten selbst sichtbar.
+        page.locator('[data-class="klasse-05"]').click()
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 2")
+        open_unit_menu(page, '.unit-filters')
+        page.locator('[data-only-undated]').check()
+        # 90_entwurf und das nie datierte 02_uebung aus der Fixture; die datierten Einheiten fehlen.
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 2")
+        assert page.locator('[data-show-undated]').is_checked()
+        assert titles(page) == ['Entwurf ohne Termin', 'Uebung']
+        browser.close()
+
+
+def test_view_switch_reuses_loaded_calendar_terms(unit_app):
+    from test_material_ui import LiveServer, free_port, sync_playwright
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    app, service, parent = unit_app
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+        page.goto(url, wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        page.wait_for_selector('.unit-card')
+        page.wait_for_function("!document.querySelector('[data-groups]')?.hasAttribute('aria-busy')")
+        calendar_requests = []
+        page.on('request', lambda request: calendar_requests.append(request.url)
+                if '/api/plugins/kalender/events' in request.url else None)
+        page.locator('#folderViewButton').click()
+        page.locator('#viewButton-units').click()
+        page.wait_for_selector('.unit-card')
+        page.wait_for_function("!document.querySelector('[data-groups]')?.hasAttribute('aria-busy')")
+        assert page.locator('.unit-card').count() == 2
+        assert calendar_requests == [], 'Ansichtswechsel sollen die geladenen Termine weiterverwenden'
+        browser.close()
+
+
+def test_completion_filter_removes_emptied_topic(unit_app):
+    from test_material_ui import LiveServer, free_port, sync_playwright
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    app, service, parent = unit_app
+    # Beide Einheiten in ein gemeinsames Thema: der Themenkopf darf nicht leer stehen bleiben.
+    for folder in (parent, parent / '01_einstieg'):
+        unit = service.read(folder)
+        unit['data']['thema'] = 'Potenzen'
+        service.save(unit['path'], unit['data'], unit['revision'])
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+        page.goto(url, wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        page.wait_for_selector('.unit-card')
+        page.locator('[data-class="klasse-05"]').click()
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 2")
+        assert page.locator('.unit-topic > summary').all_text_contents() == ['Potenzen']
+
+        # Erste Einheit fertig melden, dann im Statusfilter die letzte offene ebenfalls.
+        first = page.locator('.unit-card').first
+        expand_unit(first)
+        first.get_by_role('button', name='Als fertig markieren', exact=True).click()
+        page.wait_for_function("document.querySelectorAll('.unit-completion.is-done').length === 1")
+        open_unit_menu(page, '.unit-filters')
+        page.locator('[data-completion-filter]').select_option('open')
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 1")
+        # Esc schliesst das Filtermenue, damit die Karte darunter erreichbar ist.
+        page.locator('[data-completion-filter]').press('Escape')
+        assert page.locator('.unit-filters').get_attribute('open') is None
+        last = page.locator('.unit-card').first
+        expand_unit(last)
+        last.get_by_role('button', name='Als fertig markieren', exact=True).click()
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 0")
+        assert page.locator('.unit-topic, .unit-recurring').count() == 0
+        assert page.locator('.unit-empty', has_text='Keine Einheiten für diese Auswahl').count() == 1
+        assert page.locator('.unit-empty [data-filter-reset]').is_visible()
+        browser.close()
+
+
+def test_topic_collapse_survives_rerender_and_menu_escape(unit_app):
+    from test_material_ui import LiveServer, free_port, sync_playwright
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    app, service, parent = unit_app
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+        page.goto(url, wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        page.wait_for_selector('.unit-card')
+        page.locator('[data-class="klasse-05"]').click()
+        page.wait_for_function("document.querySelectorAll('.unit-card').length === 2")
+
+        topic = page.locator('.unit-topic').first
+        title = topic.locator(':scope > summary').inner_text()
+        assert topic.get_attribute('open') is not None
+        topic.locator(':scope > summary').click()
+        assert topic.get_attribute('open') is None
+        # Ein Filterwechsel baut die Sektion neu auf; der Zuklappzustand bleibt.
+        page.locator('[data-show-undated]').check()
+        page.wait_for_function("document.querySelector('[data-show-undated]').checked")
+        closed = page.locator('.unit-topic').filter(has=page.locator('summary', has_text=title)).first
+        assert closed.get_attribute('open') is None
+
+        # Esc schliesst das Menue und gibt den Fokus an seinen Ausloeser zurueck.
+        open_unit_menu(page, '.unit-filters')
+        page.locator('[data-year]').press('Escape')
+        assert page.locator('.unit-filters').get_attribute('open') is None
+        assert page.evaluate("document.activeElement === document.querySelector('.unit-filters > summary')")
+        browser.close()
+
+
+def test_load_errors_are_alert_and_stay_visible(unit_app):
+    from test_material_ui import LiveServer, free_port, sync_playwright
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    app, service, parent = unit_app
+    (parent / FILENAME).write_text('titel: [kaputt', encoding='utf-8')
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+        page.goto(url, wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        errors = page.locator('[data-errors]')
+        errors.wait_for()
+        assert errors.get_attribute('role') == 'alert'
+        assert errors.locator('p').count() >= 1
+        assert 'arithmetik' in errors.inner_text()
+        # Die Meldung ist Zustand: ein Filterwechsel rendert neu und behaelt sie.
+        page.locator('[data-show-undated]').check()
+        assert page.locator('[data-errors] p').count() >= 1
+        # Statusmeldungen bleiben beim Scrollen im Sichtbereich.
+        assert page.locator('[data-status]').evaluate('el => getComputedStyle(el).position') == 'sticky'
+        browser.close()

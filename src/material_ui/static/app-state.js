@@ -82,6 +82,8 @@ export function collectElements() {
     viewRail: document.getElementById("viewRail"),
     documentTabs: document.getElementById("documentTabs"),
     toggleIndex: document.getElementById("toggleIndex"),
+    expandIndex: document.getElementById("expandIndex"),
+    closeNavigation: document.getElementById("closeNavigation"),
     toggleFocusMode: document.getElementById("toggleFocusMode"),
     reloadIndex: document.getElementById("reloadIndex"),
     indexContent: document.getElementById("indexContent"),

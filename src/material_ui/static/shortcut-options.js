@@ -60,7 +60,9 @@ const EXTRA_OPTIONS = {
   "modell-schriftlich": [["gruppen", "Teilprodukte farbig zuordnen", "Zeilenfarben passen zur zeilenweisen Gruppierung im Malkreuz.", ["", "keine", "zeilen"]],
     ["endnullen", "Endnullen ausschreiben", "ja füllt verschobene Teilprodukte rechts mit Nullen auf.", ["", "ja", "nein"]],
     ["teilrechnungen", "Teilrechnungen anzeigen", "ja schreibt neben jede Zeile, was dort gerechnet wird.", ["", "ja", "nein"]]],
-  "modell-punktefeld": [["produkt", "Produkt anzeigen", "ja schreibt die Gesamtzahl der Punkte unter das Feld.", ["", "ja", "nein"]]],
+  "modell-punktefeld": [["produkt", "Produkt anzeigen", "ja schreibt die Gesamtzahl der Punkte unter das Feld.", ["", "ja", "nein"]],
+    ["rand", "Rahmen um Teilfelder", "keine nimmt den Strich der Teilfeld-Rahmen weg.", ["", "ja", "keine"]],
+    ["decke", "Schreibfelder auf den Punkten", "ja legt je Teilfeld ein leicht durchsichtiges Schreibfeld über die Punkte.", ["", "nein", "ja"]]],
   "modell-vierhundertfeld": [
     ["zeilen", "Zeilen des Rechtecks", "Zusammen mit spalten wird ein Rechteck oben links eingefärbt."],
     ["spalten", "Spalten des Rechtecks", "Zusammen mit zeilen wird ein Rechteck oben links eingefärbt."],

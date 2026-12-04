@@ -39,9 +39,14 @@ def test_aktiviertes_plugin_meldet_seine_programme(workspace_root, monkeypatch):
     assert "pandoc-cli" in command and "libreoffice-fresh" in command and "tesseract-data-deu" in command
 
 
-def test_entwicklerwerkzeuge_nur_auf_wunsch(workspace_root, monkeypatch, capsys):
+def test_praesentations_build_abhaengigkeiten_nur_im_quellklon(workspace_root, monkeypatch, capsys):
     monkeypatch.setattr(systemcheck.shutil, "which", lambda name: None)
-    systemcheck.main(["--befehl", "--alles", "--manager", "apt"])
+    monkeypatch.setattr(systemcheck.workspace, "installed", lambda: False)
+    assert systemcheck.main(["--befehl", "--manager", "apt"]) == 1
+    assert {"nodejs", "npm"} <= set(capsys.readouterr().out.split())
+
+    monkeypatch.setattr(systemcheck.workspace, "installed", lambda: True)
+    systemcheck.main(["--befehl", "--manager", "apt"])
     assert "nodejs" not in capsys.readouterr().out
     systemcheck.main(["--befehl", "--entwicklung", "--manager", "apt"])
     assert "nodejs" in capsys.readouterr().out

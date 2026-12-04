@@ -81,6 +81,10 @@ def configure_http(app: Flask, max_upload_bytes: int) -> None:
         elif request.endpoint == "pdf" and response.status_code in {200, 206, 304}:
             # The PDF route only permits caching for a matching file version.
             pass
+        elif response.headers.get("Cache-Control"):
+            # Ansichten mit eigener Versionierung (versionierte PDFs, Schulbuchseiten)
+            # setzen den Header selbst; der Kern überschreibt ihn nicht.
+            pass
         else:
             response.headers["Cache-Control"] = "no-store"
         return response

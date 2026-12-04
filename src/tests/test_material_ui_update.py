@@ -103,6 +103,24 @@ def test_failed_dependency_install_restores_the_previous_state(repos, monkeypatc
     assert updates.current_version(clone) == "0.9.0"
 
 
+def test_update_builds_presentation_and_rolls_back_on_build_failure(repos, monkeypatch):
+    origin, clone = repos
+    app_dir = origin / "src/excalideck/present"
+    app_dir.mkdir(parents=True)
+    (app_dir / "package-lock.json").write_text("{}", encoding="utf-8")
+    release(origin, "0.11.0")
+
+    def fail_build(directory, *, rebuild):
+        assert directory == clone / "src/excalideck/present"
+        assert rebuild and (directory / "package-lock.json").is_file()
+        raise updates.PresentBuildError("npm fehlgeschlagen")
+
+    monkeypatch.setattr(updates, "build_present", fail_build)
+    with pytest.raises(updates.UpdateError, match="npm fehlgeschlagen"):
+        updates.apply("0.11.0", clone)
+    assert updates.current_version(clone) == "0.9.0"
+
+
 def test_api_offers_and_applies_only_the_latest_release(repos, tmp_path, monkeypatch):
     _, clone = repos
     monkeypatch.setattr(updates.workspace, "CODE_ROOT", clone)

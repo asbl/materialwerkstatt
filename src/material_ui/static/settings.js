@@ -2,9 +2,10 @@ import { createWorkspaceSettings } from "./workspace-settings.js";
 import { createMarketplaceController } from "./marketplace.js";
 import { createUpdateController } from "./app-update.js";
 
-// Einstellungen-Dialog mit den Reitern „Ordner“, „Plugins“ (Marketplace) und „Version“.
+// Einstellungen-Dialog mit den Reitern „Ordner“, „Darstellung“, „Plugins“ (Marketplace)
+// und „Version“.
 
-export function createSettingsController({ elements, api, openModal, closeModal, setStatus, restartServer }) {
+export function createSettingsController({ elements, api, openModal, closeModal, setStatus, restartServer, themeController }) {
   const marketplace = createMarketplaceController({
     elements,
     api,
@@ -13,9 +14,11 @@ export function createSettingsController({ elements, api, openModal, closeModal,
   });
 
   const folders = createWorkspaceSettings({ api, restartServer });
+  // Die Theme-Auswahl liegt in static/theme.js; der Reiter liest nur ihren Zustand neu ein.
+  const appearance = { load: async () => { themeController.refresh(); } };
   const updates = createUpdateController({ api, restartServer, openUpdateSettings: () => openSettingsModal("settingsTabVersion") });
-  const tabs = [["settingsTabFolders", "settingsFolders", folders], ["settingsTabPlugins", "settingsPlugins", marketplace],
-    ["settingsTabVersion", "settingsVersion", updates]]
+  const tabs = [["settingsTabFolders", "settingsFolders", folders], ["settingsTabAppearance", "settingsAppearance", appearance],
+    ["settingsTabPlugins", "settingsPlugins", marketplace], ["settingsTabVersion", "settingsVersion", updates]]
     .map(([tab, panel, controller]) => ({ tab: document.getElementById(tab), panel: document.getElementById(panel), controller }));
 
   async function select(chosen) {
