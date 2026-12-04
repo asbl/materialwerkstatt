@@ -54,10 +54,22 @@ def register(ctx) -> None:
                 except (OSError, ValueError, UnicodeError):
                     metadata = {}
                 pdf = pdf_path(path, root)
+                pdf_rel = pdf.relative_to(root).as_posix() if pdf.is_file() else None
+                online = metadata.get("online") is True       # nur bereinigte Versionen dürfen ins Netz
+                lizenz = metadata.get("lizenz")
+                online_datei = metadata.get("online_datei")
+                if not publication.online_datei_ok(online_datei) or not (root / str(online_datei).strip()).is_file():
+                    online_datei = None
+                lizenz_meta = {"online": online, "lizenz": lizenz, "pdf": pdf_rel, "online_datei": online_datei}
                 meta[name] = {
                     "titel": entry.get("title") or name,
-                    "online": metadata.get("online") is True,      # nur bereinigte Versionen dürfen ins Netz
-                    "pdf": pdf.relative_to(root).as_posix() if pdf.is_file() else None,
+                    "online": online,
+                    # Auszuliefernde Datei: bei nicht freier Lizenz nur die bereinigte online_datei.
+                    "pdf": publication.ausliefer_pdf(lizenz_meta),
+                    "pdf_quelle": pdf_rel,
+                    "lizenz": str(lizenz or ""),
+                    "online_datei": online_datei,
+                    "lizenz_gesperrt": publication.lizenz_gesperrt(lizenz_meta),
                 }
             entries.append({"unit": unit, "materials": materials, "material_meta": meta})
         return entries
@@ -89,6 +101,9 @@ def register(ctx) -> None:
             stunde["einheit_titel"] = c["titel"]
         return today, candidates, manifest
 
+    def _lizenz_gesperrt(candidates):
+        return sorted({f"{c['einheit']}:{m['name']}" for c in candidates for m in c["materials"] if m.get("lizenz_gesperrt")})
+
     @bp.get("/preview")
     def preview():
         klasse = _normalize_klasse(request.args.get("klasse", ""))
@@ -98,6 +113,7 @@ def register(ctx) -> None:
             "count": len(candidates), "stunden": manifest["stunden"],
             "not_online": sorted({m["name"] for c in candidates for m in c["materials"] if not m["online"]}),
             "missing_pdf": sorted({m["name"] for c in candidates for m in c["materials"] if m["online"] and not m["pdf"]}),
+            "lizenz_gesperrt": _lizenz_gesperrt(candidates),
         }
 
     @bp.post("/build")
@@ -107,6 +123,11 @@ def register(ctx) -> None:
             raise InvalidInput("JSON-Body fehlt.")
         klasse = _normalize_klasse(payload.get("klasse"))
         today, candidates, manifest = _payload(klasse)
+        gesperrt = _lizenz_gesperrt(candidates)
+        if gesperrt:
+            raise InvalidInput(
+                "Publish gesperrt — Lizenz nicht frei (erlaubt: eigen/cc0/ofl) und keine bereinigte "
+                "online_datei im QMD-Frontmatter: " + ", ".join(gesperrt))
         target = root / "build/online" / (klasse or "alle")
         copied = publication.stage_materials(root, target, manifest)
         return {"target": target.relative_to(root).as_posix(), "stunden": len(manifest["stunden"]),

@@ -84,15 +84,18 @@ diese Vorschau hochgeladen.
 
 ### 3.2 Bereinigte Versionen bei problematischen Lizenzen
 
-- Pro Material wird die Lizenz erfasst (Quell-Template). Alles, was nicht **eigen / CC0 / OFL**
+- Pro Material wird die Lizenz im QMD-Frontmatter erfasst (`lizenz: eigen|cc0|ofl|…`,
+  versionsanhänge wie `cc0-1.0` gelten als frei). Alles, was nicht **eigen / CC0 / OFL**
   ist (z. B. CC-BY-Bilder ohne mitgeführtes Impressum, Verlags-Cliparts), gilt als „nicht
-  online-fähig“.
-- Zu jedem solchen Template gehört eine **bereinigte Version** (Fremdcontent entfernt/ersetzt,
-  Quellenangabe verbleibt). Online wird **ausschließlich** die bereinigte Datei ausgeliefert —
-  nie das Original. technisch: `online_pfad` im `lernstand`-Block (`material_core/lernstand.py:77-82`
-  prüft bereits `.pdf`-Pfade) bzw. ein neues Feld `online_datei` je Material; der Publish-Schritt
-  verweigert das Hochladen, solange für ein freigegebenes Material nur die unbereinigte Fassung
-  existiert (so wie `export.py` veraltete PDFs verweigert).
+  online-fähig“; ein leeres Feld gilt als nicht frei.
+- Zu jedem solchen Material gehört eine **bereinigte Version** (Fremdcontent entfernt/ersetzt,
+  Quellenangabe verbleibt), referenziert als `online_datei: <relativer .pdf-Pfad>` im selben
+  Frontmatter (Validierung wie `online_pfad` im `lernstand`-Block, `material_core/lernstand.py`).
+  Online wird **ausschließlich** die bereinigte Datei ausgeliefert — nie das Original.
+- **Umgesetzt** im Plugin `online` (`publication.py`: `lizenz_frei` / `ausliefer_pdf` /
+  `lizenz_gesperrt`): `POST /build` verweigert das Hochladen mit Fehlerliste, solange ein
+  freigegebenes (`online: true`) Material nicht freie Lizenz und keine bereinigte Datei hat
+  (Publish-Sperre); `GET /preview` listet diese Materialien unter `lizenz_gesperrt`.
 - Lizenz-Übersicht der Vorlagen: `THIRD-PARTY-NOTICES.md` und `assets/symbole/` der Lernapps
   (CC BY 4.0 mit Namensnennung — `build.py` bettet die Nennung ein, bleibt also online zulässig).
 
@@ -310,6 +313,9 @@ auch ohne App-Anbindung.
 2. **Fälligkeit automatisch:** `due` = Ende der letzten Unterrichtsstunde des Tages (Kalender),
    wird zum Publish-Zeitpunkt ins Manifest geschrieben; kein manuelles `due` in `einheit.yaml`.
 3. **Lehrkraft-Login:** eigene Zugangsdaten (Bcrypt aus Secret), kein Schulportal-SSO.
+4. **Lizenzbereinigung (2026-12-04):** Lizenzfeld `lizenz` je Material im QMD-Frontmatter; alles
+   nicht eigen/CC0/OFL (inkl. leerem Feld) braucht eine bereinigte Datei (`online_datei`), sonst
+   Publish-Sperre im Plugin `online` — umgesetzt in Abschnitt 3.2.
 
 ### Offen (nicht blockierend für Phase 0–1)
 
@@ -317,9 +323,6 @@ auch ohne App-Anbindung.
    eine Stunde/ein Set öffnen (Deep Linking) oder immer den Zeitstrahl?
 2. **„Erledigt“ bei Pflicht-Sets:** die `abschluss`-Runden des Baukastens, oder ein Anteil ohne
    Hilfe?
-3. **Lizenzbereinigung:** Wer markiert Vorlagen als problematisch und wer erstellt die bereinigte
-   Version? Vorschlag: Lizenzfeld je Material; alles nicht eigen/CC0/OFL braucht eine bereinigte
-   Datei, sonst Publish-Sperre (Abschnitt 3.2).
-4. **Speicherdauer:** Events bis Schuljahresende, dann löschen — oder länger für den Verlauf?
+3. **Speicherdauer:** Events bis Schuljahresende, dann löschen — oder länger für den Verlauf?
 5. **Fördermaterial interaktiv:** H5P mit xAPI an den eigenen Server, oder reicht der Lernapp-Link
    mit Code?

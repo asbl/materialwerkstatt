@@ -206,3 +206,57 @@ def test_validate_online_block_abgelehnt(service):
         svc.validate(basis({"online": {"pflicht": [42]}}), folder)
     # ohne online-Block bleibt alles wie bisher
     assert "online" not in svc.validate(basis({}), folder)
+
+
+# --- Lizenzfeld und Publish-Sperre (Plan Abschnitt 3.2) ------------------------
+
+def test_lizenz_frei_nur_eigen_cc0_ofl():
+    for value in ("eigen", "CC0", "cc0-1.0", "OFL", "ofl-1.1"):
+        assert publication.lizenz_frei(value), value
+    for value in ("", None, "cc-by", "cc-by-sa-4.0", "verlag"):
+        assert not publication.lizenz_frei(value), value
+
+
+def test_online_datei_ok_nur_relativer_pdf():
+    assert publication.online_datei_ok("build/pdf/foo/ab_bereinigt.pdf")
+    assert not publication.online_datei_ok("/etc/passwd.pdf")
+    assert not publication.online_datei_ok("../ab.pdf")
+    assert not publication.online_datei_ok("bild.png")
+    assert not publication.online_datei_ok("")
+    assert not publication.online_datei_ok(None)
+
+
+def test_ausliefer_pdf_und_sperre():
+    frei = {"online": True, "lizenz": "cc0", "pdf": "build/pdf/ab.pdf", "online_datei": None}
+    assert publication.ausliefer_pdf(frei) == "build/pdf/ab.pdf"
+    assert publication.lizenz_gesperrt(frei) is False
+    # nicht freie Lizenz: ausschließlich die bereinigte Datei, nie das Original
+    bereinigt = {"online": True, "lizenz": "cc-by", "pdf": "build/pdf/orig.pdf",
+                 "online_datei": "build/pdf/ab_bereinigt.pdf"}
+    assert publication.ausliefer_pdf(bereinigt) == "build/pdf/ab_bereinigt.pdf"
+    assert publication.lizenz_gesperrt(bereinigt) is False
+    # nicht freie Lizenz ohne bereinigte Datei: Sperre
+    gesperrt = {"online": True, "lizenz": "cc-by", "pdf": "build/pdf/orig.pdf", "online_datei": None}
+    assert publication.ausliefer_pdf(gesperrt) is None
+    assert publication.lizenz_gesperrt(gesperrt) is True
+    # leere Lizenz gilt als nicht frei
+    leer = {"online": True, "lizenz": "", "pdf": "build/pdf/orig.pdf", "online_datei": None}
+    assert publication.lizenz_gesperrt(leer) is True
+    # nicht online freigegeben: weder Auslieferung noch Sperre
+    offline = {"online": False, "lizenz": "", "pdf": None, "online_datei": None}
+    assert publication.ausliefer_pdf(offline) is None
+    assert publication.lizenz_gesperrt(offline) is False
+
+
+def test_collect_candidates_uebernimmt_lizenz_und_sperre():
+    u = unit(data={"titel": "A", "thema": "T", "fertig": True, "einsatz": [{"datum": "2026-12-02", "lerngruppe": "5a"}]})
+    meta = {
+        "ab_frei.qmd": {"titel": "frei", "online": True, "pdf": "build/pdf/ab_frei.pdf",
+                        "lizenz": "cc0", "lizenz_gesperrt": False},
+        "ab_gesperrt.qmd": {"titel": "gesperrt", "online": True, "pdf": None,
+                            "lizenz": "cc-by", "lizenz_gesperrt": True},
+    }
+    candidates = publication.collect_candidates([entry(u, materials={"ab_frei.qmd": {"kind": "worksheet"}, "ab_gesperrt.qmd": {"kind": "worksheet"}}, meta=meta)], TODAY)
+    materials = {m["name"]: m for m in candidates[0]["materials"]}
+    assert materials["ab_frei.qmd"]["lizenz"] == "cc0" and materials["ab_frei.qmd"]["lizenz_gesperrt"] is False
+    assert materials["ab_gesperrt.qmd"]["lizenz_gesperrt"] is True and materials["ab_gesperrt.qmd"]["pdf"] is None

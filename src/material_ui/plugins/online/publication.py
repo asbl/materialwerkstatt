@@ -25,6 +25,44 @@ SCHEMA = 1
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SET_FILE = "online_uebungen.yaml"
 
+# Online-fähige Lizenzen (Plan Abschnitt 3.2): alles andere braucht eine bereinigte Datei.
+FREE_LICENSES = {"eigen", "cc0", "ofl"}
+
+
+def lizenz_frei(lizenz) -> bool:
+    """eigen/CC0/OFL (auch mit Versionsanhang wie cc0-1.0) sind online-fähig; leer gilt als nicht frei."""
+    value = str(lizenz or "").strip().lower()
+    if not value:
+        return False
+    return value.split("-")[0].split()[0] in FREE_LICENSES
+
+
+def online_datei_ok(value) -> bool:
+    """Bereinigte Datei: relativer .pdf-Pfad ohne '..' (wie lernstand.online_pfad)."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    p = Path(value.strip())
+    return not p.is_absolute() and ".." not in p.parts and p.suffix.lower() == ".pdf"
+
+
+def ausliefer_pdf(meta) -> str | None:
+    """Auszuliefernde Datei (relativ zum Inhalts-Root) oder None.
+
+    online=true mit freier Lizenz -> Original-PDF; sonst ausschließlich die bereinigte
+    online_datei. Nie das Original bei nicht freier Lizenz.
+    """
+    if not meta.get("online"):
+        return None
+    if lizenz_frei(meta.get("lizenz")):
+        return meta.get("pdf")
+    candidate = meta.get("online_datei")
+    return candidate if online_datei_ok(candidate) else None
+
+
+def lizenz_gesperrt(meta) -> bool:
+    """Publish-Sperre: online freigegeben, aber Lizenz nicht frei und keine bereinigte Datei."""
+    return bool(meta.get("online")) and ausliefer_pdf(meta) is None
+
 
 def material_done_flags(unit_data, materials):
     """Fertig-Schalter je Material — dieselbe Logik wie UnitService._read (units.py)."""
@@ -71,6 +109,7 @@ def collect_candidates(entries, today, klasse=None):
             materials.append({
                 "name": name, "titel": m.get("titel") or name, "kind": material.get("kind", ""),
                 "fertig": done.get(name, False), "online": bool(m.get("online")), "pdf": m.get("pdf"),
+                "lizenz": str(m.get("lizenz") or ""), "lizenz_gesperrt": bool(m.get("lizenz_gesperrt")),
             })
         for einsatz in data.get("einsatz", []):
             if not einsatz_publishable(einsatz, data, done, today):
