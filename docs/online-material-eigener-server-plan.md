@@ -286,7 +286,7 @@ Zertifikatsrestlaufzeit, `sites.json`). Monitoring über die bestehende externe 
 | 3 | `core/report.js` in mathe-lernapps (Events an `/api/events` bei Code+https, sonst No-Op) **und** Empfang im `online-material`-Repo (`POST /api/events`: Hash-Verifikation, Dedup per Event-ID, 401 bei unbekannt/abgelaufen) — **umgesetzt**: 8 Node-Tests + 12 Server-Tests grün | 1 Woche |
 | 4 | Lehrkraft-Dashboard mit den Auswertungen aus Abschnitt 7 + CSV/JSON-Export — **umgesetzt** (`/lehrkraft` im `online-material`-Repo: Bcrypt-Login, Übersicht je Code, Detail, CSV/JSON; 22 Server-Tests grün) | 1–2 Wochen |
 | 5 | H5P interaktiv über xAPI-lite + „welcher Code was“ im Dashboard — **umgesetzt**: `POST/GET /xapi/statements` + `/xapi/about` im `online-material`-Repo (Code als X-Code oder Basic-User; actor/Freitext werden nicht gespeichert; Dedup per Statement-ID), Dashboard-Code-Detail zeigt H5P-Aktivität. Offen: LRS-Endpunkt in H5P-Pakete beim Publish injizieren (course_sync). 46 Server-Tests grün | 1–2 Wochen |
-| 6 | Datenschutz (AVV, Schule), Betriebsdoku, Schuljahres-Rotation testen | laufend |
+| 6 | Datenschutz (AVV, Schule), Betriebsdoku, Schuljahres-Rotation — **umgesetzt (code-seitig)**: Löschkonzept (`app/cleanup.py`: Ablauf → Codes samt Events/xAPI weg, beim Start + `POST /api/admin/cleanup`; Sperren löscht sofort), VVT/TOM/AVV-Doku in `online-material/docs/datenschutz.md`, Salz-Rotation im Runbook. 50 Server-Tests grün. Offen: AVV mit der Schule unterschreiben | laufend |
 
 Früher Nutzen nach Phase 1–2: Zeitstrahl + bereinigte Arbeitsblätter + Fördermaterial online,
 auch ohne App-Anbindung.
