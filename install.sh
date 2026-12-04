@@ -8,7 +8,7 @@
 #   ./install.sh --deinstallieren   Starter und Installationsordner entfernen
 #
 # Optionen: --prefix <dir>  --repo <url>  --ref <branch|tag>  --yes  --ohne-h5p  --ohne-playwright
-#           --entwicklung (Testwerkzeuge und Node.js)
+#           --entwicklung (Testwerkzeuge)
 set -euo pipefail
 
 PREFIX="${MATERIAL_UI_PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}/material-ui}"
@@ -111,9 +111,11 @@ mkdir -p "$PREFIX"
 [ -x "$PREFIX/venv/bin/python" ] || "$PYTHON" -m venv "$PREFIX/venv"
 "$PREFIX/venv/bin/pip" install --quiet --upgrade pip
 # Extra "deck": Arbeitsblatt- und Folienvorlagen erzeugen beim Rendern auch Folien.
-"$PREFIX/venv/bin/pip" install --quiet -e "${SRC}[deck]"
+"$PREFIX/venv/bin/pip" install --quiet -e "${SRC}[deck,kalender]"
 
-# 4. Projekt einrichten (.env, H5P-Libraries, Playwright-Browser) und Doctor
+# 4. Präsentationsansicht bauen und Projekt einrichten (.env, H5P, Playwright, Doctor)
+say "Praesentationsansicht bauen"
+( cd "$SRC" && "$PREFIX/venv/bin/inv" deck-present-build )
 say "Projekt einrichten"
 ( cd "$SRC" && "$PREFIX/venv/bin/inv" setup "${SETUP_FLAGS[@]}" ) || echo "Setup meldete Hinweise (siehe oben)." >&2
 

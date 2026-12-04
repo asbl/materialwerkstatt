@@ -29,6 +29,7 @@ import pdf_erschliessung  # noqa: E402  (liegt in src/)
 from material_core.builds import BuildFailure, BuildService
 from material_core.filesystem import atomic_write_text, text_revision
 from material_core.metadata import output_filename, read_metadata, set_fields, split_frontmatter
+from material_core.present_build import APP_PATH, PresentBuildError, build_present
 from quarto_render_guard import managed_render_environment
 QUARTO = os.environ.get("QUARTO", "quarto")
 PDFLATEX = os.environ.get("PDFLATEX", "pdflatex")
@@ -608,8 +609,10 @@ def _project_python() -> str:
 
 
 def _pip_install_editable(schulportal: bool = False, entwicklung: bool = False) -> None:
-    """Installiert das Projekt mit Folien-Extra; `entwicklung` mit Testwerkzeugen, `schulportal` mit src/sph_login."""
-    target = ".[deck,dev]" if entwicklung else ".[deck]"
+    """Installiert das Projekt mit Folien und Kalender sowie den gewählten Extras."""
+    target = ".[deck,kalender,dev]" if entwicklung else ".[deck,kalender]"
+    print(f"1/5 Installiere Python-Paket (pip install -e '{target}'"
+          + (" -e src/sph_login" if schulportal else "") + ") ...")
     packages = ["-e", target] + (["-e", "src/sph_login"] if schulportal else [])
     venv_pip = CODE_DIR / ".venv" / "bin" / "pip"
     if venv_pip.exists():
@@ -639,30 +642,31 @@ def _pip_install_editable(schulportal: bool = False, entwicklung: bool = False) 
 )
 def setup(ctx, skip_h5p: bool = False, skip_playwright: bool = False, schulportal: bool = False,
           entwicklung: bool = False) -> None:
-    """Projekt einmalig einrichten: Python-Paket, .env, H5P-Libraries, Playwright, dann doctor."""
+    """Python-Paket, Präsentationsansicht, .env, H5P-Libraries und Playwright einrichten."""
     if workspace.installed():
-        print("1/4 Paketinstallation: Python-Pakete kommen vom Paketmanager.")
+        print("1/5 Paketinstallation: Python-Pakete kommen vom Paketmanager.")
+        print("2/5 Präsentationsansicht kommt vom Paketmanager.")
     else:
-        print(f"1/4 Installiere Python-Paket (pip install -e '{'.[deck,dev]' if entwicklung else '.[deck]'}'"
-              + (" -e src/sph_login" if schulportal else "") + ") ...")
         _pip_install_editable(schulportal, entwicklung)
+        print("2/5 Richte Präsentationsansicht ein ...")
+        _prepare_present()
     env_path = ROOT_DIR / ".env"
     if not env_path.exists() and (CODE_DIR / ".env.example").is_file():
         shutil.copy(CODE_DIR / ".env.example", env_path)
-        print("2/4 .env aus .env.example angelegt -- Moodle-Zugangsdaten eintragen (nur fuer Moodle noetig).")
+        print("3/5 .env aus .env.example angelegt -- Moodle-Zugangsdaten eintragen (nur fuer Moodle noetig).")
     else:
-        print("2/4 .env bereits vorhanden -- nichts zu tun.")
+        print("3/5 .env bereits vorhanden -- nichts zu tun.")
     if skip_h5p:
-        print("3/4 H5P-Libraries uebersprungen (--skip-h5p).")
+        print("4/5 H5P-Libraries uebersprungen (--skip-h5p).")
     else:
-        print("3/4 Lade H5P-Libraries (inv kurse.update-h5p-libraries) ...")
+        print("4/5 Lade H5P-Libraries (inv kurse.update-h5p-libraries) ...")
         import course_sync_tasks
 
         course_sync_tasks.update_h5p_libraries(ctx)
     if skip_playwright or importlib.util.find_spec("playwright") is None:
-        print("4/4 Playwright-Browser uebersprungen.")
+        print("5/5 Playwright-Browser uebersprungen.")
     else:
-        print("4/4 Installiere Playwright-Browser (chromium) ...")
+        print("5/5 Installiere Playwright-Browser (chromium) ...")
         _run([_project_python(), "-m", "playwright", "install", "chromium"])
     print("Setup abgeschlossen. Umgebungspruefung:")
     doctor(ctx)
@@ -935,6 +939,19 @@ def deck_slides(_ctx, source: str | None = None, force: bool = False) -> None:
     print(f"Rendern mit: {_build_hint(output)}")
 
 
+def _prepare_present(*, rebuild: bool = False) -> Path:
+    try:
+        return build_present(CODE_DIR / APP_PATH, rebuild=rebuild)
+    except PresentBuildError as error:
+        raise SystemExit(str(error)) from None
+
+
+@task(name="deck-present-build")
+def deck_present_build(_ctx) -> None:
+    """Präsentationsansicht bauen, ohne einen Server zu starten."""
+    print(f"Präsentationsansicht gebaut: {_prepare_present(rebuild=True)}")
+
+
 @task(
     name="deck-present",
     optional=["port", "rebuild"],
@@ -945,12 +962,7 @@ def deck_slides(_ctx, source: str | None = None, force: bool = False) -> None:
 )
 def deck_present(_ctx, port: int = 4180, rebuild: bool = False) -> None:
     """Present-App fuer Excalidraw-Decks bauen und lokal ausliefern (Strg+C beendet)."""
-    app_dir = SRC_DIR / "excalideck" / "present"
-    dist_dir = app_dir / "dist"
-    if rebuild or not (dist_dir / "index.html").is_file():
-        if not (app_dir / "node_modules").is_dir():
-            _run(["npm", "install"], cwd=app_dir)
-        _run(["npm", "run", "build"], cwd=app_dir)
+    dist_dir = _prepare_present(rebuild=rebuild)
     print(f"Present-App: http://127.0.0.1:{port}/  (Strg+C beendet den Server)")
     print("Deck ueber 'Oeffnen' laden oder .excalidraw ins Fenster ziehen;")
     print("PageDown/PageUp = Folie weiter/zurueck, Zeichnen jederzeit moeglich.")

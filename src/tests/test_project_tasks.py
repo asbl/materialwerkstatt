@@ -593,17 +593,33 @@ def test_setup_installs_sph_dependency_only_on_request(tmp_path, monkeypatch):
     commands = []
     monkeypatch.setattr(project_tasks, "_run", lambda args, **kwargs: commands.append(args))
     project_tasks._pip_install_editable()
-    assert commands == [[sys.executable, "-m", "pip", "install", "-e", ".[deck]"]]
+    assert commands == [[sys.executable, "-m", "pip", "install", "-e", ".[deck,kalender]"]]
     commands.clear()
     project_tasks._pip_install_editable(entwicklung=True)
-    assert commands == [[sys.executable, "-m", "pip", "install", "-e", ".[deck,dev]"]]
+    assert commands == [[sys.executable, "-m", "pip", "install", "-e", ".[deck,kalender,dev]"]]
     commands.clear()
     project_tasks._pip_install_editable(schulportal=True)
-    assert commands == [[sys.executable, "-m", "pip", "install", "-e", ".[deck]", "-e", "src/sph_login"]]
+    assert commands == [[sys.executable, "-m", "pip", "install", "-e", ".[deck,kalender]", "-e", "src/sph_login"]]
     venv_pip = _write(tmp_path / ".venv/bin/pip")
     commands.clear()
     project_tasks._pip_install_editable()
-    assert commands == [[str(venv_pip), "install", "-e", ".[deck]"]]
+    assert commands == [[str(venv_pip), "install", "-e", ".[deck,kalender]"]]
+
+
+def test_setup_builds_presentation_in_the_program_checkout(tmp_path, monkeypatch):
+    code = tmp_path / "code"
+    content = tmp_path / "content"
+    builds = []
+    monkeypatch.setattr(project_tasks, "CODE_DIR", code)
+    monkeypatch.setattr(project_tasks, "ROOT_DIR", content)
+    monkeypatch.setattr(project_tasks.workspace, "installed", lambda: False)
+    monkeypatch.setattr(project_tasks, "_pip_install_editable", lambda *_args: None)
+    monkeypatch.setattr(project_tasks, "doctor", lambda _ctx: None)
+    monkeypatch.setattr(project_tasks, "build_present", lambda directory, **_kwargs: builds.append(directory))
+
+    project_tasks.setup.body(None, skip_h5p=True, skip_playwright=True)
+
+    assert builds == [code / "src/excalideck/present"]
 
 
 def test_portsuche_ohne_lsof_ueberspringt_fremde_prozesse(monkeypatch):

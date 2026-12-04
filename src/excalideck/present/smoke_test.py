@@ -208,6 +208,36 @@ def check_drawing_tools(browser, directory):
     pasted = [e for e in elements() if e["type"] == "image" and e["id"] != "template-bg"]
     check("Zwischenablage fügt PNG auf aktueller Folie ein", len(pasted) == 1 and pasted[0].get("frameId") == grid["id"])
 
+    # Ohne MIME-Typ in der Zwischenablage entscheidet der Bildinhalt.
+    page.evaluate("""async () => {
+        const canvas = document.createElement('canvas'); canvas.width=50; canvas.height=20;
+        canvas.getContext('2d').fillRect(0,0,50,20);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve));
+        const data = new DataTransfer(); data.items.add(new File([blob], 'ohne-typ', {type:''}));
+        document.querySelector('.excalidraw').dispatchEvent(new ClipboardEvent('paste', {clipboardData:data,bubbles:true,cancelable:true}));
+    }""")
+    page.wait_for_timeout(300)
+    pasted = [e for e in elements() if e["type"] == "image" and e["id"] != "template-bg"]
+    mime_types = page.evaluate("() => Object.values(window.__excalidraw.getFiles()).map(file => file.mimeType)")
+    check("Zwischenablage erkennt den Bildtyp am Inhalt", len(pasted) == 2 and mime_types.count("image/png") == 2, str(mime_types))
+
+    # Eine im Dateimanager kopierte Datei liefert kein Bild; ohne Hinweis
+    # bliebe das Einfuegen unsichtbar.
+    notices = lambda: " ".join(page.locator(".deck-notice").all_inner_texts())
+    page.evaluate("""() => {
+        const data = new DataTransfer(); data.setData('text/uri-list', 'file:///tmp/screenshot.png');
+        document.querySelector('.excalidraw').dispatchEvent(new ClipboardEvent('paste', {clipboardData:data,bubbles:true,cancelable:true}));
+    }""")
+    page.wait_for_timeout(200)
+    check("Datei statt Bild meldet einen Hinweis", "kein Bild" in notices(), notices())
+    page.locator(".deck-notice button").first.click()
+    page.evaluate("""() => {
+        const data = new DataTransfer(); data.setData('text/plain', 'nur Text');
+        document.querySelector('.excalidraw').dispatchEvent(new ClipboardEvent('paste', {clipboardData:data,bubbles:true,cancelable:true}));
+    }""")
+    page.wait_for_timeout(200)
+    check("Reiner Text-Paste bleibt ohne Hinweis", "kein Bild" not in notices(), notices())
+
     for label, draw in (("Lineal", "Kante nachziehen"), ("Geodreieck", "Kante nachziehen"), ("Zirkel", "Kreis zeichnen")):
         page.get_by_role("button", name="Geometriehilfen", exact=True).click()
         page.get_by_role("button", name=label, exact=True).click()

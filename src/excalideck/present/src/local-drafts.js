@@ -67,7 +67,7 @@ export function useLocalDraft({ identity, revision, dirty, api, sceneRevision, m
         });
         if (serial === generation.current) setStatus("Entwurf lokal gesichert");
       } catch { if (serial === generation.current) setStatus("Lokale Sicherung nicht verfügbar"); }
-    }, dirty ? 650 : 0);
+    }, dirty ? 1200 : 0);
     return () => { clearTimeout(timer); generation.current++; };
   }, [identity, ready, candidate, dirty, sceneRevision, api, revision]);
   const dismiss = async () => {

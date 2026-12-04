@@ -26,7 +26,7 @@ export default function WorksheetImport({ owner, insert, close }) {
   const [base, setBase] = useState(null);
   const [view, setView] = useState({ zoom: 1, pan: [0, 0] });
   const [crop, setCrop] = useState(null);
-  const [chosen, setChosen] = useState(null);
+  const [selected, setSelected] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [hover, setHover] = useState(null);
   const [panMode, setPanMode] = useState(false);
@@ -103,7 +103,7 @@ export default function WorksheetImport({ owner, insert, close }) {
 
   useEffect(() => {
     let active = true, objectUrl;
-    setPreview(null); setImageReady(false); setBase(null); setCrop(null); setChosen(null);
+    setPreview(null); setImageReady(false); setBase(null); setCrop(null); setSelected([]);
     setTasks([]); setHover(null); setView({ zoom: 1, pan: [0, 0] });
     setMessage("Aktuelles PDF wird vorbereitet …");
     (async () => {
@@ -134,7 +134,7 @@ export default function WorksheetImport({ owner, insert, close }) {
   }, [source, page]);
 
   useEffect(() => {
-    if (!preview) { setTasks([]); setChosen(null); return; }
+    if (!preview) { setTasks([]); setSelected([]); return; }
     let active = true;
     request(`/api/worksheet/tasks?path=${encodeURIComponent(source)}&page=${page}`)
       .then(response => response.json())
@@ -152,7 +152,9 @@ export default function WorksheetImport({ owner, insert, close }) {
       if (!imageReady || !base) return;
       event.preventDefault();
       const box = element.getBoundingClientRect();
-      zoomAt(event.clientX - box.left, event.clientY - box.top, Math.exp(-event.deltaY * 0.0016));
+      // deltaMode 1/2 liefern Zeilen statt Pixel; auf Pixeleinheiten normieren.
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 600 : 1;
+      zoomAt(event.clientX - box.left, event.clientY - box.top, Math.exp(-event.deltaY * unit * 0.0016));
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
@@ -189,9 +191,28 @@ export default function WorksheetImport({ owner, insert, close }) {
     setImageReady(true);
   }
 
+  function unionOf(rects) {
+    return rects.reduce((acc, rect) => [
+      Math.min(acc[0], rect[0]), Math.min(acc[1], rect[1]),
+      Math.max(acc[2], rect[2]), Math.max(acc[3], rect[3]),
+    ], rects[0]);
+  }
+  // Ein Rechteck sammelt alle erkannten Aufgaben, die es schneidet.
+  function collectTasks(rect) {
+    if (!rect) { setSelected([]); return; }
+    const found = [];
+    tasks.forEach((task, index) => {
+      const [x0, y0, x1, y1] = task.rect;
+      if (x0 < rect[2] && rect[0] < x1 && y0 < rect[3] && rect[1] < y1) found.push(index);
+    });
+    setSelected(found);
+  }
+
   function chooseTask(task, index) {
-    setCrop(task.rect);
-    setChosen(index);
+    // Antippen sammelt/entfernt einzelne Aufgaben; der Rahmen umfasst die Sammlung.
+    const next = selected.includes(index) ? selected.filter(item => item !== index) : [...selected, index];
+    setSelected(next);
+    setCrop(next.length ? unionOf(next.map(item => tasks[item].rect)) : null);
     if (!base) return;
     const box = stage.current?.getBoundingClientRect();
     if (!box?.width) return;
@@ -217,6 +238,26 @@ export default function WorksheetImport({ owner, insert, close }) {
     finally { if (mounted.current) setBusy(false); }
   }
 
+  async function toMarkdown() {
+    if (!preview || !imageReady || busy) return;
+    // Gesammelte Aufgaben gehen in die Notiz; sonst der zuletzt gezogene Rahmen.
+    const entries = selected.length
+      ? selected.map(index => ({ crop: tasks[index].rect, label: tasks[index].label }))
+      : crop ? [{ crop, label: `Ausschnitt Seite ${page}` }] : [];
+    if (!entries.length) return;
+    setBusy(true); setMessage("Aufgaben werden ins Markdown eingefügt …");
+    try {
+      const result = await (await request("/api/worksheet/markdown", {
+        path: owner, source, page, pdfRevision: preview.revision,
+        crops: entries.map(entry => entry.crop),
+        labels: entries.map(entry => entry.label),
+      })).json();
+      if (!mounted.current) return;
+      setMessage(`${result.count} ${result.count === 1 ? "Aufgabe" : "Aufgaben"} in ${result.path} eingefügt.`);
+    } catch (error) { if (mounted.current) setMessage(error.message); }
+    finally { if (mounted.current) setBusy(false); }
+  }
+
   function onPointerDown(event) {
     if (busy || !imageReady || !base) return;
     const [x, y] = pointerStage(event);
@@ -231,6 +272,7 @@ export default function WorksheetImport({ owner, insert, close }) {
         mid: [ (active[0][0] + active[1][0]) / 2, (active[0][1] + active[1][1]) / 2 ],
       };
       setCrop(null);
+      setSelected([]);
       return;
     }
     if (event.button !== 0 && event.button !== 1) return;
@@ -244,7 +286,6 @@ export default function WorksheetImport({ owner, insert, close }) {
     if (drag.current) return;
     drag.current = { id: event.pointerId, start: point(event) };
     setCrop(null);
-    setChosen(null);
   }
   function onPointerMove(event) {
     if (!pointers.current.has(event.pointerId)) return;
@@ -269,14 +310,27 @@ export default function WorksheetImport({ owner, insert, close }) {
     }
     if (panner.current?.id === event.pointerId) panner.current = null;
     if (drag.current?.id === event.pointerId) {
+      const start = drag.current.start;
       drag.current = null;
-      setCrop(current => current && current[2] - current[0] > .005 && current[3] - current[1] > .005 ? current : null);
+      const next = crop && crop[2] - crop[0] > .005 && crop[3] - crop[1] > .005 ? crop : null;
+      setCrop(next);
+      if (next) {
+        collectTasks(next);
+      } else {
+        // Klick ohne Zug: Aufgabe unter dem Zeiger toggeln, sonst Auswahl leeren.
+        const hit = tasks.findIndex(task => {
+          const [x0, y0, x1, y1] = task.rect;
+          return start[0] >= x0 && start[0] <= x1 && start[1] >= y0 && start[1] <= y1;
+        });
+        if (hit >= 0) chooseTask(tasks[hit], hit);
+        else setSelected([]);
+      }
     }
   }
 
   return <dialog ref={dialog} className="deck-worksheet-import" aria-label="Aus AB einfügen" onCancel={e => { e.preventDefault(); if (!busy) close(); }} onKeyDown={e => e.stopPropagation()}>
     <header><strong>Aus AB einfügen</strong><button onClick={close} disabled={busy}>Schließen</button></header>
-    <p>Rahmen um die Aufgabe ziehen oder eine erkannte Aufgabe antippen. Zoomen mit Mausrad oder zwei Fingern.</p>
+    <p>Rahmen ziehen, um alle Aufgaben im Rechteck zu sammeln, oder Aufgaben einzeln antippen. „Einfügen“ legt den Rahmen in die Zeichenfläche, „In Markdown einfügen“ sammelt die Aufgaben in der Notiz. Zoomen mit Mausrad oder zwei Fingern.</p>
     <div className="deck-worksheet-controls">
       <label>Quelle <select aria-label="Quelle" value={source} disabled={busy} onChange={e => { setSource(e.target.value); setPage(1); }}>
         <option value={owner}>Arbeitsblatt</option>{solution && <option value={solution.path}>Lösung</option>}
@@ -284,11 +338,13 @@ export default function WorksheetImport({ owner, insert, close }) {
       <button disabled={busy || !preview || page <= 1} onClick={() => setPage(page - 1)}>Zurück</button>
       <span>Seite {page} / {preview?.count || "…"}</span>
       <button disabled={busy || !preview || page >= preview.count} onClick={() => setPage(page + 1)}>Weiter</button>
-      <button disabled={busy} onClick={() => { setCrop(null); setChosen(null); }}>Ganze Seite</button>
+      <button disabled={busy} onClick={() => { setCrop(null); setSelected([]); }}>Ganze Seite</button>
       <label>Einfügen in <select aria-label="Einfügen in" value={target} disabled={busy} onChange={e => setTarget(e.target.value)}>
         <option value="current">Aktuelle Zeichenfläche</option><option value="new">Neue Seite</option>
       </select></label>
       <button className="deck-worksheet-insert" disabled={busy || !preview || !imageReady} onClick={add}>Einfügen</button>
+      <button className="deck-worksheet-markdown" title="Gesammelte Aufgaben als Bilder in die Notiz-Markdown einfügen"
+        disabled={busy || !preview || !imageReady || !(selected.length || crop)} onClick={toMarkdown}>In Markdown einfügen</button>
       <span className="deck-worksheet-zoom">
         <button aria-label="Verkleinern" disabled={!imageReady} onClick={() => { const box = stage.current.getBoundingClientRect(); zoomAt(box.width / 2, box.height / 2, 1 / 1.25); }}>−</button>
         <span aria-live="polite">{imageReady ? Math.round(view.zoom * 100) : "…"} %</span>
@@ -301,13 +357,14 @@ export default function WorksheetImport({ owner, insert, close }) {
     </div>
     {tasks.length > 0 && <div className="deck-worksheet-tasks" role="group" aria-label="Aufgabe wählen">
       {tasks.map((task, index) => <button key={`${task.label}-${index}`} type="button" title={task.title}
-        className={chosen === index ? "chosen" : ""}
-        aria-pressed={chosen === index}
+        className={selected.includes(index) ? "chosen" : ""}
+        aria-pressed={selected.includes(index)}
         onPointerEnter={() => setHover(task.rect)}
         onPointerLeave={() => setHover(null)}
         onFocus={() => setHover(task.rect)}
         onBlur={() => setHover(null)}
         onClick={() => chooseTask(task, index)}>{task.label}</button>)}
+      {selected.length > 0 && <span role="status">{selected.length} gesammelt</span>}
     </div>}
     {source !== owner && <p>Die Lösung wird als verdeckbarer Lösungsschritt eingefügt.</p>}
     <p role="status">{message}</p>
@@ -324,6 +381,8 @@ export default function WorksheetImport({ owner, insert, close }) {
       } : { width: "0", height: "0" }}>
         <img src={preview.url} alt="PDF-Seite zur Ausschnittauswahl" draggable={false} onLoad={loaded}
           onError={() => setMessage("Seitenbild konnte nicht angezeigt werden. Bitte erneut öffnen.")} />
+        {selected.map(index => tasks[index] && <div key={`selected-${index}`} className="deck-worksheet-region selected" aria-hidden="true"
+          style={{ left: `${tasks[index].rect[0]*100}%`, top: `${tasks[index].rect[1]*100}%`, width: `${(tasks[index].rect[2]-tasks[index].rect[0])*100}%`, height: `${(tasks[index].rect[3]-tasks[index].rect[1])*100}%` }} />)}
         {hover && <div className="deck-worksheet-region" aria-hidden="true"
           style={{ left: `${hover[0]*100}%`, top: `${hover[1]*100}%`, width: `${(hover[2]-hover[0])*100}%`, height: `${(hover[3]-hover[1])*100}%` }} />}
         {crop && <div className="deck-worksheet-selection"

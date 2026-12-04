@@ -9,6 +9,7 @@ import { DrawingOptions, Dropup, GeometryGuide, Icon } from "./DrawingTools";
 import { PresentationScene, belongsToSlide, solutionStep } from "./presentation-scene";
 import { paperElements, paperFiles } from "./slide-backgrounds";
 import { useLocalDraft, draftKey, draftOperation } from "./local-drafts";
+import { startRevisionPoll } from "./revision-poll";
 import { useToolProfiles, profileKey, profileState } from "./tool-profiles";
 import FeatureBoundary from "./FeatureBoundary";
 import SlideOverview from "./SlideOverview";
@@ -17,7 +18,6 @@ import WorksheetImport from "./WorksheetImport";
 const MathTools = lazy(() => import("./MathTools"));
 
 const CANVAS_SLIDE_ID = "__canvas__";
-const REVISION_POLL_MS = 5000;
 const ANNOTATIONS_PREF_KEY = "excalideck:annotations-separate";
 
 // Aeltere Generator-Versionen schrieben Frames vor deren Kinder. Excalidraw
@@ -118,6 +118,16 @@ const UI_OPTIONS = {
 // jedem Render einen neuen Prop erhaelt und mitrendert.
 const INITIAL_DATA = { appState: { penMode: true, penDetected: true } };
 
+// Bildtyp an den ersten Bytes erkennen, wenn die Zwischenablage keinen nennt.
+const sniffImageType = async (blob) => {
+  const bytes = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+  if (bytes[0] === 0x89 && bytes[1] === 0x50) return "image/png";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
+  if (bytes[0] === 0x47 && bytes[1] === 0x49) return "image/gif";
+  if (bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42) return "image/webp";
+  return null;
+};
+
 function loadAnnotationsPreference() {
   try {
     return localStorage.getItem(ANNOTATIONS_PREF_KEY) !== "off";
@@ -188,6 +198,7 @@ export default function App() {
   const deckElementsRef = useRef([]);
   const backgroundIdsRef = useRef(new Set());
   const sceneRevisionRef = useRef(0);
+  const sceneLoadRef = useRef(0);
   const savingRef = useRef(false);
   const requireFullSaveRef = useRef(false);
   const annotationsRevisionRef = useRef(null);
@@ -198,6 +209,7 @@ export default function App() {
   const dirtyRef = useRef(false);
   const deckRevisionRef = useRef(null);
   const materialPathRef = useRef(null);
+  const revisionPollRef = useRef(null);
 
   const setDirtyState = useCallback((value) => {
     dirtyRef.current = value;
@@ -245,6 +257,7 @@ export default function App() {
     if (!api) return;
     // restoreElements fuellt Pflichtfelder (backgroundColor etc.) auf,
     // sonst crasht das Hit-Testing bei Klicks auf unvollstaendige Elemente.
+    sceneLoadRef.current += 1;
     loadedDeckRef.current = true;
     switchingProfileRef.current = true;
     projectionRef.current.configure({ presenting: false, isolate: true, frame: null, revealed: 0 });
@@ -362,10 +375,18 @@ export default function App() {
 
   const insertClipboardImage = useCallback(async (blob) => {
     const api = apiRef.current;
-    if (!api) return;
+    if (!api) {
+      setNotice("Folien sind noch nicht geladen. Bitte kurz warten und erneut einfügen.");
+      return;
+    }
     const dataURL = await new Promise((resolve, reject) => {
       const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob);
     });
+    // Manche Zwischenablagen liefern den Bildtyp nicht mit; FileReader schreibt
+    // dann application/octet-stream. Fuer Excalidraw muss der Typ stimmen,
+    // deshalb zusaetzlich an den ersten Bytes erkennen.
+    const mimeType = blob.type?.startsWith("image/") ? blob.type
+      : String(dataURL).match(/^data:(image\/[\w.+-]+)[;,]/)?.[1] ?? await sniffImageType(blob) ?? blob.type ?? "";
     const image = new Image();
     image.src = dataURL;
     await image.decode();
@@ -373,7 +394,7 @@ export default function App() {
     const scale = Math.min(1, (frame?.width ?? 1200) * 0.8 / image.width, (frame?.height ?? 800) * 0.8 / image.height);
     const width = image.width * scale, height = image.height * scale;
     const id = crypto.randomUUID();
-    api.addFiles([{ id, dataURL, mimeType: blob.type, created: Date.now() }]);
+    api.addFiles([{ id, dataURL, mimeType, created: Date.now() }]);
     const frameId = frame?.id === CANVAS_SLIDE_ID ? null : frame?.id;
     const elements = restoreElements([{ id: crypto.randomUUID(), type: "image", fileId: id, status: "saved", scale: [1, 1],
       x: (frame?.x ?? 0) + ((frame?.width ?? width) - width) / 2,
@@ -391,11 +412,30 @@ export default function App() {
   useEffect(() => {
     const paste = (event) => {
       if (event.target?.closest?.("input, textarea, [contenteditable=true]")) return;
-      const image = [...(event.clipboardData?.items ?? [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
-      if (!image) return;
+      const transfer = event.clipboardData;
+      if (!transfer) return;
+      // Dateien stehen je nach Browser in items oder files; der Typ fehlt
+      // gelegentlich, deshalb entscheidet notfalls der Inhalt.
+      const candidates = [...(transfer.items ?? [])].filter((item) => item.kind === "file")
+        .map((item) => item.getAsFile()).filter(Boolean);
+      const blobs = candidates.length ? candidates : [...(transfer.files ?? [])];
+      if (!blobs.length) {
+        if ([...(transfer.types ?? [])].includes("text/uri-list")) {
+          setNotice("In der Zwischenablage liegt kein Bild. Screenshot kopieren oder die Bilddatei auf die Folie ziehen.");
+        }
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
-      insertClipboardImage(image).catch(() => setLoadError("Bild konnte nicht eingefügt werden."));
+      const image = blobs.find((blob) => blob.type.startsWith("image/")) ?? blobs[0];
+      if (image.type.startsWith("image/")) {
+        insertClipboardImage(image).catch(() => setLoadError("Bild konnte nicht eingefügt werden."));
+        return;
+      }
+      sniffImageType(image).then((type) => type
+        ? insertClipboardImage(image)
+        : setNotice("In der Zwischenablage liegt kein Bild. Screenshot kopieren oder die Bilddatei auf die Folie ziehen.")
+      ).catch(() => setLoadError("Bild konnte nicht eingefügt werden."));
     };
     window.addEventListener("paste", paste, true);
     return () => window.removeEventListener("paste", paste, true);
@@ -879,26 +919,31 @@ export default function App() {
   }, [deckName, saveFile]);
 
   // Periodischer Revisionsabgleich: externe Aenderungen sichtbar machen,
-  // ohne die Szene selbst anzufassen.
+  // ohne die Szene selbst anzufassen. Nach mehreren unveraenderten Abfragen
+  // wird der Takt laenger; eine lokale Aenderung setzt ihn zurueck.
   useEffect(() => {
     if (!materialPath) return;
-    const tick = async () => {
-      if (document.hidden || !materialPathRef.current) return;
+    const poll = startRevisionPoll(async (signal) => {
+      const revision = deckRevisionRef.current;
+      if (document.hidden || !revision || materialPathRef.current !== materialPath) return;
       try {
-        const response = await fetch(`/api/deck/revision?path=${encodeURIComponent(materialPathRef.current)}`);
+        const response = await fetch(`/api/deck/revision?path=${encodeURIComponent(materialPath)}`, { signal });
         if (!response.ok) return;
         const payload = await response.json();
-        if (payload.revision !== deckRevisionRef.current) {
-          setExternalRevision(payload.revision);
-        } else {
-          setExternalRevision(null);
-        }
-      } catch {
-        return;
-      }
+        if (signal.aborted || revision !== deckRevisionRef.current || materialPathRef.current !== materialPath) return;
+        const unchanged = payload.revision === revision;
+        setExternalRevision(unchanged ? null : payload.revision);
+        return unchanged;
+      } catch { /* Beim nächsten Intervall erneut versuchen. */ }
+    });
+    revisionPollRef.current = poll;
+    const onVisibilityChange = () => { if (!document.hidden) poll.resume(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      poll.stop();
+      revisionPollRef.current = null;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-    const timer = setInterval(tick, REVISION_POLL_MS);
-    return () => clearInterval(timer);
   }, [materialPath]);
 
   useEffect(() => {
@@ -1299,7 +1344,9 @@ export default function App() {
             setDirtyState(pendingDirtyRef.current);
             pendingDirtyRef.current = false;
           } else if (elementsChanged) {
-            setDirtyState(!sameContent(elements.filter((el) => !el.isDeleted), savedElementsRef.current));
+            const nextDirty = !sameContent(elements.filter((el) => !el.isDeleted), savedElementsRef.current);
+            if (nextDirty || dirtyRef.current) revisionPollRef.current?.resume();
+            setDirtyState(nextDirty);
           }
           if (elementsChanged) {
             lastElementsRef.current = captureScene(elements);
@@ -1366,7 +1413,7 @@ export default function App() {
               strokeWidth: currentProfile === "pen" ? penWidthRef.current : appState.currentItemStrokeWidth, opacity: appState.currentItemOpacity,
               strokeStyle: appState.currentItemStrokeStyle, roughness: appState.currentItemRoughness });
           }
-          if (elementsChanged) queueMicrotask(() => projectionRef.current.refresh(CaptureUpdateAction.NEVER));
+          if (elementsChanged) queueMicrotask(() => projectionRef.current.refresh(CaptureUpdateAction.NEVER, renderedElements));
           // Die gemeinsame Excalidraw-Breite gehoert nur bei aktivem Stift
           // zur Stift-Voreinstellung, niemals bei Marker oder anderen Tools.
           if (active === "freedraw" && !markerRef.current && !toolChanged && !restoringPenRef.current && !switchingProfileRef.current) {
@@ -1665,7 +1712,7 @@ export default function App() {
           </>
         )}
       </div>
-      {overviewOpen && apiRef.current && <SlideOverview api={apiRef.current} slides={slides} index={index} revision={drawingState.sceneRevision}
+      {overviewOpen && apiRef.current && <SlideOverview key={sceneLoadRef.current} api={apiRef.current} slides={slides} index={index} revision={drawingState.sceneRevision}
         close={() => setOverviewOpen(false)} goTo={(position) => { goTo(position); if (window.innerWidth < 700) setOverviewOpen(false); }} rename={renameSlide} move={moveSlide} duplicate={cloneSlide} drop={dropSlide} />}
       {presenting && (
         <div className="deck-zoom" role="group" aria-label="Zoom">
