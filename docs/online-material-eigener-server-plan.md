@@ -281,7 +281,7 @@ Zertifikatsrestlaufzeit, `sites.json`). Monitoring über die bestehende externe 
 | Phase | Inhalt | Aufwand |
 |---|---|---|
 | 0 | Server-Skelett: nginx statisch + Uvicorn + TLS + Backup + Health — **umgesetzt**: App-Skelett im Repo `online-material/` (`app/main.py` Health + DB-Schema, Tests grün), Deployment in `server_migration/stacks/online-material/`, Installer `server_migration/scripts/online_material_install.py`, Runbook `server_migration/runbooks/online-material-phase0.txt` | 2–3 Tage |
-| 1 | Plugin `online-material`: Publish-Vorschau (Vergangenheit + Häkchen), bereinigte PDFs, Manifest + Zeitstrahl, Upload, Fördermaterial, `online:`-Block in `einheit.yaml` | 1–2 Wochen |
+| 1 | Plugin `online` (src/material_ui/plugins/online/): Publish-Vorschau (vergangene+gehakte Stunden), Manifest Schema 1 mit `due` aus dem Kalender-Stundenende, nur bereinigte Materialien (`online: true` im QMD-Frontmatter + vorhandene PDF), Sets aus `online_uebungen.yaml` mit `pflicht`, Fördermaterial-IDs, Build nach `build/online/<klasse>/`, Publish per rsync (Dry-Run default). `online:`-Block in `einheit.yaml` validiert. **Stand: umgesetzt, 11 Tests grün** — Zeitstrahl-HTML und echter Upload folgen, sobald der Server steht | 1–2 Wochen |
 | 2 | Codes + LTI-Bridge + Einstiegsseite mit `#code` (Port miniworlds-lti) | 1 Woche |
 | 3 | `core/report.js` in mathe-lernapps + Event-API + SQLite (upstream-fähiger, additiver Diff) | 1 Woche |
 | 4 | Lehrkraft-Dashboard mit den Auswertungen aus Abschnitt 7 + CSV/JSON-Export | 1–2 Wochen |

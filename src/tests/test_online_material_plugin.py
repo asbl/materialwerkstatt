@@ -1,0 +1,168 @@
+"""Tests für das Plugin online-material: reine Publish-Logik (publication.py) + online-Block in einheit.yaml."""
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from ruamel.yaml import YAML
+
+from material_ui.config import AppConfig
+from material_ui.errors import InvalidInput
+from material_ui.units import UnitService
+from material_ui.plugins.online import publication
+
+TODAY = "2026-12-04"
+
+
+def unit(path="unterricht/mathematik/klasse-05/arithmetik/multiplikation", klasse="klasse-05", data=None):
+    return {"path": path, "klasse": klasse, "fach": "mathematik",
+            "data": data or {"titel": "Multiplikation", "thema": "Arithmetik", "einsatz": []}}
+
+
+def entry(u, materials=None, meta=None):
+    return {"unit": u, "materials": materials or {}, "material_meta": meta or {}}
+
+
+# --- Häkchen-Logik -------------------------------------------------------------
+
+def test_material_done_flags_erbt_einheitenstatus():
+    data = {"fertig": True}
+    assert publication.material_done_flags(data, {"ab_a.qmd": {"kind": "worksheet"}}) == {"ab_a.qmd": True}
+    data = {"fertig": False, "arbeitsblaetter_fertig": {"ab_a.qmd": True}}
+    flags = publication.material_done_flags(data, {"ab_a.qmd": {"kind": "worksheet"}, "deck.qmd": {"kind": "presentation"}})
+    assert flags["ab_a.qmd"] is True
+    assert flags["deck.qmd"] is False  # ohne eigenen Eintrag: False (nur Decks erben den Einheitenstatus)
+
+
+def test_einsatz_publishable_nur_vergangen_und_gehakt():
+    data = {"fertig": True}
+    flags = {"ab_a.qmd": True}
+    assert publication.einsatz_publishable({"datum": "2026-12-03"}, data, flags, TODAY) is True
+    assert publication.einsatz_publishable({"datum": TODAY}, data, flags, TODAY) is False
+    assert publication.einsatz_publishable({"datum": "2026-12-05"}, data, flags, TODAY) is False
+    # Einsatz mit konkretem Material zählt nur, wenn genau dieses gehakt ist
+    assert publication.einsatz_publishable({"datum": "2026-12-03", "material": "ab_a.qmd"}, data, flags, TODAY) is True
+    assert publication.einsatz_publishable({"datum": "2026-12-03", "material": "ab_b.qmd"}, data, flags, TODAY) is False
+    # Ohne Material zählt das Einheiten-Häkchen
+    assert publication.einsatz_publishable({"datum": "2026-12-03"}, {"fertig": False}, flags, TODAY) is False
+
+
+def test_collect_candidates_filter_sortierung_klasse():
+    u1 = unit(data={"titel": "A", "thema": "T", "fertig": True,
+                    "einsatz": [{"datum": "2026-12-02", "lerngruppe": "5a"}, {"datum": "2026-12-04", "lerngruppe": "5a"}]})
+    u2 = unit(path="unterricht/mathematik/klasse-06/x", klasse="klasse-06",
+              data={"titel": "B", "thema": "T", "fertig": True, "einsatz": [{"datum": "2026-12-01"}]})
+    entries = [entry(u1), entry(u2)]
+    alle = publication.collect_candidates(entries, TODAY)
+    assert [c["datum"] for c in alle] == ["2026-12-01", "2026-12-02"]  # Zukunft fällt weg, sortiert
+    nur5 = publication.collect_candidates(entries, TODAY, klasse="klasse-05")
+    assert len(nur5) == 1 and nur5[0]["titel"] == "A"
+
+
+# --- due (Stundenende) ---------------------------------------------------------
+
+def test_lesson_ends_max_ende_ohne_ausfall():
+    events = [
+        {"startDate": "2026-12-03", "end": "2026-12-03T09:30:00", "teaching": {"klasse": "klasse-05"}},
+        {"startDate": "2026-12-03", "end": "2026-12-03T14:45:00", "teaching": {"klasse": "klasse-05"}},
+        {"startDate": "2026-12-03", "end": "2026-12-03T23:59:00", "teaching": {}, "cancelled": True},
+        {"startDate": "2026-12-04", "holiday": True, "teaching": {}},
+    ]
+    assert publication.lesson_ends(events) == {"2026-12-03": "2026-12-03T14:45:00"}
+    assert publication.lesson_ends([]) == {}
+
+
+# --- Sets, Fördermaterial, Manifest --------------------------------------------
+
+def test_load_sets(tmp_path):
+    assert publication.load_sets(tmp_path) == []
+    (tmp_path / "online_uebungen.yaml").write_text(
+        "schema: 1\nsets:\n  - id: malkreuz-2x2\n    titel: Malkreuz\n    app: c5_malkreuz\n    vorgabe: {modus: malkreuz}\n", encoding="utf-8")
+    sets = publication.load_sets(tmp_path)
+    assert sets == [{"id": "malkreuz-2x2", "titel": "Malkreuz", "app": "c5_malkreuz", "vorgabe": {"modus": "malkreuz"}}]
+
+
+def test_set_url_ohne_code():
+    url = publication.set_url("c5_malkreuz", "malkreuz-2x2", "2026-12-03")
+    assert url == "/apps/c5_malkreuz.html?set=malkreuz-2x2&stunde=2026-12-03"
+    assert "code" not in url
+
+
+def test_find_angebote(tmp_path):
+    angebot = tmp_path / "foerdermaterial/mathe/zahlen/angebot-1"
+    angebot.mkdir(parents=True)
+    (angebot / "angebot.yaml").write_text(
+        "schema: 1\nid: mathe-zahlen-vergleichen-basis\ntitel: Zahlen vergleichen\naufgaben:\n  - quelle: ab_zahlen.qmd\n", encoding="utf-8")
+    found = publication.find_angebote(tmp_path, ["mathe-zahlen-vergleichen-basis", "fehlt"])
+    assert found["mathe-zahlen-vergleichen-basis"]["titel"] == "Zahlen vergleichen"
+    assert found["mathe-zahlen-vergleichen-basis"]["quelle"].endswith("ab_zahlen.qmd")
+    assert "fehlt" not in found
+
+
+def test_build_manifest_schema_due_pflicht_und_bereinigte_materialien():
+    u = unit(data={
+        "titel": "Multiplikation", "thema": "Arithmetik", "fertig": True,
+        "online": {"pflicht": ["malkreuz-2x2"], "foerder": ["angebot-1"]},
+        "einsatz": [{"datum": "2026-12-03", "lerngruppe": "5a", "material": "ab_bereinigt.qmd"}],
+    })
+    materials = {"ab_bereinigt.qmd": {"kind": "worksheet"}, "ab_original.qmd": {"kind": "worksheet"}}
+    meta = {
+        "ab_bereinigt.qmd": {"titel": "AB (bereinigt)", "online": True, "pdf": "build/pdf/ab_bereinigt.pdf"},
+        "ab_original.qmd": {"titel": "AB (Original, Lizenz problematisch)", "online": False, "pdf": "build/pdf/ab_original.pdf"},
+    }
+    candidates = publication.collect_candidates([entry(u, materials, meta)], TODAY, klasse="klasse-05")
+    assert len(candidates) == 1
+    ends = {"2026-12-03": "2026-12-03T14:45:00"}
+    sets = {u["path"]: [{"id": "malkreuz-2x2", "titel": "Malkreuz", "app": "c5_malkreuz", "vorgabe": {}}]}
+    angebote = {"angebot-1": {"id": "angebot-1", "titel": "Zahlen vergleichen", "pdf": "build/pdf/foerder/ab_zahlen.pdf"}}
+    manifest = publication.build_manifest("klasse-05", candidates, ends, sets, angebote, "2026-12-04T10:00:00+00:00")
+
+    assert manifest["schema"] == 1 and manifest["klasse"] == "klasse-05"
+    stunde = manifest["stunden"][0]
+    assert stunde["due"] == "2026-12-03T14:45:00"
+    # nur die bereinigte Version mit vorhandener PDF landet im Manifest
+    assert [m["name"] for m in stunde["material"]] == ["ab_bereinigt.qmd"]
+    assert stunde["uebungen"] == [{"set": "malkreuz-2x2", "titel": "Malkreuz",
+                                  "url": "/apps/c5_malkreuz.html?set=malkreuz-2x2&stunde=2026-12-03",
+                                  "pflicht": True}]
+    assert stunde["foerder"] == [{"id": "angebot-1", "titel": "Zahlen vergleichen", "pdf": "build/pdf/foerder/ab_zahlen.pdf"}]
+
+
+def test_build_manifest_due_faellt_auf_tagesende():
+    u = unit(data={"titel": "A", "thema": "T", "fertig": True, "einsatz": [{"datum": "2026-12-01"}]})
+    candidates = publication.collect_candidates([entry(u)], TODAY)
+    manifest = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T10:00:00+00:00")
+    assert manifest["stunden"][0]["due"] == "2026-12-01T23:59:00"
+
+
+# --- online-Block in einheit.yaml ----------------------------------------------
+
+@pytest.fixture
+def service(tmp_path):
+    folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    folder.mkdir(parents=True)
+    docs = SimpleNamespace(repository=SimpleNamespace(lock=threading.RLock()), qmd_sources=lambda: [])
+    return UnitService(AppConfig(tmp_path), docs), folder
+
+
+def basis(data):
+    data.setdefault("titel", "Multiplikation")
+    data.setdefault("thema", "Arithmetik")
+    data.setdefault("kurzbeschreibung", "")
+    return data
+
+
+def test_validate_online_block_wird_normalisiert(service):
+    svc, folder = service
+    data = svc.validate(basis({"online": {"pflicht": [" malkreuz-2x2 ", "malkreuz-2x2"], "foerder": ["angebot-1"]}}), folder)
+    assert data["online"] == {"pflicht": ["malkreuz-2x2"], "foerder": ["angebot-1"]}
+
+
+def test_validate_online_block_abgelehnt(service):
+    svc, folder = service
+    with pytest.raises(InvalidInput):
+        svc.validate(basis({"online": ["malkreuz-2x2"]}), folder)
+    with pytest.raises(InvalidInput):
+        svc.validate(basis({"online": {"pflicht": [42]}}), folder)
+    # ohne online-Block bleibt alles wie bisher
+    assert "online" not in svc.validate(basis({}), folder)

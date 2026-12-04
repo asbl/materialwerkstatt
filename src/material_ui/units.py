@@ -147,6 +147,15 @@ class UnitService:
             states = data['arbeitsblaetter_fertig']
             if not isinstance(states, dict) or any(not isinstance(name, str) or type(done) is not bool for name, done in states.items()):
                 raise InvalidInput('arbeitsblaetter_fertig muss Dateipfade auf wahr oder falsch abbilden.')
+        if 'online' in data:
+            online = data['online']
+            if not isinstance(online, dict):
+                raise InvalidInput('online muss eine Zuordnung sein.')
+            for key in ('pflicht', 'foerder'):
+                values = online.get(key, [])
+                if not isinstance(values, list) or any(not isinstance(s, str) or not s.strip() for s in values):
+                    raise InvalidInput(f'online.{key} muss eine Liste nicht leerer IDs sein.')
+                online[key] = list(dict.fromkeys(s.strip() for s in values))
         if 'lernstand' in data:
             from material_core.lernstand import validate, LernstandError
             try:
