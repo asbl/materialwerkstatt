@@ -137,7 +137,7 @@ ohne Rebase veraltet der Fork und wird zur teuren eigenen Codebasis.
 ### 3b. Stand Phase 0: lokal geklont und geprüft (2026-12-03)
 
 ```text
-Pfad        /home/sbl/Dokumente/code/mathe-lernapps   (421 MB, davon .git 327 MB)
+Pfad        ~/clone/mathe-lernapps   (421 MB, davon .git 327 MB)
 Remote      upstream = Bingenberger/mathe_lernapps   (origin bleibt für das eigene Repo frei)
 Branch      klasse-5 ab df1bc61 (main = Nachbau von upstream/main)
 Adresse     noch Upstream: build.py:WEB und tests/check_dist.py unverändert
