@@ -20,6 +20,15 @@ Die Beschriftungen lauten 5–10, E (Klasse 11), Q1/Q2 (Klasse 12) und Q3/Q4
 August–Januar bzw. Februar–Juli. Wiederkehrende Einheiten gelten in beiden Halbjahren.
 Der Schuljahreswechsel liegt am 1. August. Die Lerngruppe (z. B. 5a) ist optional.
 
+Über der Themenliste stehen das Suchfeld **Einheiten durchsuchen** und der Filter.
+Die Suche prüft Titel, Thema, Tags, Kurzbeschreibung und Materialtitel einer Einheit;
+mehrere Wörter müssen alle vorkommen, Groß-/Kleinschreibung und Umlaute sind egal.
+Aktive Filter erscheinen darunter als Chips mit ×, dazu die Trefferzahl und
+**Filter zurücksetzen**. Ein Klassenwechsel behält nur das Schuljahr; die übrigen
+Filter gelten für die zuvor gewählte Klasse und werden zurückgesetzt. **Nur ohne
+Termin** blendet die undatierten Einheiten selbst ein, damit der Filter nicht
+wirkungslos bleibt.
+
 Jeder Materialordner kann eine `einheit.yaml` enthalten. Bestehende QMD-Ordner
 sind auch ohne diese Datei über **Undatierte Einheiten bearbeiten** erreichbar;
 beim ersten Speichern entsteht sie. Eine
@@ -57,7 +66,13 @@ Das Feld `thema` bündelt unterschiedliche Ordner unter derselben Themenfolge,
 z. B. `Arithmetik / Multiplikation`. Deshalb sind keine Ordnerumzüge notwendig.
 
 Die Themenfolge wird als eine Themenüberschrift dargestellt, z. B.
-**Arithmetik / Multiplikation**, darunter direkt die Einheiten. In Klasse 05 sind Multiplikationsmaterialien aus Numeracy,
+**Arithmetik / Multiplikation**, darunter direkt die Einheiten. Sind Einheiten
+mehrerer Fächer sichtbar, nennt die Überschrift zusätzlich das Fach; gleichnamige
+Themen verschiedener Fächer bleiben getrennt. Im Einheitenkopf steht der nächste
+Termin, weitere Termine nennt eine Anzahl und alle Daten der Tooltip. Ohne
+Schuljahresfilter erscheint zusätzlich das Jahr. Themen lassen sich zuklappen; der
+Zustand bleibt pro Klasse, Fach und Thema erhalten, auch wenn neue Termine das
+Thema in mehrere Abschnitte teilen. In Klasse 05 sind Multiplikationsmaterialien aus Numeracy,
 Fördermaterial und den regulären Einheiten unter diesem Thema zusammengeführt.
 
 Offene Entwürfe bleiben pro Einheit beim Wechsel von Klasse, Schuljahr oder
@@ -279,8 +294,9 @@ Formulare für neue Einheiten, Ordner-Einbindungen und schnelle Datumeinträge w
 zwischengespeichert. Die Speicherung ist pro Projekt getrennt. Erfolgreiches Speichern
 oder bewusstes Abbrechen entfernt den jeweiligen Formularentwurf.
 
-**Hinzufügen** bündelt das Anlegen und Einbinden. **Weitere Optionen** enthält
-Aktualisieren und die Bearbeitungsansicht für undatierte Einheiten. Beim Anlegen
+**Hinzufügen** bündelt das Anlegen und Einbinden. **Mehr** enthält **Aktualisieren**;
+**Undatierte Einheiten bearbeiten** steht als Schalter direkt in der Leiste. `Esc`
+schließt ein offenes Menü und setzt den Fokus zurück auf seinen Auslöser. Beim Anlegen
 stehen Fach und Klasse unter **Weitere Angaben**; ihre Vorbelegung bleibt erhalten.
 Eine Ordnersuche ohne passenden Treffer setzt die Auswahl zurück und deaktiviert
 das Speichern, bis ausdrücklich wieder ein Ordner gewählt wird.
@@ -342,6 +358,9 @@ Kalendertermine sind in die bestehende Einheitenliste eingebunden. Es gibt keine
 zusätzliche Planungsliste und keinen zweiten Scrollbereich. Zugeordnete Stunden
 erscheinen als aufklappbare Datumszeilen innerhalb ihrer Lerneinheit. Die Datumsangabe
 im Einheitenkopf bleibt erhalten; Ausfälle werden dort zusätzlich knapp angezeigt.
+Die Einheiten erscheinen sofort; die Datumszeilen hängen sich ein, sobald die Termine
+geladen sind. Ein Wechsel der Ansicht verwendet die bereits geladenen Termine weiter,
+erst **Aktualisieren** holt sie neu.
 
 Kommende, noch unbelegte Unterrichtstage stehen als schmale Zeilen **Noch offen**
 zwischen den Themenblöcken, nach Datum des Themenbeginns eingeordnet. Mehrere

@@ -22,8 +22,7 @@ per Quarto nach LaTeX/PDF gerendert. Das Repository buendelt vier Werkzeuge:
 - optional: Playwright-Browser (Moodle-Uploads), Chromium/Chrome (Material-UI als Desktop-App)
 - nur mit dem jeweiligen Plugin (siehe [Optionale Plugins](#optionale-plugins)): LibreOffice und
   Pandoc (`office`), Tesseract und Ghostscript (`ocr`)
-- nur zum Mitarbeiten: Node.js mit `npx` (markdownlint, Editor-Bundle, Praesentationsansicht
-  `inv deck-present`)
+- Node.js und npm zum Bauen der Präsentationsansicht bei Installation aus einem Git-Klon
 
 `inv doctor` prueft all das und zeigt fuer Fehlendes konkrete Installationshinweise.
 
@@ -31,7 +30,8 @@ per Quarto nach LaTeX/PDF gerendert. Das Repository buendelt vier Werkzeuge:
 
 **Schnell (Linux):** `./install.sh` prueft zuerst das System, klont/aktualisiert die Quellen
 nach `~/.local/share/material-ui`, legt eine virtuelle Umgebung an, fuehrt `inv setup` aus und
-installiert den Starter `material-ui`. Systemprogramme (Quarto, TeX, Typst, Chromium, ...)
+installiert den Starter `material-ui`. Die Präsentationsansicht wird bei Installation und
+Aktualisierung automatisch gebaut. Systemprogramme (Quarto, TeX, Typst, Chromium, ...)
 bleiben beim System:
 
 ```sh
@@ -41,7 +41,7 @@ python3 src/material_core/systemcheck.py --befehl   # nur den Installationsbefeh
 ```
 
 Der Check (`src/material_core/systemcheck.py`, auch als `inv doctor`) erkennt den Paketmanager
-(pacman, apt, dnf, zypper), meldet je Stufe (Basis, PDF-Build, empfohlen, aktivierte Plugins,
+(pacman, apt, dnf, zypper), meldet je Stufe (Basis, Build-Werkzeuge, empfohlen, aktivierte Plugins,
 optional, Entwicklung) was
 vorhanden ist und nennt die passenden Pakete, bei Quarto und Typst auch Fremdquellen (AUR,
 Release-Download). Mit `--json` und `--pakete` ist er fuer Paketbauer maschinenlesbar.
@@ -55,7 +55,8 @@ Einstellungen, Reiter „Version“, zeigt Details. „Später“ blendet den Hi
 Version aus.
 
 - **Git-Klon** (auch `install.sh`): „Jetzt aktualisieren“ setzt den Klon per Fast-Forward auf das
-  Release, zieht in einer virtuellen Umgebung die Abhaengigkeiten nach und startet den Server neu.
+  Release, zieht in einer virtuellen Umgebung die Abhaengigkeiten nach, baut die
+  Präsentationsansicht und startet den Server neu.
   Bei lokalen Aenderungen oder eigenen Commits passiert nichts.
 - **Paketinstallation:** Es bleibt beim Hinweis; aktualisiert wird ueber die Paketverwaltung.
 
@@ -91,6 +92,13 @@ Inhaltsordner wie im Programmordner. Die Einstellung gilt je Rechner
 sind `build/`, `.h5p-runtime/`, `.material-ui/`, `.env` und `foerderempfehlungen/`. Vorhandene
 Inhalte werden nicht automatisch verschoben.
 
+**Darstellung:** Unter Einstellungen, Reiter „Darstellung“, stehen je vier helle und vier dunkle
+Farbpaletten (Petrol, Honig, Nordlicht, Klar bzw. Petrol, Sepia, Nordlicht, Nacht) und eine
+Akzentfarbe (Petrol, Blau, Grün, Ocker, Violett, Rot oder „Wie Theme“) zur Wahl. „System“ folgt der
+Einstellung des Betriebssystems und nimmt dann das gewählte helle oder dunkle Theme. Die Wahl gilt je
+Browser (`localStorage`); der Umschalter im Kopfmenü wechselt weiterhin nur zwischen hell, dunkel und
+System. Aufbau und Dateien: `docs/material-ui-architektur.md`, Abschnitt „Farbschema“.
+
 **Mehrere Rechner:** Gemeinsame Programmdaten liegen unter `daten/` und werden mitsynchronisiert:
 Stundenplan, Erinnerungen, lokale Termine, Aufgabenplanung, Planungsmarker, Stundenausfaelle,
 Tags, aktivierte Plugins, Chat-Prompts und Loesungsverknuepfungen. `.material-ui/` bleibt je
@@ -114,14 +122,15 @@ cd material-datenbank
 # git clone <inhalts-repo> unterricht
 # git clone <kurs-repo> unterricht/kurse
 # Ohne diese Ordner laufen Werkzeuge und Tests unveraendert; `unterricht/` ist gitignoriert.
-inv setup      # pip install -e '.[deck]', .env anlegen, H5P-Libraries, Playwright-Browser
+inv setup      # Python-Paket, Präsentationsansicht, .env, H5P-Libraries, Playwright-Browser
 # Zum Mitarbeiten (Testwerkzeuge): inv setup --entwicklung bzw. ./install.sh --entwicklung
 inv doctor     # Umgebungspruefung mit Installationshinweisen
 ```
 
-Manuell statt `inv setup`: `pip install -e '.[deck]'` im Repo-Root (`deck`: Folien aus
-Arbeitsblatt- und Folienvorlagen). Optional fuer die
-Schulportal-Anmeldung bei Moodle-Zielen: `inv setup --schulportal` bzw.
+Manuell statt `inv setup`: `pip install -e '.[deck,kalender]'` im Repo-Root
+(`deck` für Folien aus Arbeitsblatt- und Folienvorlagen, `kalender` für CalDAV).
+`inv deck-present-build` baut die Präsentationsansicht für die Material-UI.
+Optional fuer die Schulportal-Anmeldung bei Moodle-Zielen: `inv setup --schulportal` bzw.
 `pip install -e src/sph_login`. Fuer H5P-Kurse
 zusaetzlich `inv kurse.update-h5p-libraries`; fuer Moodle-Uploads `.env.example`
 nach `.env` kopieren und Zugangsdaten eintragen.

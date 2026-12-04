@@ -211,6 +211,20 @@ registerView({
 - Abnahme bewusst eng gefasst: keine Verhaltensänderung; alle bestehenden
   Playwright- und pytest-Fälle bleiben grün.
 
+#### Umgesetzter Zusatz im Ansichtsvertrag
+
+Über den oben beschriebenen Kern hinaus kennt `createViewRegistry` heute drei
+zusätzliche Angaben, die eine Ansicht beim Registrieren setzen kann:
+
+- `label`/`heading`/`group`: kurze Rail-Beschriftung, Kopfzeile des Index und
+  Gruppierung der Rail-Trennlinien.
+- `onRefresh`: Aktualisieren der Ansicht (Reload-Knopf im Index).
+- `replacesWorkspace: true`: Die Ansicht besetzt die Arbeitsfläche selbst, statt
+  daneben ein Dokument zu zeigen (Schulbuchregal). Der Kern liest das ausschließlich
+  über `views.replacesWorkspace(id)` und hält dann den Dokumentpfad aus der Adresse
+  heraus (`?path=`), bis die Ansicht verlassen wird; `selectDocument`/`loadDocument`
+  schalten vorher auf die Ordneransicht zurück.
+
 ### 3.2 Pluginsystem
 
 **Form eines Plugins** – ein Ordner (oder installiertes Python-Paket) mit:

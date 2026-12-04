@@ -98,7 +98,8 @@ Der Rahmen der Oberfläche folgt wenigen Regeln, die für neue Ansichten und Plu
 
 - **Eine Kopfzeile.** Marke, Suche, „Neu“ (mit Menü für Nebenwege wie den Import), Ansichtsumschalter
   (Bearbeiten, Geteilt, Vorschau), Fokus-Modus, Status, Chat, Hilfe und das Einstellungsmenü
-  stehen in einer Zeile. Farbschema, Auto-Speichern und Auto-Render liegen im Einstellungsmenü.
+  stehen in einer Zeile. Farbschema, Auto-Speichern und Auto-Render liegen im Einstellungsmenü,
+  die Farbpaletten und die Akzentfarbe im Reiter „Darstellung“ (siehe „Farbschema“).
   Unter 1400 px zeigt die Marke nur das Symbol, unter 1200 px steht die Suche in einer eigenen
   Zeile, unter 700 px ordnet sich die Kopfzeile für das Telefon neu an. Es gibt keinen eigenen
   Streifen für den Ansichtsumschalter mehr.
@@ -110,6 +111,9 @@ Der Rahmen der Oberfläche folgt wenigen Regeln, die für neue Ansichten und Plu
   Kopfzeile des Index und Gruppe stehen in `VIEW_LABELS` (`views.js`); Plugins können `label`,
   `heading` und `group` an `ctx.views.register` mitgeben, sonst gilt das erste Wort des Titels.
   Der Kopf des Index nennt die aktive Ansicht, Trennlinien gliedern die Rail in Gruppen.
+  Ist der Index eingeklappt, bleibt die Rail als Symbolleiste stehen (48 px, ohne Beschriftung);
+  ein Klick auf eine Ansicht klappt den Index auf, der Pfeil unten am Ende der Rail ebenso.
+  `Strg+B` schaltet den Index ein und aus.
 - **Eine Leiste in der Einheitenansicht.** Filter, Hinzufügen und „Mehr“ sind Chips mit Popover
   (`.unit-toolbar`). Die Einheitenkarte zeigt Titel, Status und Termine kompakt, freie Stunden nach
   der letzten Einheit klappen bis auf die nächsten fünf hinter „N weitere offene Stunden anzeigen“.
@@ -119,8 +123,36 @@ Der Rahmen der Oberfläche folgt wenigen Regeln, die für neue Ansichten und Plu
 - **PDF-Vorschau mit einer Leiste.** Die Leiste des eingebauten PDF-Viewers ist ausgeblendet
   (`#toolbar=0&navpanes=0`); „PDF im Tab öffnen“ öffnet die volle Bedienung (Seiten, Zoom, Suche, Drucken).
 - **Schmale Fenster.** Unter 1200 px ist der Index eine Schublade mit abgedunkeltem Hintergrund; ein
-  Klick daneben, `Esc` oder das Öffnen eines Dokuments schließt sie.
+  Klick daneben, `Esc`, der Schließen-Knopf im Index-Kopf oder das Öffnen eines Dokuments schließt sie.
+  Beim Öffnen wandert der Fokus in die Schublade und beim Schließen zurück auf „Navigation“; ein
+  Einklappen gibt es dort nicht. Farben und Linien der Leiste werden nicht doppelt beschriftet: Der
+  Index-Kopf nennt die Ansicht, Abschnittszeilen darunter tragen nur noch einen Auf-/Zuklapp-Pfeil.
 - **Gestaltungsgrundlage.** Abstände (`--space-*`), Radien (`--radius-*`), Schatten (`--shadow-*`),
   Fokusring (`--focus-ring`) und Farben kommen aus Tokens in `app.css`. Das Host-Stylesheet besteht aus
   `app.css` bis `app-modes.css`; die Reihenfolge in `templates/index.html` ist die Kaskade.
   `test_material_ui_chrome.py` sichert Aufteilung, Tokens und die Elemente des Rahmens.
+
+## Farbschema
+
+Helle und dunkle Paletten sind getrennt wählbar, dazu eine Akzentfarbe:
+
+- `app.css` setzt die Standardpaletten: `:root` ist „hell“, der Dunkelmodus folgt
+  `prefers-color-scheme` (nur solange kein Theme gesetzt ist) und `[data-theme="dark"]`.
+- `app-themes.css` ergänzt die Varianten (`Honig`, `Nordlicht` hell, `Sepia`, `Nordlicht`,
+  `Nacht` dunkel) und die Akzentfarben. Jeder Palettenblock gilt für `:root[data-palette="…"]`
+  und für die Vorschau im Dialog (`[data-theme-preview="…"]`), damit jeder Farbwert nur einmal
+  dasteht. Jede Palette setzt alle Farbtokens; eine vergessene Zeile fällt im Test auf.
+- Am `<html>`-Element stehen drei Attribute: `data-theme` (Betriebsart, leer = System),
+  `data-palette` (gewählte Palette, immer gesetzt) und `data-accent` (Akzentfarbe; fehlt, solange
+  „Wie Theme“ gilt). Ein Akzent bringt einen hellen und einen dunklen Satz mit; welcher gilt,
+  entscheidet das Farbschema der Palette.
+- `static/theme-boot.js` wird als klassisches Skript vor den Stylesheets geladen und setzt die
+  gespeicherte Wahl noch vor dem ersten Aufbau; ohne diesen Schritt blitzt die Standardpalette
+  kurz auf. Es liest nur und prüft nicht — Katalog und Prüfung bleiben in `theme.js`.
+- `static/theme.js` führt die Kataloge `THEMES` und `ACCENTS`, löst „System“ über
+  `matchMedia` auf, merkt sich die Wahl und baut den Reiter „Darstellung“ aus den Katalogen.
+  Gespeichert wird in `localStorage`: `material-ui:theme` (Betriebsart), `material-ui:theme-light`,
+  `material-ui:theme-dark` und `material-ui:accent`; unbekannte Werte fallen auf die Standardpaletten
+  zurück. Der Umschalter im Kopfmenü wechselt weiterhin nur die Betriebsart.
+- Neue Paletten oder Akzente brauchen einen Eintrag im Katalog und einen Block in
+  `app-themes.css`; `test_material_ui_chrome.py` vergleicht beides.
