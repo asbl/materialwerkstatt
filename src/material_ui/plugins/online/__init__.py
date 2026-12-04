@@ -12,8 +12,6 @@ materialwerkstatt/docs/online-material-eigener-server-plan.md Abschnitt 3.
 from __future__ import annotations
 
 import os
-import re
-import shutil
 import subprocess
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -110,20 +108,7 @@ def register(ctx) -> None:
         klasse = _normalize_klasse(payload.get("klasse"))
         today, candidates, manifest = _payload(klasse)
         target = root / "build/online" / (klasse or "alle")
-        material_dir = target / "material"
-        if target.exists():
-            shutil.rmtree(target)
-        material_dir.mkdir(parents=True)
-        (target / "manifest.json").write_text(
-            __import__("json").dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        copied = []
-        for stunde in manifest["stunden"]:
-            for m in stunde["material"]:
-                src = root / m["pdf"]
-                dst = material_dir / stunde["einheit"].replace("/", "__") / (Path(m["name"]).stem + ".pdf")
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-                copied.append(dst.relative_to(target).as_posix())
+        copied = publication.stage_materials(root, target, manifest)
         return {"target": target.relative_to(root).as_posix(), "stunden": len(manifest["stunden"]),
                 "pdfs": copied, "manifest": manifest}
 

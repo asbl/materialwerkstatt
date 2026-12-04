@@ -11,8 +11,10 @@ Version) und vorhandener, aktueller PDF.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -148,6 +150,32 @@ def find_angebote(root, ids):
     return found
 
 
+def stage_materials(root, target, manifest):
+    """PDFs ins Build-Ziel kopieren, Manifest-PDF-Pfade auf die Web-Pfade umschreiben, manifest.json schreiben.
+
+    `pdf` im Manifest zeigt danach auf die ausgelieferte Datei (material/<einheit>/<datei>.pdf),
+    nicht mehr auf die Build-Quelle. Löscht ein vorhandenes target vorher. Rückgabe: kopierte Web-Pfade.
+    """
+    root = Path(root)
+    target = Path(target)
+    if target.exists():
+        shutil.rmtree(target)
+    material_dir = target / "material"
+    material_dir.mkdir(parents=True)
+    copied = []
+    for stunde in manifest["stunden"]:
+        for m in stunde["material"]:
+            src = root / m["pdf"]
+            dst = material_dir / stunde["einheit"].replace("/", "__") / Path(m["pdf"]).name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            m["pdf"] = dst.relative_to(target).as_posix()
+            copied.append(m["pdf"])
+    (target / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return copied
+
+
 def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated):
     """Manifest Schema 1 für eine Klasse. Nur bereinigte Materialien (online + PDF) kommen hinein."""
     stunden = []
@@ -171,7 +199,9 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated):
         stunden.append({
             "datum": datum, "lerngruppe": c["lerngruppe"], "titel": c["titel"], "thema": c["thema"],
             "einheit": c["einheit"], "due": ends.get(datum, f"{datum}T23:59:00"),
-            "material": [m for m in c["materials"] if m["online"] and m["pdf"]],
+            # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
+            # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
+            "material": [dict(m) for m in c["materials"] if m["online"] and m["pdf"]],
             "uebungen": uebungen, "foerder": foerder,
         })
     return {"schema": SCHEMA, "generated": generated, "klasse": klasse, "stunden": stunden}

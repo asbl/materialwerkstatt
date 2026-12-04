@@ -135,6 +135,33 @@ def test_build_manifest_due_faellt_auf_tagesende():
     assert manifest["stunden"][0]["due"] == "2026-12-01T23:59:00"
 
 
+def test_stage_materials_schreibt_web_pfade_ins_manifest(tmp_path):
+    # Build-Quelle liegt unter build/pdf/... mit ggfs. abweichendem Dateinamen (output_filename).
+    src = tmp_path / "build/pdf/unterricht/mathematik/klasse-05/ab_bereinigt_online.pdf"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"%PDF-test")
+    u = unit(data={"titel": "A", "thema": "T", "fertig": True,
+                   "einsatz": [{"datum": "2026-12-01", "material": "ab_bereinigt.qmd"}]})
+    materials = {"ab_bereinigt.qmd": {"kind": "worksheet"}}
+    meta = {"ab_bereinigt.qmd": {"titel": "AB", "online": True, "pdf": src.relative_to(tmp_path).as_posix()}}
+    candidates = publication.collect_candidates([entry(u, materials, meta)], TODAY)
+    manifest = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T10:00:00+00:00")
+
+    target = tmp_path / "build/online/klasse-05"
+    copied = publication.stage_materials(tmp_path, target, manifest)
+
+    # Manifest verweist auf die ausgelieferte Datei, nicht auf die Build-Quelle.
+    assert manifest["stunden"][0]["material"][0]["pdf"] == copied[0]
+    assert copied[0].startswith("material/") and copied[0].endswith("ab_bereinigt_online.pdf")
+    assert (target / copied[0]).read_bytes() == b"%PDF-test"
+    written = __import__("json").loads((target / "manifest.json").read_text(encoding="utf-8"))
+    assert written["stunden"][0]["material"][0]["pdf"] == copied[0]
+    # erneutes Staging (mit frischem Manifest, wie die Build-Route es baut) ersetzt das Ziel sauber
+    manifest2 = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T11:00:00+00:00")
+    assert publication.stage_materials(tmp_path, target, manifest2) == copied
+    assert (target / "manifest.json").is_file()
+
+
 # --- online-Block in einheit.yaml ----------------------------------------------
 
 @pytest.fixture
