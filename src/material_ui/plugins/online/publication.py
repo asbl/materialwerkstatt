@@ -191,6 +191,42 @@ def find_angebote(root, ids):
     return found
 
 
+_PDF_META = {
+    "title", "author", "subject", "keywords", "creator", "producer",
+    "creationDate", "modDate", "trapped",
+}
+
+# Personenname im XMP-Paket: nur ein belegtes dc:creator/rdf:li zählt, nicht xmp:CreatorTool.
+_XMP_CREATOR = re.compile(r"<dc:creator>.*?<rdf:li>\s*[^<\s]", re.S)
+
+
+def pdf_ohne_autor(src, dst) -> None:
+    """PDF ins Ziel kopieren und den Autor aus den Metadaten nehmen.
+
+    Beim Verlassen des privaten Bereichs soll der Name der Lehrkraft nicht
+    mitreisen; er steht in den Word-Ausgaben fast aller Altmaterialien, teils im
+    DocInfo, teils zusätzlich im XMP-Paket. Dateien ohne Personennamen werden
+    unverändert kopiert, unlesbare ebenso — Publizieren darf nicht an Metadaten
+    scheitern.
+    """
+    try:
+        import pymupdf
+
+        with pymupdf.open(src) as dokument:
+            meta = {k: v for k, v in (dokument.metadata or {}).items() if k in _PDF_META}
+            xmp = dokument.get_xml_metadata() or ""
+            if not meta.get("author") and not _XMP_CREATOR.search(xmp):
+                shutil.copy2(src, dst)
+                return
+            meta["author"] = ""
+            dokument.set_metadata(meta)
+            if _XMP_CREATOR.search(xmp):
+                dokument.del_xml_metadata()
+            dokument.save(dst, garbage=3, deflate=True)
+    except Exception:  # noqa: BLE001 - Kopie ist besser als ein Abbruch
+        shutil.copy2(src, dst)
+
+
 def stage_materials(root, target, manifest):
     """PDFs ins Build-Ziel kopieren, Manifest-PDF-Pfade auf die Web-Pfade umschreiben, manifest.json schreiben.
 
@@ -209,7 +245,7 @@ def stage_materials(root, target, manifest):
             src = root / m["pdf"]
             dst = material_dir / stunde["einheit"].replace("/", "__") / Path(m["pdf"]).name
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            pdf_ohne_autor(src, dst)
             m["pdf"] = dst.relative_to(target).as_posix()
             copied.append(m["pdf"])
     (target / "manifest.json").write_text(

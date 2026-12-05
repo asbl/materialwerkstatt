@@ -260,3 +260,63 @@ def test_collect_candidates_uebernimmt_lizenz_und_sperre():
     materials = {m["name"]: m for m in candidates[0]["materials"]}
     assert materials["ab_frei.qmd"]["lizenz"] == "cc0" and materials["ab_frei.qmd"]["lizenz_gesperrt"] is False
     assert materials["ab_gesperrt.qmd"]["lizenz_gesperrt"] is True and materials["ab_gesperrt.qmd"]["pdf"] is None
+
+
+def test_pdf_ohne_autor_entfernt_nur_den_namen(tmp_path):
+    # Word-Ausgaben tragen den Namen der Lehrkraft; er darf nicht mit online gehen.
+    import pymupdf
+
+    src = tmp_path / "quelle.pdf"
+    with pymupdf.open() as dokument:
+        dokument.new_page().insert_text((72, 72), "Arbeitsblatt")
+        dokument.set_metadata({"title": "Titel", "author": "Andreas Siebel"})
+        dokument.save(src)
+
+    ziel = tmp_path / "ziel.pdf"
+    publication.pdf_ohne_autor(src, ziel)
+
+    with pymupdf.open(ziel) as dokument:
+        assert not dokument.metadata.get("author")
+        assert dokument.metadata.get("title") == "Titel"
+        assert dokument.page_count == 1
+        assert "Arbeitsblatt" in dokument[0].get_text()
+    # Die Quelle bleibt unangetastet.
+    with pymupdf.open(src) as dokument:
+        assert dokument.metadata.get("author") == "Andreas Siebel"
+
+
+def test_pdf_ohne_autor_entfernt_auch_den_xmp_eintrag(tmp_path):
+    # Neuere Word-Ausgaben tragen den Namen zusätzlich im XMP-Paket.
+    import pymupdf
+
+    src = tmp_path / "quelle.pdf"
+    with pymupdf.open() as dokument:
+        dokument.new_page().insert_text((72, 72), "Arbeitsblatt")
+        dokument.set_metadata({"author": "Andreas Siebel"})
+        dokument.set_xml_metadata(
+            '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+            'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            '<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            "<dc:creator><rdf:Seq><rdf:li>Andreas Siebel</rdf:li></rdf:Seq></dc:creator>"
+            "</rdf:Description></rdf:RDF></x:xmpmeta>")
+        dokument.save(src)
+
+    ziel = tmp_path / "ziel.pdf"
+    publication.pdf_ohne_autor(src, ziel)
+
+    assert "iebel" not in ziel.read_bytes().decode("latin-1")
+    with pymupdf.open(ziel) as dokument:
+        assert not dokument.get_xml_metadata()
+        assert dokument.page_count == 1
+        assert "Arbeitsblatt" in dokument[0].get_text()
+
+
+def test_pdf_ohne_autor_kopiert_unlesbare_datei_unveraendert(tmp_path):
+    # Kein PDF: der Publish-Weg darf daran nicht scheitern.
+    src = tmp_path / "kaputt.pdf"
+    src.write_bytes(b"%PDF-test")
+    ziel = tmp_path / "ziel.pdf"
+
+    publication.pdf_ohne_autor(src, ziel)
+
+    assert ziel.read_bytes() == b"%PDF-test"
