@@ -140,16 +140,18 @@ ohne Rebase veraltet der Fork und wird zur teuren eigenen Codebasis.
 Pfad        ~/clone/mathe-lernapps   (421 MB, davon .git 327 MB)
 Remote      upstream = Bingenberger/mathe_lernapps   (origin bleibt für das eigene Repo frei)
 Branch      klasse-5 ab df1bc61 (main = Nachbau von upstream/main)
-Adresse     noch Upstream: build.py:WEB und tests/check_dist.py unverändert
+Adresse     eigene Pages-Adresse: https://asbl.github.io/mathe_lernapps/
+            (build.py:WEB und tests/check_dist.py ALLOWED, dist/ HTML + SCORM neu gebaut)
 ```
 
-Was läuft (auf diesem Rechner nachgewiesen):
+Was läuft (auf diesem Rechner nachgewiesen, Stand 2026-12-04):
 
 | Prüfung | Ergebnis |
 | --- | --- |
-| `python3 build.py z0_demo` | baut, `dist/` bleibt byte-gleich |
+| `python3 build.py --all --scorm` | 52 Apps + SCORM-Pakete, `dist/` konsistent zur neuen Adresse |
 | `python3 tests/check_dist.py` | Größen- und Netzprüfung bestanden |
 | `node tests/core.test.js` | 23 Tests |
+| `node tests/report.test.js` | 9 Tests |
 | `node tests/preset.test.js` / `tests/baukasten.test.js` | 13 / 10 Tests |
 | `node apps/z0_demo/tasks.test.js` | 15 Tests |
 | `node tests/e2e_baukasten.js` | 42 Prüfungen (Auswahl, Sperren, ZIP, Moodle-Attrappe) |
@@ -168,8 +170,12 @@ Nebenbefund: `python3 build.py --index` erzeugt beim Neubau ein byte-anders zusa
 `dist/pakete/mathe_lernapps_html.zip` (gleiche Dateien, gleiche CRC, anderer ZIP-Block) –
 diese Artefakte nicht unbedacht mitcommitten.
 
-Offen für Phase 0: eigene Adresse setzen (`WEB` **und** `ALLOWED` in `tests/check_dist.py`),
-eigenes Repo als `origin`, Entscheidung zum CI. Erst danach wird `klassen` erweitert.
+Phase 0, erledigt (2026-12-04): eigene Adresse gesetzt (`WEB` **und** `ALLOWED` in
+`tests/check_dist.py`, `dist/` inklusive SCORM neu gebaut — Commit `e01f9f5` im Fork auf
+`klasse-5`), alle Prüfungen oben grün. Offen bleibt: eigenes Repo als `origin`
+(GitHub-Repo `asbl/mathe_lernapps` existiert noch nicht — Anlegen und
+`git remote add origin …` von Hand) und die Entscheidung zum CI. Erst danach wird `klassen`
+erweitert.
 
 ## 4. Datenmodell: was für Klasse 5 dazukommt
 
@@ -400,7 +406,7 @@ Damit bleibt eine Kette ohne Doppelpflege: `einheit.yaml` → Arbeitsblatt (PDF,
 
 | Phase | Inhalt | Ergebnis | Aufwand |
 | --- | --- | --- | --- |
-| 0 | Fork, Remotes, `WEB` **und** `tests/check_dist.py` auf die eigene Adresse, Node/Playwright über `tests/env.local.sh`, Build und Tests nachweislich grün | lauffähiger Fork (**lokal geklont und geprüft**, siehe 3b; Adresse offen) | 1–2 Tage |
+| 0 | Fork, Remotes, `WEB` **und** `tests/check_dist.py` auf die eigene Adresse, Node/Playwright über `tests/env.local.sh`, Build und Tests nachweislich grün | lauffähiger Fork (**lokal geklont und geprüft, eigene Adresse gesetzt**, siehe 3b; `origin`/CI offen) | 1–2 Tage |
 | 1 | `klassen`-Erweiterung der Grundlagen-Apps, Klassenfilter im Baukasten, Zuordnungstabelle Förderkurs → Apps | erste Fördersets per Klick | 2–3 Tage |
 | 2 | drei bis vier Sets von Hand zusammenstellen, im Förderunterricht erproben (Lernweg F, Stufe fest, Nichtleser-Modus) | belastbares Format statt Vermutung | 2 Tage (läuft nebenher) |
 | 3 | Set-Katalog als YAML + `inv online.uebungen` (Prüfen, ZIP, Link, QR) | reproduzierbare Sets | 4–6 Tage |
