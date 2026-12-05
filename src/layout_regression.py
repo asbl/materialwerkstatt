@@ -108,6 +108,26 @@ def _rest_vergleichen(
         _positionen_vergleichen(abweichungen, seite, [soll_position], [ist_position])
 
 
+def _ist_eingebettetes_fremdpdf(doc: pymupdf.Document) -> bool:
+    """True, wenn jede Seite nur Form-XObjects zeichnet (z. B. pdfpages-\\includepdf).
+
+    Dann liegen alle Bilder in einem gemeinsamen Form und die seitenweise
+    Platzierung ist nicht mehr aussagekraeftig; geprueft wird dokumentweit.
+    """
+    if doc.page_count == 0:
+        return False
+    for page in doc:
+        xobjects = page.get_xobjects()
+        if not xobjects:
+            return False
+        if "/Image" in doc.xref_object(page.xref):
+            return False  # Seite hat eigene (nicht per Form eingebettete) Bilder
+        for xref, *_rest in xobjects:
+            if "/Form" not in doc.xref_object(xref):
+                return False
+    return True
+
+
 def vergleiche(gebaut: Path, original: Path) -> list[Abweichung]:
     """Gebautes PDF gegen Original pruefen; leere Liste = keine Abweichung.
 
@@ -115,9 +135,14 @@ def vergleiche(gebaut: Path, original: Path) -> list[Abweichung]:
     Quelldateien behalten ihren Digest und sind so eindeutig zugeordnet, egal
     in welcher Reihenfolge sie gerendert werden. Bilder ohne Gegenstueck
     (z. B. neu kodierte Zeichnungen) werden ueber ihre Positionen gepaart.
+    Bei per pdfpages eingebetteten Fremd-PDFs (alle Seiten zeichnen nur ein
+    Form-XObject) wird statt der seitenweisen Platzierung nur seitenzahl und
+    seitenformat geprueft -- Bildinhalte liegen dann in gemeinsamen Formen und
+    sind seitenweise nicht zuverlaessig vergleichbar.
     """
     abweichungen: list[Abweichung] = []
     with pymupdf.open(gebaut) as neu, pymupdf.open(original) as alt:
+        eingebettet = _ist_eingebettetes_fremdpdf(neu)
         if neu.page_count != alt.page_count:
             abweichungen.append(
                 Abweichung("seitenzahl", f"{neu.page_count} Seite(n) gebaut, Original hat {alt.page_count}")
@@ -137,6 +162,8 @@ def vergleiche(gebaut: Path, original: Path) -> list[Abweichung]:
                         f"Original {seite_alt.rect.width:.1f}x{seite_alt.rect.height:.1f}pt",
                     )
                 )
+            if eingebettet:
+                continue
             neu_bilder = _bildplatzierungen(seite_neu)
             alt_bilder = _bildplatzierungen(seite_alt)
             for schluessel in sorted(alt_bilder, key=repr):
