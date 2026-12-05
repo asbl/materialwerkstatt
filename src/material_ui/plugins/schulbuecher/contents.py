@@ -37,10 +37,13 @@ LISTING_MIN_DOTTED = 8
 # Verzeichnisse mit getrennten Spalten (Titelblock neben Zahlenblock) brauchen die
 # Wortpositionen; die Zahlen stehen dort in einer eigenen Spalte.
 NUMBER_CELL = re.compile(r"^(\d{1,3})(?:\s*[-–—]\s*\d{1,3})?[.,;:/]?$")
-WORDS_DPI = 300
+WORDS_DPI = 200
 # Seiten, die erst nach dem Verzeichnis kommen, werden für die Spaltenerkennung
 # nicht mehr ausgewertet; die Texterkennung läuft nur auf verdächtigen Frontseiten.
-LAYOUT_OCR_LIMIT = 8
+LAYOUT_OCR_LIMIT = 4
+# Texterkennung ist der teuerste Schritt; je Buch werden höchstens so viele Seiten
+# erkannt, auch wenn weitere Seiten nach einem Verzeichnis aussehen.
+LAYOUT_OCR_PAGES = 4
 # Klammern, Striche und Rechenzeichen stammen aus Formeln im erkannten Text, nicht
 # aus Kapiteltiteln; ihre Anwesenheit verrät eine falsch erkannte Überschrift.
 FORMULA = re.compile(r"[\[\]{}|<>\\]")
@@ -463,9 +466,16 @@ def layout_outline(pages, pdf):
     toc = None
     last_page = 0
     leerlauf = 0
+    ocr_budget = LAYOUT_OCR_PAGES
     for number in range(2, min(TOC_LIMIT, pdf.page_count) + 1):
         lines = text_lines(pages.get(number, ""))
-        allow_ocr = looks_like_listing(lines) or (not lines and number <= LAYOUT_OCR_LIMIT)
+        # Nur Seiten ohne Textebene kosten eine Erkennung; das Budget hält die
+        # Laufzeit je Buch planbar, auch wenn viele Seiten nach Verzeichnis aussehen.
+        allow_ocr = (ocr_budget > 0
+                     and not pdf[number - 1].get_text("words")
+                     and (looks_like_listing(lines) or (not lines and number <= LAYOUT_OCR_LIMIT)))
+        if allow_ocr:
+            ocr_budget -= 1
         found = column_entries(page_words(pdf, number, allow_ocr))
         if len(found) < LISTING_MIN_DOTTED:
             # Das Verzeichnis steht zusammenhängend; zwei Seiten ohne Einträge
