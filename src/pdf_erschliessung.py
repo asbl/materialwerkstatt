@@ -345,6 +345,13 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
                 zaehler["fehler"] += 1
                 log(f"  Fehler bei {eintrag['pfad']}: {fehler}")
                 continue
+            if not zwischen.is_file():
+                # Ghostscript kann ohne Fehlercode nichts schreiben (etwa wenn die
+                # Zieldatei währenddessen verschwindet); die Quelle bleibt unberührt.
+                eintrag["komprimierung"] = {"status": "fehler", "meldung": "keine Ausgabedatei"}
+                zaehler["fehler"] += 1
+                log(f"  Ohne Ergebnis: {eintrag['pfad']}")
+                continue
             zaehler["geprueft"] += 1
             nachher = zwischen.stat().st_size
             if nachher >= dokument["groesse"] * (1 - einstellungen.mindest_ersparnis):
