@@ -5,6 +5,8 @@ from itertools import islice
 import json
 import logging
 import re
+import shutil
+import subprocess
 import unicodedata
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,13 @@ LISTING_MIN_ENTRIES = 5
 # Ohne „Inhalt“-Überschrift zählt nur eine dichte Punktlinien-Seite als Verzeichnis;
 # einzelne Lücken zum Ausfüllen auf Aufgabenseiten bleiben so außen vor.
 LISTING_MIN_DOTTED = 8
+# Verzeichnisse mit getrennten Spalten (Titelblock neben Zahlenblock) brauchen die
+# Wortpositionen; die Zahlen stehen dort in einer eigenen Spalte.
+NUMBER_CELL = re.compile(r"^(\d{1,3})(?:\s*[-–—]\s*\d{1,3})?[.,;:/]?$")
+WORDS_DPI = 300
+# Seiten, die erst nach dem Verzeichnis kommen, werden für die Spaltenerkennung
+# nicht mehr ausgewertet; die Texterkennung läuft nur auf verdächtigen Frontseiten.
+LAYOUT_OCR_LIMIT = 8
 # Klammern, Striche und Rechenzeichen stammen aus Formeln im erkannten Text, nicht
 # aus Kapiteltiteln; ihre Anwesenheit verrät eine falsch erkannte Überschrift.
 FORMULA = re.compile(r"[\[\]{}|<>\\]")
@@ -187,6 +196,9 @@ def listing_title(raw):
     title = LEADING_NOISE.sub("", title)
     # OCR-Kästchen vor Aufgaben („O Vielfache bestimmen“, „O _ Primzahlen“).
     title = re.sub(r"^[O0]\s*[_|·:.\-–—]*\s*(?=[A-ZÄÖÜ])", "", title)
+    # Ein einzelner Buchstabe vor dem Titel ist ein Erkennungsrest aus der
+    # Spaltenmarkierung („B Zehn hoch“, „E] Training“).
+    title = re.sub(r"^[A-Za-zÄÖÜäöüß]\s*[\]\[(){}|.,:;\-–—]*\s+(?=[A-ZÄÖÜ])", "", title)
     title = title.strip(LISTING_TRIM)
     # Ein einzelner Buchstabe oder eine Symbolfolge am Ende ist ein Erkennungsrest.
     if len(title.split()) > 2:
@@ -233,6 +245,251 @@ def listing_page_entries(lines):
         if is_listing_title(title) and 1 <= start <= 400:
             found.append((title, start))
     return found
+
+
+def word_lines(words):
+    """Wörter nach Zeilen ordnen; die Toleranz folgt der Schrifthöhe."""
+    cleaned = [(word[0], word[1], word[2], word[3], word[4].strip())
+               for word in words if word[4].strip()]
+    if not cleaned:
+        return [], 10.0
+    heights = sorted(word[3] - word[1] for word in cleaned if word[3] > word[1])
+    height = heights[len(heights) // 2] if heights else 10.0
+    tolerance = max(1.0, height * 0.6)
+    lines = []
+    for word in sorted(cleaned, key=lambda item: ((item[1] + item[3]) / 2, item[0])):
+        center = (word[1] + word[3]) / 2
+        if lines and abs(center - lines[-1]["y"]) <= tolerance:
+            lines[-1]["words"].append(word)
+        else:
+            lines.append({"y": center, "words": [word]})
+    for line in lines:
+        line["words"].sort(key=lambda word: word[0])
+    return lines, height
+
+
+def line_cells(line, height):
+    """Zellen einer Zeile: Wörter, die durch größere Lücken getrennt sind."""
+    cells = []
+    gap = max(2.0, height * 1.2)
+    for word in line["words"]:
+        if cells and word[0] - cells[-1]["x1"] <= gap:
+            cells[-1]["text"] += " " + word[4]
+            cells[-1]["x1"] = max(cells[-1]["x1"], word[2])
+        else:
+            cells.append({"x0": word[0], "x1": word[2], "text": word[4], "y": line["y"]})
+    return cells
+
+
+def rising_share(values):
+    if len(values) < 2:
+        return 1.0
+    rising = sum(1 for before, after in zip(values, values[1:]) if after >= before)
+    return rising / (len(values) - 1)
+
+
+def page_number_columns(cells, height):
+    """Zahlenzellen nach ihrer rechten Kante bündeln.
+
+    Als Zahlenspalte zählt nur eine Spalte mit genügend Einträgen, die in
+    Leserichtung ansteigen; Ziffern aus Abbildungen bilden keine solche Reihe.
+    """
+    numbers = []
+    for cell in cells:
+        match = NUMBER_CELL.fullmatch(cell["text"])
+        if not match:
+            continue
+        value = int(match.group(1))
+        if 1 <= value <= 400:
+            numbers.append({"y": cell["y"], "x0": cell["x0"], "x1": cell["x1"], "value": value})
+    tolerance = max(2.0, height * 1.2)
+    columns = []
+    for number in sorted(numbers, key=lambda item: item["y"]):
+        for column in columns:
+            if abs(column["x1"] - number["x1"]) <= tolerance:
+                column["rows"].append(number)
+                break
+        else:
+            columns.append({"x1": number["x1"], "rows": [number]})
+    return [column for column in columns
+            if len(column["rows"]) >= LISTING_MIN_DOTTED
+            and rising_share([row["value"] for row in column["rows"]]) >= 0.8]
+
+
+def text_columns(cells, limit, height):
+    """Textzellen links der Zahlenspalte nach ihrem linken Rand bündeln."""
+    tolerance = max(2.0, height * 1.2)
+    columns = []
+    for cell in sorted((cell for cell in cells
+                        if cell["x1"] < limit - height and any(char.isalpha() for char in cell["text"])),
+                       key=lambda item: (item["x0"], item["y"])):
+        for column in columns:
+            if abs(column["x0"] - cell["x0"]) <= tolerance:
+                column["cells"].append(cell)
+                break
+        else:
+            columns.append({"x0": cell["x0"], "cells": [cell]})
+    columns.sort(key=lambda column: column["x0"])
+    return columns
+
+
+def pair_column_entries(cells, numbers, height):
+    """Titelzellen der Seite den nächstgelegenen Seitenzahlen zuordnen.
+
+    Der nächste Titel gehört zur nächsten Seitenzahl; umgebrochene Titel liefern
+    mehrere Zellen und werden in Leserichtung verbunden. Zellen weit weg von jeder
+    Seitenzahl (Kopfzeile, Abbildungstext) entfallen.
+    """
+    positions = [number["y"] for number in numbers]
+    gaps = sorted(after - before for before, after in zip(positions, positions[1:])
+                  if after - before > height * 0.5)
+    spacing = gaps[len(gaps) // 2] if gaps else height * 3
+    limit = spacing * 0.6
+    grouped = [[] for _ in numbers]
+    for cell in cells:
+        distances = [abs(cell["y"] - number["y"]) for number in numbers]
+        index = min(range(len(numbers)), key=lambda item: distances[item])
+        if distances[index] <= limit:
+            grouped[index].append(cell)
+    entries = []
+    for index, number in enumerate(numbers):
+        near = sorted(grouped[index], key=lambda cell: (cell["y"], cell["x0"]))
+        if not near:
+            continue
+        title = listing_title(" ".join(cell["text"] for cell in near))
+        if is_listing_title(title):
+            entries.append((title, number["value"]))
+    return entries
+
+
+def column_entries(words):
+    """Einträge eines Verzeichnisses mit getrennten Titel- und Zahlenspalten."""
+    lines, height = word_lines(words)
+    cells = [cell for line in lines for cell in line_cells(line, height)]
+    columns = page_number_columns(cells, height)
+    if not columns:
+        return []
+    # Die linke der brauchbaren Zahlenspalten gehört zum Verzeichnis; weitere
+    # Spalten (etwa Übungsseiten) stehen weiter rechts.
+    numbers = sorted(min(columns, key=lambda column: column["x1"])["rows"],
+                     key=lambda item: item["y"])
+    limit = min(number["x0"] for number in numbers)
+    columns = text_columns(cells, limit, height)
+    # Spaltenmarkierungen stehen dicht vor dem Titel und bilden eigene Zellen;
+    # benachbarte Textspalten gehören deshalb zusammen.
+    merged = []
+    for column in columns:
+        if merged and column["x0"] - merged[-1]["x0"] <= height * 3.5:
+            merged[-1]["cells"].extend(column["cells"])
+        else:
+            merged.append(column)
+    for column in merged:
+        entries = pair_column_entries(column["cells"], numbers, height)
+        if (len(entries) >= LISTING_MIN_DOTTED
+                and rising_share([value for _, value in entries]) >= 0.8):
+            return sorted(set(entries), key=lambda entry: entry[1])
+    return []
+
+
+def looks_like_listing(lines):
+    """Frontseite, deren Text nach einem Verzeichnis aussieht (für gezielte OCR)."""
+    bare = sum(1 for line in lines if NUMBER_LINE.fullmatch(line))
+    dotted = sum(1 for line in lines if DOT_LEADER.search(line))
+    return bare >= 4 or dotted >= 3
+
+
+def ocr_words(page):
+    """Wortpositionen einer gescannten Seite über tesseract ermitteln."""
+    binary = shutil.which("tesseract")
+    if not binary:
+        return []
+    try:
+        image = page.get_pixmap(dpi=WORDS_DPI).tobytes("png")
+        # psm 3 (automatische Segmentierung) trennt die Spalten eines Verzeichnisses;
+        # psm 6 verschmilzt sie zu einem Block und verliert die Seitenzahlen.
+        result = subprocess.run(
+            [binary, "stdin", "stdout", "-l", "deu", "--psm", "3", "tsv"],
+            input=image, capture_output=True, timeout=60, check=False)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        logger.debug("Texterkennung für Verzeichnis fehlgeschlagen: %s", error)
+        return []
+    words = []
+    scale = 72.0 / WORDS_DPI
+    for row in result.stdout.decode("utf-8", "replace").splitlines()[1:]:
+        fields = row.split("\t")
+        if len(fields) < 12 or not fields[11].strip():
+            continue
+        try:
+            left, top, width, height = (int(value) for value in fields[6:10])
+        except ValueError:
+            continue
+        words.append((left * scale, top * scale, (left + width) * scale,
+                      (top + height) * scale, fields[11].strip()))
+    return words
+
+
+def page_words(pdf, number, allow_ocr):
+    """Wortpositionen einer Seite aus der Textebene, sonst bei Bedarf aus OCR."""
+    page = pdf[number - 1]
+    words = page.get_text("words")
+    if words:
+        return [(word[0], word[1], word[2], word[3], word[4]) for word in words]
+    return ocr_words(page) if allow_ocr else []
+
+
+def entries_outline(entries, toc, last_page, offset, page_count):
+    """Kapitel aus Verzeichniseinträgen und bekanntem Seitenversatz bauen."""
+    outline = []
+    for title, printed in entries:
+        page = printed + offset
+        # Kapitel beginnen hinter dem Verzeichnis; verlesene Seitenzahlen davor
+        # (etwa 11 → 1) würden sonst auf die Titelseite springen.
+        if last_page < page <= page_count:
+            outline.append({"title": title, "page": page, "printedPage": printed})
+    # Ein falsch geschätzter Versatz lässt fast alle Einträge aus dem Buch fallen;
+    # dann ist das Verzeichnis nicht brauchbar.
+    if len(outline) < LISTING_MIN_ENTRIES or len(outline) < 0.5 * len(entries):
+        return [], toc, None
+    return outline, toc, "low"
+
+
+def layout_outline(pages, pdf):
+    """Kapitel aus Verzeichnissen mit getrennten Titel- und Zahlenspalten.
+
+    Die Wortpositionen stammen aus der Textebene des PDFs; gescannte Frontseiten
+    werden nur dann nachträglich erkannt, wenn ihr Text wie ein Verzeichnis aussieht.
+    """
+    entries = []
+    toc = None
+    last_page = 0
+    leerlauf = 0
+    for number in range(2, min(TOC_LIMIT, pdf.page_count) + 1):
+        lines = text_lines(pages.get(number, ""))
+        allow_ocr = looks_like_listing(lines) or (not lines and number <= LAYOUT_OCR_LIMIT)
+        found = column_entries(page_words(pdf, number, allow_ocr))
+        if len(found) < LISTING_MIN_DOTTED:
+            # Das Verzeichnis steht zusammenhängend; zwei Seiten ohne Einträge
+            # beenden die Suche, damit keine weiteren Seiten erkannt werden müssen.
+            if toc is not None:
+                leerlauf += 1
+                if leerlauf >= 2:
+                    break
+            continue
+        leerlauf = 0
+        if toc is None:
+            toc = number
+        last_page = number
+        for entry in found:
+            if not entries or entries[-1] != entry:
+                entries.append(entry)
+    if toc is None or len(entries) < LISTING_MIN_DOTTED:
+        return [], None, None
+    entries = sorted(set(entries), key=lambda entry: entry[1])
+    text_pages = {number: text_lines(text) for number, text in pages.items()}
+    offset = listing_offset(text_pages, toc, last_page, entries)
+    if offset is None:
+        return [], toc, None
+    return entries_outline(entries, toc, last_page, offset, pdf.page_count)
 
 
 def listing_entries(pages, page_count):
@@ -307,18 +564,7 @@ def listing_outline(pages, page_count):
     offset = listing_offset(pages, toc, last_page, entries)
     if offset is None:
         return [], toc, None
-    outline = []
-    for title, printed in entries:
-        page = printed + offset
-        # Kapitel beginnen hinter dem Verzeichnis; verlesene Seitenzahlen davor
-        # (etwa 11 → 1) würden sonst auf die Titelseite springen.
-        if last_page < page <= page_count:
-            outline.append({"title": title, "page": page, "printedPage": printed})
-    # Ein falsch geschätzter Versatz lässt fast alle Einträge aus dem Buch fallen;
-    # dann ist das Verzeichnis nicht brauchbar.
-    if len(outline) < LISTING_MIN_ENTRIES or len(outline) < 0.5 * len(entries):
-        return [], toc, None
-    return outline, toc, "low"
+    return entries_outline(entries, toc, last_page, offset, page_count)
 
 
 def scan_outline(text, page_count):
@@ -467,6 +713,10 @@ def contents(config, path, pdf):
         if contents_pages(front) or listing_entries(front, pdf.page_count)[0]:
             pages.update((index + 1, pdf[index].get_text(sort=True)) for index in range(front_count, pdf.page_count))
     outline, toc, confidence = scan_outline(pages, pdf.page_count)
+    if not outline:
+        # Verzeichnisse, deren Titel und Seitenzahlen getrennte Spalten bilden,
+        # brauchen die Wortpositionen statt der reinen Textzeilen.
+        outline, toc, confidence = layout_outline(pages, pdf)
     return {"outline": outline, "tocPage": toc,
             "outlineSource": "text" if outline else None,
             "outlineConfidence": confidence}

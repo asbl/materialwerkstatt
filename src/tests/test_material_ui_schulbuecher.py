@@ -10,7 +10,8 @@ import pytest
 from material_ui.app import create_app
 from material_ui.config import AppConfig
 from material_ui.plugins.schulbuecher import books as book_store
-from material_ui.plugins.schulbuecher.contents import cached_text, listing_title, scan_outline
+from material_ui.plugins.schulbuecher.contents import (
+    cached_text, column_entries, layout_outline, listing_title, scan_outline)
 from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
 
 
@@ -655,6 +656,73 @@ def test_scan_reads_listing_with_dot_leaders():
         ("Kapitel 3 Figuren", 16),
         ("Kapitel 4 Größen", 20),
         ("Kapitel 5 Daten", 24),
+    ]
+
+
+def block_column_words(rows, group=None, title_x=200, number_x=700, top=100, step=20):
+    """Wortpositionen eines Verzeichnisses mit getrennten Titel- und Zahlenspalten."""
+    words = []
+    for index, (title, number) in enumerate(rows):
+        y = top + index * step
+        x = title_x
+        for token in title.split():
+            words.append((x, y, x + 8 * len(token), y + 10, token))
+            x += 8 * len(token) + 4
+        text = str(number)
+        words.append((number_x - 8 * len(text), y, number_x, y + 10, text))
+    for index, label in enumerate(group or []):
+        y = top + index * step
+        x = 10
+        for token in label.split():
+            words.append((x, y, x + 8 * len(token), y + 10, token))
+            x += 8 * len(token) + 4
+    return words
+
+
+class FakePage:
+    def __init__(self, words=()):
+        self.words = list(words)
+
+    def get_text(self, kind):
+        return self.words if kind == "words" else ""
+
+
+class FakePdf:
+    def __init__(self, pages, page_count=30):
+        self._pages = pages
+        self.page_count = page_count
+
+    def __getitem__(self, index):
+        return self._pages[index]
+
+
+def test_column_entries_pair_titles_with_page_numbers():
+    rows = [
+        ("Immer grösser, immer mal zehn", 3),
+        ("Rechnen in Dänemark/Rechnen in Ungarn", 5),
+        ("Addieren und subtrahieren", 7),
+        ("Bahnkilometer/Wie lange unterwegs?", 9),
+        ("Multiplizieren und dividieren", 11),
+        ("Muster zeichnen", 13),
+        ("Folgen fortsetzen", 15),
+        ("Rechnen mit dem Rechenbaum", 17),
+    ]
+    # Eine schmale Spalte am linken Rand (Gruppenüberschrift) darf nicht gewinnen.
+    words = block_column_words(rows, group=["Überblick", "Orientierung", "Addition"])
+    assert column_entries(words) == rows
+
+
+def test_layout_outline_reads_columns_without_heading():
+    rows = [("Kapitel %d" % index, 3 + 2 * index) for index in range(8)]
+    pages = [FakePage() for _ in range(30)]
+    pages[1] = FakePage(block_column_words(rows))
+    # Frontseiten mit Text, damit die Spaltenerkennung keine OCR startet.
+    text = {number: "Seite" for number in range(3, 9)}
+    outline, toc, confidence = layout_outline(text, FakePdf(pages))
+    assert toc == 2
+    assert confidence == "low"
+    assert [(node["title"], node["printedPage"], node["page"]) for node in outline] == [
+        (title, printed, printed) for title, printed in rows
     ]
 
 
