@@ -267,7 +267,7 @@ liegen heute die Grenzen (`klassen: [1, 2]`, kleine Zahlenräume).
 
 | Prio | Vorhaben | Warum | Aufwand |
 | --- | --- | --- | --- |
-| 1 | `klassen: [4, 5]` bei A5, A8, A12, B3, B4, B5, B6, C4, C5, C6, C7, B7, E6 | die Stufen reichen schon bis 1 000 000, nur das Etikett fehlt | Stunden |
+| 1 | `klassen: [4, 5]` bei A5, A8, A12, B3, B4, B5, B6, C4, C5, C6, C7, B7, E6 — **umgesetzt** (`lokal: b6a7a9d`, alle 13 Apps) | die Stufen reichen schon bis 1 000 000, nur das Etikett fehlt | Stunden |
 | 1 | A1 Plättchenfeld / A3 Rechenrahmen: Stufen bis 1000 (Numeracy-Modelle) | die Einheit `*/numeracy-modelle` ist Klasse-5-Kern, die App endet bei 20/100 | 1–2 Tage je App |
 | 2 | B8 Rechengeschichten und D5 Gleich-Werkstatt: Stufen bis 1000, Nichtleser-Fassung | `operationsverstaendnis` hat fünf Stufen im Förderkurs, die Apps nur kleine Zahlen | 2–3 Tage |
 | 2 | A4 Zahlenhaus / B1 / B2: `klassen` +5 und Stufen über 100 | Zerlegen und Ableiten bleibt in der Förderung lange Thema | 1 Tag je App |
@@ -407,7 +407,7 @@ Damit bleibt eine Kette ohne Doppelpflege: `einheit.yaml` → Arbeitsblatt (PDF,
 | Phase | Inhalt | Ergebnis | Aufwand |
 | --- | --- | --- | --- |
 | 0 | Fork, Remotes, `WEB` **und** `tests/check_dist.py` auf die eigene Adresse, Node/Playwright über `tests/env.local.sh`, Build und Tests nachweislich grün | lauffähiger Fork (**lokal geklont und geprüft, eigene Adresse gesetzt**, siehe 3b; `origin`/CI offen) | 1–2 Tage |
-| 1 | `klassen`-Erweiterung der Grundlagen-Apps, Klassenfilter im Baukasten, Zuordnungstabelle Förderkurs → Apps | erste Fördersets per Klick | 2–3 Tage |
+| 1 | `klassen`-Erweiterung der Grundlagen-Apps, Klassenfilter im Baukasten, Zuordnungstabelle Förderkurs → Apps | **umgesetzt** (2026-12-04): `klassen: [n, 5]` bei 13 Apps, Klassenfilter + Materialzeile im Baukasten (`upstream: 414131b`), Katalogdatei `data/foerderkurs-zuordnung.json` mit Test `tests/foerderkurs.test.js` (Prio-2-Lücken C1–C3, B2, B8, D5, A9 als `klassen_ausbau` markiert), `lokal: b6a7a9d`; alle Prüfungen grün (23+9+5+13+10+15 Kern-Tests, check_dist, 42+183 E2E) | 2–3 Tage |
 | 2 | drei bis vier Sets von Hand zusammenstellen, im Förderunterricht erproben (Lernweg F, Stufe fest, Nichtleser-Modus) | belastbares Format statt Vermutung | 2 Tage (läuft nebenher) |
 | 3 | Set-Katalog als YAML + `inv online.uebungen` (Prüfen, ZIP, Link, QR) | reproduzierbare Sets | 4–6 Tage |
 | 4 | Stufen-Erweiterungen nach Abschnitt 6 (A1/A3/b8/D5 bis 1000, Rest `klassen`) | Lücken im Förderkurs geschlossen | 6–9 Tage |
