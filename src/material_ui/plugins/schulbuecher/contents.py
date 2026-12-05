@@ -17,6 +17,16 @@ SECTION_NUMBER = re.compile(r"^\d{1,2}\s*\.\s*\d+")
 SECTION_HEADING = re.compile(r"^(\d{1,2})\s*\.\s*(\d+)\s+(.+)$")
 LEADING_NOISE = re.compile(r"^[\]\[()|]+\s*")
 DOT_LEADER = re.compile(r"\.{3,}|[_|]{2,}")
+# Verzeichnisse ohne Kapitelnummern listen „Titel … Seitenzahl“ (auch „12–13“).
+LISTING_ENTRY = re.compile(
+    r"^(?P<title>.+?)\s+(?P<start>\d{1,3})(?:\s*[-–—]\s*(?P<end>\d{1,3}))?\s*[.,;:/]?$"
+)
+# Seitenzahlen stehen in Kopf- oder Fußzeile, oft neben einem Kolumnentitel.
+PAGE_HEAD = re.compile(r"^(\d{1,4})(?:\s+[^\W\d_]|\s*$)")
+PAGE_FOOT = re.compile(r"[^\W\d_]\s+(\d{1,4})$")
+# Einzelwörter, die als Zeilenrest keine Kapitelüberschrift bezeichnen.
+LISTING_STOPWORDS = {"kapitel", "teil", "band", "inhalt", "seite", "übersicht"}
+LISTING_MIN_ENTRIES = 5
 # Klammern, Striche und Rechenzeichen stammen aus Formeln im erkannten Text, nicht
 # aus Kapiteltiteln; ihre Anwesenheit verrät eine falsch erkannte Überschrift.
 FORMULA = re.compile(r"[\[\]{}|<>\\]")
@@ -163,6 +173,123 @@ def printed_offset(pages):
     return None
 
 
+LISTING_TRIM = " .,;:_-|·:–—\"'»«‚“”‘’"
+
+
+def listing_title(raw):
+    """Titelzeile eines Verzeichnisses ohne Kapitelnummer bereinigen."""
+    title = DOT_LEADER.sub(" ", raw)
+    title = LEADING_NOISE.sub("", title)
+    # OCR-Kästchen vor Aufgaben („O Vielfache bestimmen“, „O _ Primzahlen“).
+    title = re.sub(r"^[O0]\s*[_|·:.\-–—]*\s*(?=[A-ZÄÖÜ])", "", title)
+    title = title.strip(LISTING_TRIM)
+    # Ein einzelner Buchstabe oder eine Symbolfolge am Ende ist ein Erkennungsrest.
+    if len(title.split()) > 2:
+        title = re.sub(r"\s+[A-Za-zÄÖÜäöüß]\s*$", "", title)
+    title = re.sub(r"\s+\?\s*$", "", title)
+    title = re.sub(r"[\s©®™•·|;:,_.\-–—]+$", "", title)
+    return title.strip(LISTING_TRIM)
+
+
+def is_listing_title(title):
+    """Nur überschriftenartige Zeilen als Kapitel zulassen.
+
+    Übungsseiten enden ebenfalls häufig auf einer Zahl („Rechne 4“). Verworfen
+    werden deshalb Zeilen, die klein schreiben, nur aus einem Stichwort bestehen
+    oder wie eine Aufgabenanweisung aussehen.
+    """
+    if not is_usable_title(title) or SUPPLEMENT.match(title) or CONTENTS_LABEL.fullmatch(title):
+        return False
+    letters = [char for char in title if char.isalpha()]
+    if not letters or not letters[0].isupper():
+        return False
+    return title.casefold().strip(" .;:") not in LISTING_STOPWORDS
+
+
+def listing_entries(pages, page_count):
+    """Einträge „Titel Seitenzahl“ der Verzeichnisseiten einsammeln.
+
+    Gelesen wird über die markierten Verzeichnisseiten hinaus, solange die
+    Folgeseiten eine Reihe von Einträgen liefern. Einzelne Zeilen auf
+    Aufgabenseiten (etwa „Rechne 4“) sind kein Verzeichnis und beenden die Suche.
+    """
+    marked = {number for number in range(2, TOC_LIMIT + 1)
+              if any(CONTENTS_LABEL.fullmatch(line) for line in pages.get(number, [])[:3])}
+    if not marked:
+        return [], None, 0
+    toc = min(marked)
+    entries = []
+    last_page = toc
+    for number in range(toc, min(toc + TOC_PAGES, page_count) + 1):
+        found = []
+        for line in pages.get(number, []):
+            match = LISTING_ENTRY.match(line)
+            if not match:
+                continue
+            title = listing_title(match.group("title"))
+            start = int(match.group("start"))
+            if not is_listing_title(title) or not 1 <= start <= 400:
+                continue
+            found.append((title, start))
+        if number != toc and number not in marked and len(found) < 2:
+            break
+        last_page = number
+        for entry in found:
+            if not entries or entries[-1] != entry:
+                entries.append(entry)
+    # Die Texterkennung verwechselt gelegentlich Ziffern (11 → 1, 17 → 47).
+    # Die Reihenfolge im Buch folgt der gedruckten Seite; sortieren hält dadurch
+    # alle brauchbaren Einträge, statt nach einem Fehler den Rest zu verwerfen.
+    entries.sort(key=lambda entry: entry[1])
+    unique = []
+    seen = set()
+    for entry in entries:
+        if entry not in seen:
+            seen.add(entry)
+            unique.append(entry)
+    return unique, toc, last_page
+
+
+def listing_offset(pages, toc, last_page, entries):
+    """Versatz zwischen gedruckter und PDF-Seite bestimmen."""
+    votes = Counter()
+    for number, lines in pages.items():
+        for line in (lines[:2] + lines[-2:]):
+            for match in (PAGE_HEAD.match(line), PAGE_FOOT.search(line)):
+                if not match:
+                    continue
+                label = int(match.group(1))
+                if 0 <= number - label <= 24:
+                    votes[number - label] += 1
+    ranked = votes.most_common(2)
+    if ranked and ranked[0][1] >= 4 and (len(ranked) == 1 or ranked[0][1] >= ranked[1][1] * 3):
+        return ranked[0][0]
+    # Vorderes Verzeichnis ohne erkannte Seitenzahlen: der Inhalt beginnt direkt danach.
+    first = min(start for _, start in entries)
+    guess = (last_page + 1) - first
+    if toc == 2 and last_page <= 4 and 0 <= guess <= 10:
+        return guess
+    return None
+
+
+def listing_outline(pages, page_count):
+    """Kapitel aus einem Verzeichnis „Titel Seitenzahl“ (ohne Kapitelnummern)."""
+    entries, toc, last_page = listing_entries(pages, page_count)
+    if toc is None or len(entries) < LISTING_MIN_ENTRIES:
+        return [], toc, None
+    offset = listing_offset(pages, toc, last_page, entries)
+    if offset is None:
+        return [], toc, None
+    outline = []
+    for title, printed in entries:
+        page = printed + offset
+        # Kapitel beginnen hinter dem Verzeichnis; verlesene Seitenzahlen davor
+        # (etwa 11 → 1) würden sonst auf die Titelseite springen.
+        if last_page < page <= page_count:
+            outline.append({"title": title, "page": page, "printedPage": printed})
+    return outline, toc, "low"
+
+
 def scan_outline(text, page_count):
     """Kapitelanfänge aus erkanntem Text.
 
@@ -220,7 +347,7 @@ def scan_outline(text, page_count):
                 subsections.setdefault(found[:2], found[2:])
 
     if not headings:
-        return [], toc, None
+        return listing_outline(pages, page_count)
     offset = printed_offset(pages)
     outline = []
     by_chapter = {}
@@ -257,7 +384,7 @@ def scan_outline(text, page_count):
             by_chapter[chapter] = node
             after = destination
     if not outline:
-        return [], toc, None
+        return listing_outline(pages, page_count)
 
     # Unterkapitel stehen im Inhaltsverzeichnis als „1.1 …“. Sie werden im Text
     # der ersten Seiten gesucht und unter ihrem Kapitel einsortiert.

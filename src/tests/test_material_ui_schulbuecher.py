@@ -10,7 +10,7 @@ import pytest
 from material_ui.app import create_app
 from material_ui.config import AppConfig
 from material_ui.plugins.schulbuecher import books as book_store
-from material_ui.plugins.schulbuecher.contents import cached_text, scan_outline
+from material_ui.plugins.schulbuecher.contents import cached_text, listing_title, scan_outline
 from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
 
 
@@ -541,6 +541,120 @@ def test_scan_nests_subsections_and_keeps_printed_pages():
             for node in outline] == [
         ("1 Daten", 5, 3, [("1.1 Zählen", 6, 4), ("1.2 Vergleichen", 7, 5)]),
         ("2 Rechnen", 10, 8, [("2.1 Addieren", 11, 9)]),
+    ]
+
+
+def test_scan_reads_listing_contents_with_trailing_pages():
+    text = {
+        2: ("Inhaltsverzeichnis\n"
+            "Übung macht den Meister 4-5\n"
+            "Gebrochene Zahlen 6-10\n"
+            "Schätzen und runden 8-9\n"
+            "Rechnen mit natürlichen Zahlen 10-11\n"
+            "Ornamente 12-13"),
+        4: "4\nÜbung macht den Meister",
+        5: "5\nWeitere Übungen",
+        6: "6\nGebrochene Zahlen",
+        7: "7\nBrüche ordnen",
+        8: "8\nSchätzen und runden",
+        9: "9\nRunden",
+        10: "10\nRechnen mit natürlichen Zahlen",
+        12: "12\nOrnamente",
+        13: "13\nMuster",
+    }
+    outline, toc, confidence = scan_outline(text, 40)
+    assert toc == 2
+    assert confidence == "low"
+    assert [(node["title"], node["page"], node["printedPage"]) for node in outline] == [
+        ("Übung macht den Meister", 4, 4),
+        ("Gebrochene Zahlen", 6, 6),
+        ("Schätzen und runden", 8, 8),
+        ("Rechnen mit natürlichen Zahlen", 10, 10),
+        ("Ornamente", 12, 12),
+    ]
+
+
+def test_scan_keeps_listing_entries_after_misread_page_number():
+    # Ein verlesenes Sprungziel (17 → 47) darf nicht alle folgenden Einträge verwerfen.
+    text = {
+        2: ("Inhaltsverzeichnis\nVielfache 4\nWinkel 13\nKreise 47\n"
+            "Brüche 19\nDezimalzahlen 45"),
+        4: "4\nVielfache", 13: "13\nWinkel", 17: "17\nKreise",
+        19: "19\nBrüche", 45: "45\nDezimalzahlen",
+    }
+    outline, _, confidence = scan_outline(text, 60)
+    assert confidence == "low"
+    assert [node["printedPage"] for node in outline] == [4, 13, 19, 45, 47]
+
+
+def test_scan_ignores_listing_label_below_the_header():
+    # Arbeitsheft-Seiten enthalten das Wort „Inhaltsverzeichnis“ auch im Fließtext.
+    text = {
+        2: ("Mehr Aufgaben\nRechne 4\nAddiere 5\nHalbiere 6\nDividiere 7\n"
+            "Multipliziere 8\nInhaltsverzeichnis"),
+        4: "4\nTeilbarkeit",
+    }
+    outline, toc, confidence = scan_outline(text, 20)
+    assert (outline, toc, confidence) == ([], None, None)
+
+
+def test_scan_estimates_listing_offset_after_front_matter():
+    # Ohne erkennbare Seitenzahlen im Text beginnt der Inhalt direkt nach dem Verzeichnis.
+    text = {
+        2: ("Inhaltsverzeichnis\nDaten 4-5\nZahlen 6-7\nFiguren 8-9\n"
+            "Größen 10-11\nMessen 12-13\nSachrechnen 14-15"),
+        3: "Daten sammeln 16-17\nZahlen ordnen 18-19",
+    }
+    outline, toc, confidence = scan_outline(text, 40)
+    assert toc == 2
+    assert confidence == "low"
+    assert [node["page"] for node in outline] == [4, 6, 8, 10, 12, 14, 16, 18]
+
+
+def test_scan_drops_listing_pages_inside_the_contents():
+    # Ein verlesenes „11 → 1“ würde sonst als Kapitel auf die Titelseite springen.
+    text = {
+        2: ("Inhaltsverzeichnis\nZahlen 1\nDaten 14\nFiguren 20\n"
+            "Größen 26\nMessen 32"),
+        4: "4\nZahlen", 14: "14\nDaten", 20: "20\nFiguren",
+        26: "26\nGrößen", 32: "32\nMessen",
+    }
+    outline, _, _ = scan_outline(text, 60)
+    assert [(node["title"], node["page"]) for node in outline] == [
+        ("Daten", 14), ("Figuren", 20), ("Größen", 26), ("Messen", 32),
+    ]
+
+
+def test_listing_title_removes_ocr_remnants():
+    assert listing_title("O Vielfache bestimmen") == "Vielfache bestimmen"
+    assert listing_title("Rechnen mit Dezimalbrüchen E") == "Rechnen mit Dezimalbrüchen"
+    assert listing_title("Tabellen untersuchen .....") == "Tabellen untersuchen"
+    assert listing_title('"Gebrochene Zahlen"') == "Gebrochene Zahlen"
+    assert listing_title("Geobrett – —") == "Geobrett"
+
+
+def test_scan_reads_listing_with_dot_leaders():
+    text = {
+        2: ("Inhaltsverzeichnis\n"
+            "Kapitel 1 Rechnen ....... 8\n"
+            "Kapitel 2 Zahlen ....... 12\n"
+            "Kapitel 3 Figuren ....... 16\n"
+            "Kapitel 4 Größen ....... 20\n"
+            "Kapitel 5 Daten ....... 24"),
+        8: "8\nKapitel 1 Rechnen", 9: "9\nAufgaben", 10: "10\nÜbungen",
+        12: "12\nKapitel 2 Zahlen", 13: "13\nAufgaben",
+        16: "16\nKapitel 3 Figuren", 17: "17\nAufgaben",
+        20: "20\nKapitel 4 Größen", 21: "21\nAufgaben",
+        24: "24\nKapitel 5 Daten", 25: "25\nAufgaben",
+    }
+    outline, _, confidence = scan_outline(text, 40)
+    assert confidence == "low"
+    assert [(node["title"], node["page"]) for node in outline] == [
+        ("Kapitel 1 Rechnen", 8),
+        ("Kapitel 2 Zahlen", 12),
+        ("Kapitel 3 Figuren", 16),
+        ("Kapitel 4 Größen", 20),
+        ("Kapitel 5 Daten", 24),
     ]
 
 
