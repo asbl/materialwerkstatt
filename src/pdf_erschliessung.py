@@ -316,6 +316,9 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
                 continue
             dokument = _dokument(summe, eintrag)
             if dokument["format"] != "pdf":
+                # Bilder werden nicht verkleinert; ohne Zähler sähen sie wie offene
+                # Kandidaten aus, obwohl für sie nichts zu tun ist.
+                zaehler["kein_pdf"] += 1
                 continue
             datei = root / dokument["pfad"]
             if not datei.is_file():
