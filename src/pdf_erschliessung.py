@@ -329,6 +329,9 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
             if grund:
                 eintrag["komprimierung"] = {"status": grund}
                 zaehler[grund] += 1
+                zaehler["besucht"] += 1
+                if not zaehler["besucht"] % 25:
+                    manifest_speichern(root, daten)
                 continue
             if limit is not None and zaehler["geprueft"] >= limit:
                 zaehler["offen"] += 1
@@ -349,6 +352,9 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
                 eintrag["komprimierung"] = {"status": "nicht_lohnend", "vorher_bytes": dokument["groesse"],
                                             "nachher_bytes": nachher}
                 zaehler["nicht_lohnend"] += 1
+                zaehler["besucht"] += 1
+                if not zaehler["besucht"] % 25:
+                    manifest_speichern(root, daten)
                 continue
             fehler, kennzahlen = komprimieren.quality_report(
                 datei, zwischen, _seiten(summe, dokument, log), einstellungen.gates)
@@ -386,5 +392,6 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
             log(f"  komprimiert: {Path(eintrag['pfad']).name}: {dokument['groesse'] / 1e6:.1f} -> "
                 f"{nachher / 1e6:.1f} MB ({profil.dpi} dpi)")
         manifest_speichern(root, daten)
+    zaehler.pop("besucht", None)
     zaehler["gespart_mb"] = round(gespart / 1e6)
     return dict(zaehler)
