@@ -166,3 +166,27 @@ def test_verlinse_ohne_docx_quelle_wird_abgelehnt(tmp_path):
     else:
         raise AssertionError("ValueError erwartet")
     assert qmd.read_text(encoding="utf-8") == "---\ntitle: Ohne\n---\n\nKörper.\n"
+
+
+def test_dokument_uebersetzt_eintrag_der_erschliessung():
+    eintrag = {"pfad": "arbeitsblatt/mathematik/klasse-06/winkel/01 Winkel.pdf", "erschlossen": "2026-12-05"}
+    dokument = modul._dokument("a" * 64, eintrag)
+    assert dokument["pfad"] == "wissen/arbeitsblatt/mathematik/klasse-06/winkel/01 Winkel.pdf"
+    assert dokument["format"] == "pdf"
+    assert dokument["sha256"] == "a" * 64
+    assert dokument["text"] == {} and dokument["komprimierung"] == {}
+
+
+def test_dokument_erkennt_bilder():
+    assert modul._dokument("b" * 64, {"pfad": "arbeitsblatt/x/scan.png"})["format"] == "image"
+
+
+def test_kompression_zieht_eintrag_auf_neue_pruefsumme():
+    eintrag = {"pfad": "arbeitsblatt/x/scan.pdf", "erschlossen": "2026-12-05"}
+    daten = {"version": 1, "eintraege": {"alt": eintrag}}
+    info = {"status": "komprimiert", "vorher_bytes": 10, "nachher_bytes": 4}
+    modul._kompression_uebernehmen(daten, "alt", "neu", eintrag, info)
+    assert "alt" not in daten["eintraege"]
+    assert daten["eintraege"]["neu"]["pfad"] == "arbeitsblatt/x/scan.pdf"
+    assert daten["eintraege"]["neu"]["komprimierung"] == info
+    assert daten["eintraege"]["neu"]["erschlossen"] == "2026-12-05"

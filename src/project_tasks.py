@@ -1781,6 +1781,28 @@ def wissen_bilder(_ctx, fach: str | None = None, match: str | None = None, erneu
     pipeline.images(fach, match, overwrite=erneut)
 
 
+@task(name="erschliessung-ocr", optional=["match", "limit"])
+def erschliessung_ocr(_ctx, match: str | None = None, limit: int | None = None) -> None:
+    """OCR the PDFs of the Erschliessung registry that have no text layer (scans under wissen/)."""
+    _require_plugin("ocr", "tesseract")
+    from pdf_erschliessung import ocr_erschlossene
+
+    zaehler = ocr_erschlossene(match=match or None, limit=int(limit) if limit else None)
+    print(", ".join(f"{key} {wert}" for key, wert in sorted(zaehler.items())))
+
+
+@task(name="erschliessung-komprimieren", optional=["match", "limit"])
+def erschliessung_komprimieren(_ctx, match: str | None = None, limit: int | None = None,
+                               trocken: bool = False, erneut: bool = False) -> None:
+    """Shrink the PDFs of the Erschliessung registry, check quality, replace them and migrate their hashes."""
+    _require_plugin("ocr", "ghostscript", "tesseract")
+    from pdf_erschliessung import komprimiere_erschlossene
+
+    zaehler = komprimiere_erschlossene(match=match or None, limit=int(limit) if limit else None,
+                                       trocken=trocken, erneut=erneut)
+    print(", ".join(f"{key} {wert}" for key, wert in sorted(zaehler.items())))
+
+
 @task(name="wissen-test")
 def wissen_test(ctx) -> None:
     """Run the automated tests of the knowledge base tooling."""
