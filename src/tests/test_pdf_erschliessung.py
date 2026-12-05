@@ -190,3 +190,27 @@ def test_kompression_zieht_eintrag_auf_neue_pruefsumme():
     assert daten["eintraege"]["neu"]["pfad"] == "arbeitsblatt/x/scan.pdf"
     assert daten["eintraege"]["neu"]["komprimierung"] == info
     assert daten["eintraege"]["neu"]["erschlossen"] == "2026-12-05"
+
+
+def test_abgebrochene_kompression_wird_nachgezogen(tmp_path):
+    datei = _pdf(tmp_path, "wissen/arbeitsblatt/x/scan.pdf", b"%PDF-1.4 klein")
+    neu = modul.pruefsumme(datei)
+    eintrag = {"pfad": "arbeitsblatt/x/scan.pdf", "erschlossen": "2026-12-05",
+               "komprimierung": {"status": "ausstehend", "neu_sha256": neu, "vorher_bytes": 99}}
+    daten = {"version": 1, "eintraege": {"alt": eintrag}}
+
+    assert modul._ausstehende_kompression(daten, tmp_path) == 1
+    assert list(daten["eintraege"]) == [neu]
+    assert daten["eintraege"][neu]["komprimierung"] == {"status": "komprimiert", "vorher_bytes": 99}
+
+
+def test_abgebrochene_kompression_ohne_ersatz_wird_verworfen(tmp_path):
+    datei = _pdf(tmp_path, "wissen/arbeitsblatt/x/scan.pdf", b"%PDF-1.4 alt")
+    alt = modul.pruefsumme(datei)
+    eintrag = {"pfad": "arbeitsblatt/x/scan.pdf", "erschlossen": "2026-12-05",
+               "komprimierung": {"status": "ausstehend", "neu_sha256": "0" * 64}}
+    daten = {"version": 1, "eintraege": {alt: eintrag}}
+
+    assert modul._ausstehende_kompression(daten, tmp_path) == 0
+    assert list(daten["eintraege"]) == [alt]
+    assert "komprimierung" not in daten["eintraege"][alt]

@@ -209,6 +209,38 @@ def _kompression_uebernehmen(daten: dict, alt: str, neu: str, eintrag: dict, inf
     daten["eintraege"][neu] = eintrag
 
 
+def _ausstehende_kompression(daten: dict, root: Path, log=print) -> int:
+    """Nach einem Abbruch zwischen Ersetzen und Manifest den Eintrag nachziehen.
+
+    Ist die Datei schon ersetzt, wandert der Eintrag auf die vorgemerkte Prüfsumme.
+    Sonst wurde nichts ersetzt und der Vermerk wird verworfen, damit der nächste
+    Lauf die Datei neu bearbeitet.
+    """
+    from wissensbasis import extract
+
+    nachgezogen = 0
+    for summe, eintrag in list(daten["eintraege"].items()):
+        info = eintrag.get("komprimierung") or {}
+        if info.get("status") != "ausstehend":
+            continue
+        vorgemerkt = info.get("neu_sha256")
+        datei = root / WISSEN_DIR_NAME / eintrag["pfad"]
+        if vorgemerkt and datei.is_file() and pruefsumme(datei) == vorgemerkt:
+            alter_cache, neuer_cache = extract.cache_path(summe), extract.cache_path(vorgemerkt)
+            if alter_cache.exists() and not neuer_cache.exists():
+                alter_cache.replace(neuer_cache)
+            info.update(status="komprimiert")
+            info.pop("neu_sha256", None)
+            eintrag["komprimierung"] = info
+            daten["eintraege"].pop(summe, None)
+            daten["eintraege"][vorgemerkt] = eintrag
+            nachgezogen += 1
+            log(f"  nachgezogen: {eintrag['pfad']}")
+        else:
+            eintrag.pop("komprimierung", None)
+    return nachgezogen
+
+
 def ocr_erschlossene(root: Path = ROOT_DIR, match: str | None = None, limit: int | None = None,
                      log=print) -> dict:
     """Scans unter wissen/ erkennen, die keine brauchbare Textebene haben.
@@ -277,6 +309,8 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
     gespart = 0
     with _manifest_lock(root):
         daten = manifest_laden(root)
+        if _ausstehende_kompression(daten, root, log):
+            manifest_speichern(root, daten)
         for summe, eintrag in sorted(daten["eintraege"].items()):
             if match and match.lower() not in eintrag["pfad"].lower():
                 continue
@@ -336,6 +370,11 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
                 gespart += dokument["groesse"] - nachher
                 continue
             neue_summe = pruefsumme(zwischen)
+            # Vor dem Ersetzen vermerken, wohin der Eintrag wandern soll: Ein Abbruch
+            # dazwischen ließe sonst eine Datei zurück, deren Prüfsumme das Manifest
+            # nicht kennt — die Dublettenprüfung fände sie nie wieder.
+            eintrag["komprimierung"] = {**info, "status": "ausstehend", "neu_sha256": neue_summe}
+            manifest_speichern(root, daten)
             zwischen.replace(datei)
             alter_cache, neuer_cache = extract.cache_path(summe), extract.cache_path(neue_summe)
             if alter_cache.exists() and not neuer_cache.exists():
