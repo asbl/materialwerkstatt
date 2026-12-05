@@ -21,12 +21,17 @@ DOT_LEADER = re.compile(r"\.{3,}|[_|]{2,}")
 LISTING_ENTRY = re.compile(
     r"^(?P<title>.+?)\s+(?P<start>\d{1,3})(?:\s*[-–—]\s*(?P<end>\d{1,3}))?\s*[.,;:/]?$"
 )
+# Manche Verzeichnisse setzen die Seitenzahl in die Folgezeile unter die Punktlinie.
+NUMBER_LINE = re.compile(r"^(\d{1,3})(?:\s*[-–—]\s*\d{1,3})?[.,;:/]?$")
 # Seitenzahlen stehen in Kopf- oder Fußzeile, oft neben einem Kolumnentitel.
 PAGE_HEAD = re.compile(r"^(\d{1,4})(?:\s+[^\W\d_]|\s*$)")
 PAGE_FOOT = re.compile(r"[^\W\d_]\s+(\d{1,4})$")
 # Einzelwörter, die als Zeilenrest keine Kapitelüberschrift bezeichnen.
 LISTING_STOPWORDS = {"kapitel", "teil", "band", "inhalt", "seite", "übersicht"}
 LISTING_MIN_ENTRIES = 5
+# Ohne „Inhalt“-Überschrift zählt nur eine dichte Punktlinien-Seite als Verzeichnis;
+# einzelne Lücken zum Ausfüllen auf Aufgabenseiten bleiben so außen vor.
+LISTING_MIN_DOTTED = 8
 # Klammern, Striche und Rechenzeichen stammen aus Formeln im erkannten Text, nicht
 # aus Kapiteltiteln; ihre Anwesenheit verrät eine falsch erkannte Überschrift.
 FORMULA = re.compile(r"[\[\]{}|<>\\]")
@@ -206,32 +211,54 @@ def is_listing_title(title):
     return title.casefold().strip(" .;:") not in LISTING_STOPWORDS
 
 
+def listing_page_entries(lines):
+    """Einträge einer Verzeichnisseite: „Titel … Zahl“ oder Punktlinie + Folgezeile."""
+    found = []
+    for index, line in enumerate(lines):
+        match = LISTING_ENTRY.match(line)
+        if match:
+            title = listing_title(match.group("title"))
+            start = int(match.group("start"))
+            if is_listing_title(title) and 1 <= start <= 400:
+                found.append((title, start))
+            continue
+        # Punktlinie ohne Zahl am Zeilenende: die Seitenzahl steht darunter.
+        if not DOT_LEADER.search(line) or index + 1 >= len(lines):
+            continue
+        number = NUMBER_LINE.fullmatch(lines[index + 1])
+        if not number:
+            continue
+        title = listing_title(line)
+        start = int(number.group(1))
+        if is_listing_title(title) and 1 <= start <= 400:
+            found.append((title, start))
+    return found
+
+
 def listing_entries(pages, page_count):
     """Einträge „Titel Seitenzahl“ der Verzeichnisseiten einsammeln.
 
-    Gelesen wird über die markierten Verzeichnisseiten hinaus, solange die
-    Folgeseiten eine Reihe von Einträgen liefern. Einzelne Zeilen auf
-    Aufgabenseiten (etwa „Rechne 4“) sind kein Verzeichnis und beenden die Suche.
+    Gelesen wird über markierte Verzeichnisseiten hinaus, solange die Folgeseiten
+    eine Reihe von Einträgen liefern. Verzeichnisse ohne „Inhalt“-Überschrift
+    werden an ihren Punktführungslinien erkannt; einzelne Aufgabenzeilen (etwa
+    „Rechne 4“) sind kein Verzeichnis und beenden die Suche.
     """
     marked = {number for number in range(2, TOC_LIMIT + 1)
               if any(CONTENTS_LABEL.fullmatch(line) for line in pages.get(number, [])[:3])}
-    if not marked:
+    if marked:
+        toc_pages = marked
+    else:
+        toc_pages = {number for number in range(2, TOC_LIMIT + 1)
+                     if len(listing_page_entries(pages.get(number, []))) >= LISTING_MIN_DOTTED
+                     and any(DOT_LEADER.search(line) for line in pages.get(number, []))}
+    if not toc_pages:
         return [], None, 0
-    toc = min(marked)
+    toc = min(toc_pages)
     entries = []
     last_page = toc
     for number in range(toc, min(toc + TOC_PAGES, page_count) + 1):
-        found = []
-        for line in pages.get(number, []):
-            match = LISTING_ENTRY.match(line)
-            if not match:
-                continue
-            title = listing_title(match.group("title"))
-            start = int(match.group("start"))
-            if not is_listing_title(title) or not 1 <= start <= 400:
-                continue
-            found.append((title, start))
-        if number != toc and number not in marked and len(found) < 2:
+        found = listing_page_entries(pages.get(number, []))
+        if number != toc and number not in toc_pages and len(found) < 2:
             break
         last_page = number
         for entry in found:
@@ -264,10 +291,10 @@ def listing_offset(pages, toc, last_page, entries):
     ranked = votes.most_common(2)
     if ranked and ranked[0][1] >= 4 and (len(ranked) == 1 or ranked[0][1] >= ranked[1][1] * 3):
         return ranked[0][0]
-    # Vorderes Verzeichnis ohne erkannte Seitenzahlen: der Inhalt beginnt direkt danach.
+    # Ohne erkannte Seitenzahlen im Text beginnt der Inhalt direkt nach dem Verzeichnis.
     first = min(start for _, start in entries)
     guess = (last_page + 1) - first
-    if toc == 2 and last_page <= 4 and 0 <= guess <= 10:
+    if 0 <= guess <= 10:
         return guess
     return None
 
@@ -287,6 +314,10 @@ def listing_outline(pages, page_count):
         # (etwa 11 → 1) würden sonst auf die Titelseite springen.
         if last_page < page <= page_count:
             outline.append({"title": title, "page": page, "printedPage": printed})
+    # Ein falsch geschätzter Versatz lässt fast alle Einträge aus dem Buch fallen;
+    # dann ist das Verzeichnis nicht brauchbar.
+    if len(outline) < LISTING_MIN_ENTRIES or len(outline) < 0.5 * len(entries):
+        return [], toc, None
     return outline, toc, "low"
 
 
@@ -300,7 +331,8 @@ def scan_outline(text, page_count):
     pages = {number: text_lines(value) for number, value in text.items() if 1 <= number <= page_count}
     marked = contents_pages(pages)
     if not marked:
-        return [], None, None
+        # Verzeichnisse ohne Überschrift (nur Punktführungslinien) trotzdem prüfen.
+        return listing_outline(pages, page_count)
     toc = min(marked)
     headings = {}
     subsections = {}
@@ -431,7 +463,8 @@ def contents(config, path, pdf):
     if not pages:
         front_count = min(TOC_LIMIT, pdf.page_count)
         pages = {index + 1: pdf[index].get_text(sort=True) for index in range(front_count)}
-        if contents_pages({number: text_lines(text) for number, text in pages.items()}):
+        front = {number: text_lines(text) for number, text in pages.items()}
+        if contents_pages(front) or listing_entries(front, pdf.page_count)[0]:
             pages.update((index + 1, pdf[index].get_text(sort=True)) for index in range(front_count, pdf.page_count))
     outline, toc, confidence = scan_outline(pages, pdf.page_count)
     return {"outline": outline, "tocPage": toc,

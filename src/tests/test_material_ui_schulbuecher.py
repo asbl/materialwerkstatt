@@ -615,13 +615,13 @@ def test_scan_drops_listing_pages_inside_the_contents():
     # Ein verlesenes „11 → 1“ würde sonst als Kapitel auf die Titelseite springen.
     text = {
         2: ("Inhaltsverzeichnis\nZahlen 1\nDaten 14\nFiguren 20\n"
-            "Größen 26\nMessen 32"),
+            "Größen 26\nMessen 32\nOrnamente 38"),
         4: "4\nZahlen", 14: "14\nDaten", 20: "20\nFiguren",
-        26: "26\nGrößen", 32: "32\nMessen",
+        26: "26\nGrößen", 32: "32\nMessen", 38: "38\nOrnamente",
     }
     outline, _, _ = scan_outline(text, 60)
     assert [(node["title"], node["page"]) for node in outline] == [
-        ("Daten", 14), ("Figuren", 20), ("Größen", 26), ("Messen", 32),
+        ("Daten", 14), ("Figuren", 20), ("Größen", 26), ("Messen", 32), ("Ornamente", 38),
     ]
 
 
@@ -655,6 +655,37 @@ def test_scan_reads_listing_with_dot_leaders():
         ("Kapitel 3 Figuren", 16),
         ("Kapitel 4 Größen", 20),
         ("Kapitel 5 Daten", 24),
+    ]
+
+
+def test_scan_reads_dotted_contents_without_heading():
+    # Lehrerbände setzen die Seitenzahl unter die Punktlinie und sparen sich „Inhalt“.
+    text = {
+        5: ("Verwendung des Lehrerbandes .....\n5\n"
+            "Lineare Gleichungssysteme .....\n7\n"
+            "Lineare Gleichungen mit zwei Variablen .....\n8\n"
+            "Systeme zeichnerisch lösen .....\n10\n"
+            "Systeme rechnerisch lösen .....\n13\n"
+            "Aufgaben zur Differenzierung .....\n16\n"
+            "Vermischte Übungen .....\n18\n"
+            "Das kann ich! .....\n20"),
+        6: "Rund um die Parabel .....\n139\nKreuz und quer .....\n142",
+        7: "Verwendung des Lehrerbandes: Prozessbezogene Kompetenzen",
+    }
+    outline, toc, confidence = scan_outline(text, 200)
+    assert toc == 5
+    assert confidence == "low"
+    assert [(node["title"], node["printedPage"], node["page"]) for node in outline] == [
+        ("Verwendung des Lehrerbandes", 5, 7),
+        ("Lineare Gleichungssysteme", 7, 9),
+        ("Lineare Gleichungen mit zwei Variablen", 8, 10),
+        ("Systeme zeichnerisch lösen", 10, 12),
+        ("Systeme rechnerisch lösen", 13, 15),
+        ("Aufgaben zur Differenzierung", 16, 18),
+        ("Vermischte Übungen", 18, 20),
+        ("Das kann ich!", 20, 22),
+        ("Rund um die Parabel", 139, 141),
+        ("Kreuz und quer", 142, 144),
     ]
 
 
