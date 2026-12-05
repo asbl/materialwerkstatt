@@ -177,6 +177,10 @@ class Slide:
 
     title: str
     blocks: tuple[Block, ...]
+    # Optionale Autorenkennung aus der Ueberschrift (`## Einstieg {#einstieg}`).
+    # Sie bleibt beim Umbenennen der Folie gleich und traegt Anmerkungen der
+    # Lehrkraft ueber einen Neuaufbau hinweg.
+    slide_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,12 +208,24 @@ def _split_frontmatter(text: str) -> tuple[dict, str]:
     return {}, text
 
 
+_SLIDE_ID_PATTERN = re.compile(r"\s*\{#([A-Za-z0-9_-]+)\}\s*$")
+
+
+def _split_slide_id(text: str) -> tuple[str, str | None]:
+    """Folienkennung aus einer Ueberschrift loesen: `## Einstieg {#einstieg}`."""
+    match = _SLIDE_ID_PATTERN.search(text)
+    if match is None:
+        return text, None
+    return text[:match.start()].strip(), match.group(1)
+
+
 class _Parser:
     def __init__(self, body: str) -> None:
         # Standalone-HTML-Kommentare sind Lehrkraftnotizen, keine Folieninhalte.
         self._body = re.sub(r"(?ms)^[ \t]*<!--.*?-->[ \t]*(?:\n|$)", "\n", body)
         self._slides: list[Slide] = []
         self._current_title: str | None = None
+        self._current_id: str | None = None
         self._blocks: list[Block] = []
         self._bullets: list[str] = []
         self._paragraph: list[str] = []
@@ -261,7 +277,7 @@ class _Parser:
                     raise ValueError("Nicht abgeschlossene Spalten: Abschluss ::: fehlt vor der neuen Folie.")
                 self._flush()
                 self._finish_slide()
-                self._current_title = stripped[3:].strip()
+                self._current_title, self._current_id = _split_slide_id(stripped[3:].strip())
             elif stripped.startswith("# "):
                 if self._box_kind:
                     raise ValueError(f"Nicht abgeschlossener Kasten: Abschluss [/{self._box_kind.capitalize()}] fehlt.")
@@ -269,8 +285,9 @@ class _Parser:
                     raise ValueError("Nicht abgeschlossene Spalten: Abschluss ::: fehlt vor der neuen Folie.")
                 self._flush()
                 self._finish_slide()
+                heading, self._current_id = _split_slide_id(stripped[2:].strip())
                 self._current_title = "Titel"
-                self._blocks.append(TextBlock((stripped[2:].strip(),), DECK_TITLE_FONTSIZE, "titel"))
+                self._blocks.append(TextBlock((heading,), DECK_TITLE_FONTSIZE, "titel"))
             elif not stripped:
                 self._flush()
             elif stripped.startswith(":::"):
@@ -430,9 +447,10 @@ class _Parser:
         if self._current_title is None and not self._blocks:
             return
         title = self._current_title or "Folie"
-        self._slides.append(Slide(title, tuple(self._blocks)))
+        self._slides.append(Slide(title, tuple(self._blocks), self._current_id))
         self._blocks = []
         self._current_title = None
+        self._current_id = None
 
 
 def parse_outline(path: Path) -> DeckOutline:

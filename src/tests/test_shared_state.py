@@ -29,6 +29,6 @@ def test_synced_file_wins_over_stale_local_copy(tmp_path):
 def test_reminders_without_items_write_nothing(tmp_path):
     storage = PluginStorage(tmp_path / "lokal", tmp_path / "gemeinsam")
 
-    ReminderNotifier(storage, notify=lambda *_: None).tick([], today=date(2026, 1, 5))
+    ReminderNotifier(storage, notify=lambda *_: True).tick([], today=date(2026, 1, 5))
 
     assert not storage.shared_path("reminders.json").exists()

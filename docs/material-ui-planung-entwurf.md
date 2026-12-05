@@ -4,8 +4,8 @@ Stand: 2026-11-20. Umgesetzt sind U0 bis U3 und der Schnitt von `units.js`: Einh
 `POST /api/units/dates`), Ziehen einer Einheitenkarte auf eine freie Stunde, Verschieben bestehender Einsätze (Griff an der Stundenzeile oder
 Knopf „Verschieben“ mit Auswahl der freien Stunden, Rückgängig über `updates`; der Server lehnt ein Verschieben auf einen Tag mit gleichem Einsatz ab),
 Material am Termin (`material-ui:open-material`) und „Einheit zuweisen“ auf Heute (`material-ui:assign-unit`, nur sichtbar, wenn die Einheitenansicht
-vorhanden ist). Aus `units.js` sind `unit-dates.js` (Datumsformular), `unit-new-form.js` (Neue Lerneinheit) und `unit-filters.js` (Filterleiste)
-herausgelöst. Die Filter Fach, Lerngruppe und „nur ohne Termin“ sind ebenfalls umgesetzt. Lerngruppen berücksichtigen explizite Einsätze und die automatische Zuordnung nach Schuljahr; „nur ohne Termin“ beschränkt die Liste, der Bearbeitungsschalter für undatierte Einheiten bleibt unabhängig davon.
+vorhanden ist). Aus `units.js` sind `unit-dates.js` (Datumsformular), `unit-new-form.js` (Neue Lerneinheit), `unit-filters.js` (Filterleiste),
+`unit-attach-form.js` (Ordner einbinden), `unit-theme-delete.js` (Thema löschen) und `unit-completion.js` (Fertig-Status) herausgelöst. Die Filter Fach, Lerngruppe und „nur ohne Termin“ sind ebenfalls umgesetzt. Lerngruppen berücksichtigen explizite Einsätze und die automatische Zuordnung nach Schuljahr; „nur ohne Termin“ beschränkt die Liste, der Bearbeitungsschalter für undatierte Einheiten bleibt unabhängig davon.
 
 Der Entwurf baut auf dem vorhandenen Stand auf (Einheitenansicht, Kalender-Plugin, `@calendar`-Schnittstelle) und beschreibt die
 nächsten großen Schritte der Material-UI.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -11,12 +12,42 @@ from urllib.parse import quote
 from urllib.error import HTTPError
 from zipfile import BadZipFile, ZipFile
 
+from material_core.filesystem import atomic_write_text
+
 
 class H5PLibraryAssetSpec(TypedDict):
     machineName: str
     assetPrefix: str
     releaseRepo: str
     releaseTag: str
+
+
+# H5P flattens content-type prototypes with jQuery.extend at runtime. The
+# non-enumerable ``currentSortOrder`` getter on H5P.CodeQuestion.prototype is
+# lost that way. Two methods of the content type read it: getResponse(), which
+# then throws and keeps "Antwort prüfen" from showing any feedback, and
+# getState(), which then silently drops the learner's order. Both are redirected
+# to ``sortItemsMode``. The patterns tolerate renamed minifier variables.
+CODE_QUESTION_SORT_FIXES = (
+    (
+        re.compile(r"(?<![\w$])([\w$]+)\.isSortQuestion\(\)\?\1\.currentSortOrder\.join"),
+        r"\1.isSortQuestion()?\1.sortItemsMode.currentSortOrder.join",
+    ),
+    (
+        re.compile(
+            r"(?<![\w$])([\w$]+)\.isSortQuestion\(\)&&\1\.answerGiven&&\(([\w$]+)\.sortOrder=\1\.currentSortOrder\)"
+        ),
+        r"\1.isSortQuestion()&&\1.answerGiven&&(\2.sortOrder=\1.sortItemsMode.currentSortOrder)",
+    ),
+)
+CODE_QUESTION_SORT_FIXED_MARKER = re.compile(
+    r"(?<![\w$])([\w$]+)\.isSortQuestion\(\)\?\1\.sortItemsMode\.currentSortOrder\.join"
+)
+# Released builds up to this minor version are broken; later ones are fixed at
+# the source and must keep their published files and version.
+CODE_QUESTION_SORT_FIX_LAST_BROKEN_VERSION = (6, 144)
+# Moodle only replaces an installed library when the patch version is higher.
+CODE_QUESTION_SORT_FIX_PATCH_VERSION = 1
 
 
 class H5PLibraryManager:
@@ -230,6 +261,39 @@ class H5PLibraryManager:
             dependency_updates={"H5P.CodeQuestion": 110},
         )
 
+    def ensure_code_question_sort_runtime_fix(self) -> None:
+        """Repair H5P.CodeQuestion sort questions and raise the patch version.
+
+        Applies ``CODE_QUESTION_SORT_FIXES`` to the shared libraries and the
+        runtime copies (used for packages and the preview player). Major and
+        minor version stay unchanged so dependent libraries keep resolving; the
+        higher patch version makes Moodle install the repaired files. Safe to
+        call repeatedly; builds without the known expressions stay untouched.
+        """
+        for root in (self._shared_libraries_dir, self._runtime_libraries_dir):
+            for library_dir in sorted(root.glob("H5P.CodeQuestion-*")):
+                script = library_dir / "dist" / "h5p-content-code-question.js"
+                library_json_path = library_dir / "library.json"
+                if not script.is_file() or not library_json_path.is_file():
+                    continue
+                library_json = self._read_json(library_json_path)
+                version = (library_json.get("majorVersion", 0), library_json.get("minorVersion", 0))
+                if version > CODE_QUESTION_SORT_FIX_LAST_BROKEN_VERSION:
+                    continue
+                source = script.read_text(encoding="utf-8")
+                patched = source
+                for pattern, replacement in CODE_QUESTION_SORT_FIXES:
+                    patched = pattern.sub(replacement, patched)
+                if patched != source:
+                    atomic_write_text(script, patched)
+                if not CODE_QUESTION_SORT_FIXED_MARKER.search(patched):
+                    continue
+                # Checked separately: also upgrades copies patched without a version bump.
+                if library_json.get("patchVersion", 0) >= CODE_QUESTION_SORT_FIX_PATCH_VERSION:
+                    continue
+                library_json["patchVersion"] = CODE_QUESTION_SORT_FIX_PATCH_VERSION
+                atomic_write_text(library_json_path, json.dumps(library_json, ensure_ascii=False, indent=2) + "\n")
+
     def _extract_library_root_from_archive_to(self, archive: ZipFile, library_root: str, destination_root: Path) -> Path:
         destination = destination_root / Path(library_root).name
         if destination.exists():
@@ -332,6 +396,7 @@ class H5PLibraryManager:
                     }
                 )
 
+            self.ensure_code_question_sort_runtime_fix()
             self.ensure_registered_local_libraries()
             return updated
 
@@ -394,6 +459,7 @@ class H5PLibraryManager:
                 raise RuntimeError(f"Im Export-Ordner '{export_dir}' wurden keine passenden H5P-Libraries gefunden.")
 
             updated.extend(self._install_missing_dependencies_from_local_export(export_dir, updated))
+            self.ensure_code_question_sort_runtime_fix()
             self.ensure_registered_local_libraries()
             return updated
 
@@ -688,6 +754,8 @@ class H5PLibraryManager:
             seeded_library = self._seed_library_from_local_archives(machine_name, major_version, minor_version)
 
         if seeded_library is not None:
+            # Old course archives may still contain the unrepaired library.
+            self.ensure_code_question_sort_runtime_fix()
             self.register_local_library(seeded_library)
 
     def find_library_dir(
@@ -825,6 +893,7 @@ class H5PLibraryManager:
 
             self.ensure_custom_h5p_libraries()
             self.ensure_python_question_multiple_choice_runtime_fix()
+            self.ensure_code_question_sort_runtime_fix()
             self.ensure_registered_local_libraries()
             self.ensure_h5p_math_display_registered()
 

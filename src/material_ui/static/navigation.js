@@ -482,7 +482,7 @@ export function createNavigationController({ search, state, elements, views, api
         }
         const newButton = `<button type="button" class="icon-button" data-new-in-folder="${escapeHtml(entry.path)}" title="Neue Datei in ${escapeHtml(entry.name)} anlegen" aria-label="Neue Datei in ${escapeHtml(entry.name)} anlegen">${uiIcon("plus")}</button>`;
         const unitButton = entry.path.startsWith('unterricht/') && /(?:^|\/)klasse-\d+(?:\/|$)/.test(entry.path)
-          ? `<button type="button" class="folder-unit-action" data-unit-folder="${escapeHtml(entry.path)}" title="Als Lerneinheit einbinden" aria-label="Ordner ${escapeHtml(entry.name)} als Lerneinheit einbinden">${uiIcon("history")} Als Lerneinheit einbinden</button>` : '';
+          ? `<button type="button" class="folder-unit-action" data-unit-folder="${escapeHtml(entry.path)}" title="Als Lerneinheit einbinden" aria-label="Ordner ${escapeHtml(entry.name)} als Lerneinheit einbinden">${uiIcon("history")} Als Einheit</button>` : '';
         const renameButton = `<button type="button" class="icon-button" data-rename-folder="${escapeHtml(entry.path)}" title="Ordner bearbeiten" aria-label="Ordner ${escapeHtml(entry.name)} bearbeiten">${uiIcon("rename")}</button>`;
         return `<li><details data-folder="${escapeHtml(entry.path)}"><summary draggable="${/^\d+_/.test(entry.name)}" data-folder="${escapeHtml(entry.path)}" title="${escapeHtml(entry.name)}">${uiIcon("folder")}${indexLabelHtml(entry.name)}${newButton}${renameButton}</summary>${unitButton}<ul class="index-list"></ul></details></li>`;
       }
@@ -496,14 +496,13 @@ export function createNavigationController({ search, state, elements, views, api
             ? `<button type="button" class="icon-button" data-present="${escapeHtml(file.deck)}" title="Verknüpftes Deck präsentieren">${uiIcon("play")}</button>`
             : "";
           const noteButton = !pairedLabel && !notes.length && ["worksheet", "mini-worksheet"].includes(type)
-            ? `<button type="button" class="folder-note-create" data-worksheet-note="${escapeHtml(file.path)}" title="Neue Notiz anlegen" aria-label="Neue Notiz zu ${escapeHtml(title)} anlegen">${uiIcon("plus")}<span>Neue Notiz anlegen</span></button>`
+            ? `<button type="button" class="folder-note-create" data-worksheet-note="${escapeHtml(file.path)}" title="Neue Notiz anlegen" aria-label="Neue Notiz zu ${escapeHtml(title)} anlegen">${uiIcon("plus")}<span class="visually-hidden">Neue Notiz anlegen</span></button>`
             : "";
           const label = pairedLabel
             ? `<span class="folder-paired-label">${pairedLabel}</span>`
             : `<span class="folder-material-text"><span class="folder-material-kind">${escapeHtml(kind)}</span><span class="folder-material-title">${escapeHtml(title)}</span></span>`;
           const pairedClass = pairedLabel === "Lösung" ? " folder-paired-solution" : pairedLabel ? " folder-paired-note" : "";
-          const width = 24 * ((["solution", "note"].includes(type) ? 1 : 2) + (file.deck ? 1 : 0)) + (noteButton ? 130 : 0);
-          return `<div class="folder-material-file${pairedClass}" style="--file-actions-width:${width}px"><button type="button" class="folder-material-open" data-document="${escapeHtml(file.path)}" title="${escapeHtml(kind + ": " + title + "\n" + file.path)}" aria-label="${escapeHtml(kind + ": " + title)}" aria-current="${file.path === state.qmdPath}">${uiIcon(type)}${label}</button><div class="folder-file-actions">${deckButton}${fileActionButtons(file)}${noteButton}</div></div>`;
+          return `<div class="folder-material-file${pairedClass}"><button type="button" class="folder-material-open" data-document="${escapeHtml(file.path)}" title="${escapeHtml(kind + ": " + title + "\n" + file.path)}" aria-label="${escapeHtml(kind + ": " + title)}" aria-current="${file.path === state.qmdPath}">${uiIcon(type)}${label}</button><div class="folder-file-actions">${deckButton}${fileActionButtons(file)}${noteButton}</div></div>`;
         };
         return `<li class="folder-material-group">${materialFile({ ...entry, ...document })}${solutions.map(file => materialFile(file, "Lösung")).join("")}${notes.map(file => materialFile(file, "Notizen")).join("")}</li>`;
       }

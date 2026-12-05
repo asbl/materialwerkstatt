@@ -1035,7 +1035,7 @@ local function arithmetic_image(args)
   kind = kind and kind:match("^%s*(.-)%s*$")
   local schemas = {
     rechenstrich = { knoten = true, spruenge = true, farbe = true, farben = true, offen = true, kommentar = true },
-    punktefeld = { zeilen = true, spalten = true, produkt = true, zuschnitt = true, teilung = true, seiten = true, gesucht = true },
+    punktefeld = { zeilen = true, spalten = true, produkt = true, zuschnitt = true, teilung = true, seiten = true, gesucht = true, rand = true, decke = true },
     vierhundertfeld = { zeilen = true, spalten = true, produkte = true, produkt = true, zerlegung = true, seite = true, gesucht = true },
     malkreuz = { oben = true, links = true, felder = true, gruppen = true },
     stellenwerttafel = { ziffern = true, karten = true },
@@ -1104,14 +1104,21 @@ local function arithmetic_image(args)
   if kind == "punktefeld" and options.seiten and options.seiten ~= "ja" then
     error("Modell punktefeld: seiten kennt nur den Wert ja.")
   end
-  if kind == "punktefeld" and options.gesucht and options.gesucht ~= "ja" then
-    error("Modell punktefeld: gesucht kennt nur den Wert ja.")
+  if kind == "punktefeld" and options.gesucht and options.gesucht ~= "ja" and options.gesucht ~= "feld" then
+    error("Modell punktefeld: gesucht kennt nur die Werte ja und feld.")
   end
   if kind == "punktefeld" and options.gesucht and not options.seiten then
     error("Modell punktefeld: gesucht braucht seiten=ja, weil das Fragezeichen die Seitenlänge ersetzt.")
   end
+  if kind == "punktefeld" and options.rand and options.rand ~= "ja" and options.rand ~= "keine" then
+    error("Modell punktefeld: rand kennt nur die Werte ja und keine.")
+  end
+  if kind == "punktefeld" and options.decke and options.decke ~= "ja" and options.decke ~= "nein" then
+    error("Modell punktefeld: decke kennt nur die Werte ja und nein.")
+  end
   -- teilung=10 zerlegt die Spalten nach 10 Spalten; teilung=10,2 in 10, 2 und den Rest.
-  -- Die Teile werden farbig umrandet, das Produkt steht in der Mitte jedes Teils.
+  -- Die Teile werden farbig umrandet (rand=keine nimmt den Strich weg, decke=ja legt
+  -- die Fläche leicht durchsichtig über die Punkte), das Produkt steht in der Mitte jedes Teils.
   local dot_parts
   if kind == "punktefeld" then
     local total = tonumber(options.spalten)
@@ -1140,7 +1147,7 @@ local function arithmetic_image(args)
   end
   local dot_crop = kind == "punktefeld" and (options.zuschnitt or options.teilung or options.seiten)
   local side_pad_x = (kind == "punktefeld" and options.seiten) and 32 or 0
-  local side_pad_y = (kind == "punktefeld" and options.seiten) and 32 or 0
+  local side_pad_y = (kind == "punktefeld" and options.seiten) and (options.gesucht == "feld" and 44 or 32) or 0
   -- zuschnitt=eng: Zeichenfläche passt eng um die Punkte (und das Produkt),
   -- damit kleine Felder auch in schmalen Spalten groß genug erscheinen.
   local dot_center_x, dot_center_y = 230, 90
@@ -1672,13 +1679,25 @@ local function arithmetic_image(args)
       local right = dot_x(first_column + count - 1) + spacing / 2
       table.insert(regions, { left = left, right = right, count = count, color = dot_parts and palette[index] or nil })
       if dot_parts then
-        table.insert(parts, string.format('<rect x="%g" y="%g" width="%g" height="%g" rx="6" fill="%s" stroke="%s" stroke-width="2.2"/>', left + 2.5, field_top + 2.5, right - left - 5, field_bottom - field_top - 5, palette[index].fill, palette[index].stroke))
+        local stroke = options.rand == "keine" and "none" or palette[index].stroke
+        table.insert(parts, string.format('<rect x="%g" y="%g" width="%g" height="%g" rx="6" fill="%s" stroke="%s" stroke-width="2.2"/>', left + 2.5, field_top + 2.5, right - left - 5, field_bottom - field_top - 5, palette[index].fill, stroke))
       end
       first_column = first_column + count
     end
     for row = 1, rows do
       for column = 1, columns do
         table.insert(parts, string.format('<circle cx="%g" cy="%g" r="3" fill="#172033"/>', dot_x(column), dot_y(row)))
+      end
+    end
+    -- decke=ja: je Teilfeld ein großes, randloses Schreibfeld über den Punkten,
+    -- leicht durchsichtig, damit die Punkte darunter ansatzweise erkennbar bleiben.
+    if dot_parts and options.decke == "ja" then
+      local height = math.min(52, (field_bottom - field_top) * 0.6)
+      for _, region in ipairs(regions) do
+        local width = math.min(84, (region.right - region.left) * 0.78)
+        table.insert(parts, string.format(
+          '<rect x="%g" y="%g" width="%g" height="%g" rx="4" fill="#dfe3e8" fill-opacity="0.86" stroke="none"/>',
+          (region.left + region.right - width) / 2, (field_top + field_bottom - height) / 2, width, height))
       end
     end
     if options.produkt then
@@ -1707,7 +1726,13 @@ local function arithmetic_image(args)
       for _, region in ipairs(regions) do
         local color = region.color and region.color.stroke or ink
         table.insert(parts, string.format('<path d="M %g %g V %g H %g V %g" stroke="%s" stroke-width="2" fill="none"/>', region.left + 3, bracket_y + 5, bracket_y, region.right - 3, bracket_y + 5, color))
-        label((region.left + region.right) / 2, bracket_y - 5, options.gesucht and "?" or tostring(math.floor(region.count)), false, color, 22)
+        local middle = (region.left + region.right) / 2
+        if options.gesucht == "feld" then
+          -- Schreibfeld statt Fragezeichen: Die Seitenlänge wird eingetragen.
+          table.insert(parts, string.format('<rect x="%g" y="%g" width="56" height="24" rx="3" fill="#e8ebee" stroke="none"/>', middle - 28, bracket_y - 28))
+        else
+          label(middle, bracket_y - 5, options.gesucht and "?" or tostring(math.floor(region.count)), false, color, 22)
+        end
       end
     end
   elseif kind == "hoehenprofil" then

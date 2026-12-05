@@ -17,6 +17,7 @@ import tomllib
 from pathlib import Path
 
 from material_core import workspace
+from material_core.present_build import APP_PATH, PresentBuildError, build_present
 
 CHECK_ENV = "MATERIAL_UI_UPDATE_CHECK"
 URL_ENV = "MATERIAL_UI_UPDATE_URL"
@@ -147,12 +148,17 @@ def apply(version: str, code_root: Path | None = None) -> str:
     except UpdateError as error:
         raise UpdateError("Der lokale Stand enthält eigene Commits oder Dateien, die dem Update im Weg "
                           f"stehen. Bitte von Hand mit git aktualisieren. ({error})") from error
-    if sys.prefix == sys.base_prefix:
-        return (f"Auf {version} aktualisiert. Ohne virtuelle Umgebung bitte neue Abhängigkeiten "
-                "selbst installieren (pip install -e .).")
+    in_venv = sys.prefix != sys.base_prefix
     try:
-        _run([sys.executable, "-m", "pip", "install", "--quiet", "-e", str(code_root)], timeout=600)
-    except UpdateError as error:
+        if in_venv:
+            _run([sys.executable, "-m", "pip", "install", "--quiet", "-e", str(code_root)], timeout=600)
+        app_dir = code_root / APP_PATH
+        if (app_dir / "package-lock.json").is_file():
+            build_present(app_dir, rebuild=True)
+    except (UpdateError, PresentBuildError) as error:
         git("reset", "--quiet", "--keep", previous)
         raise UpdateError(f"Abhängigkeiten ließen sich nicht installieren, der alte Stand bleibt: {error}") from error
+    if not in_venv:
+        return (f"Auf {version} aktualisiert. Ohne virtuelle Umgebung bitte neue Abhängigkeiten "
+                "selbst installieren (pip install -e .).")
     return f"Auf {version} aktualisiert."

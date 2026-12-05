@@ -1,0 +1,262 @@
+"""Publish-Logik für material.it-teaching.de — reine Funktionen, ohne Flask testbar.
+
+Veröffentlichungsregel (Plan Abschnitt 3.1): Eine Stunde (Einsatz in `einheit.yaml`) erscheint
+online, wenn ihr Datum in der Vergangenheit liegt UND in Material-ui das Häkchen gesetzt ist —
+`fertig: true` der Einheit bzw. `arbeitsblaetter_fertig` für das konkrete Arbeitsblatt des Einsatzes.
+
+`due` = Ende der letzten Unterrichtsstunde des Tages (Kalender-Events), sonst Tagesende 23:59.
+Online ausgeliefert werden nur Materialien mit `online: true` im QMD-Frontmatter (bereinigte
+Version) und vorhandener, aktueller PDF.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import zipfile
+from pathlib import Path
+
+from ruamel.yaml import YAML
+
+SCHEMA = 1
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+SET_FILE = "online_uebungen.yaml"
+
+# Online-fähige Lizenzen (Plan Abschnitt 3.2): alles andere braucht eine bereinigte Datei.
+FREE_LICENSES = {"eigen", "cc0", "ofl"}
+
+
+def lizenz_frei(lizenz) -> bool:
+    """eigen/CC0/OFL (auch mit Versionsanhang wie cc0-1.0) sind online-fähig; leer gilt als nicht frei."""
+    value = str(lizenz or "").strip().lower()
+    if not value:
+        return False
+    return value.split("-")[0].split()[0] in FREE_LICENSES
+
+
+def online_datei_ok(value) -> bool:
+    """Bereinigte Datei: relativer .pdf-Pfad ohne '..' (wie lernstand.online_pfad)."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    p = Path(value.strip())
+    return not p.is_absolute() and ".." not in p.parts and p.suffix.lower() == ".pdf"
+
+
+def ausliefer_pdf(meta) -> str | None:
+    """Auszuliefernde Datei (relativ zum Inhalts-Root) oder None.
+
+    online=true mit freier Lizenz -> Original-PDF; sonst ausschließlich die bereinigte
+    online_datei. Nie das Original bei nicht freier Lizenz.
+    """
+    if not meta.get("online"):
+        return None
+    if lizenz_frei(meta.get("lizenz")):
+        return meta.get("pdf")
+    candidate = meta.get("online_datei")
+    return candidate if online_datei_ok(candidate) else None
+
+
+def lizenz_gesperrt(meta) -> bool:
+    """Publish-Sperre: online freigegeben, aber Lizenz nicht frei und keine bereinigte Datei."""
+    return bool(meta.get("online")) and ausliefer_pdf(meta) is None
+
+
+def material_done_flags(unit_data, materials):
+    """Fertig-Schalter je Material — dieselbe Logik wie UnitService._read (units.py)."""
+    stored = bool(unit_data.get("fertig", False))
+    states = unit_data.get("arbeitsblaetter_fertig")
+    flags = {}
+    for name, material in materials.items():
+        if states is None:
+            flags[name] = stored
+        else:
+            flags[name] = bool(states.get(name, stored if material.get("kind") == "presentation" else False))
+    return flags
+
+
+def einsatz_publishable(einsatz, unit_data, done_flags, today):
+    """Einsatz in der Vergangenheit + Häkchen (Material des Einsatzes, sonst Einheit)."""
+    datum = str(einsatz.get("datum") or "")
+    if not DATE_RE.fullmatch(datum) or datum >= today:
+        return False
+    material = einsatz.get("material")
+    if material:
+        return bool(done_flags.get(material, False))
+    return bool(unit_data.get("fertig", False))
+
+
+def collect_candidates(entries, today, klasse=None):
+    """Publish-fähige Einsätze aus Einheiten.
+
+    entries: [{'unit': unit_dict, 'materials': {name: {'kind': ...}},
+               'material_meta': {name: {'titel': str, 'online': bool, 'pdf': str | None}}}]
+    Rückgabe: sortierte Liste von Stunden-Dicts (siehe build_manifest).
+    """
+    out = []
+    for entry in entries:
+        unit = entry["unit"]
+        if klasse and unit.get("klasse") != klasse:
+            continue
+        data = unit.get("data", {})
+        done = material_done_flags(data, entry.get("materials") or {})
+        meta = entry.get("material_meta") or {}
+        materials = []
+        for name, material in (entry.get("materials") or {}).items():
+            m = meta.get(name, {})
+            materials.append({
+                "name": name, "titel": m.get("titel") or name, "kind": material.get("kind", ""),
+                "fertig": done.get(name, False), "online": bool(m.get("online")), "pdf": m.get("pdf"),
+                "lizenz": str(m.get("lizenz") or ""), "lizenz_gesperrt": bool(m.get("lizenz_gesperrt")),
+            })
+        for einsatz in data.get("einsatz", []):
+            if not einsatz_publishable(einsatz, data, done, today):
+                continue
+            out.append({
+                "einheit": unit["path"], "klasse": unit.get("klasse"), "fach": unit.get("fach"),
+                "titel": data.get("titel", ""), "thema": data.get("thema", ""),
+                "datum": einsatz["datum"], "lerngruppe": einsatz.get("lerngruppe", ""),
+                "material": einsatz.get("material") or None, "notiz": einsatz.get("notiz", ""),
+                "fertig": bool(data.get("fertig", False)),
+                "online": data.get("online") if isinstance(data.get("online"), dict) else {},
+                "materials": materials,
+            })
+    out.sort(key=lambda c: (c["datum"], c["einheit"]))
+    return out
+
+
+def lesson_ends(events):
+    """datum -> Ende der letzten Unterrichtsstunde (ISO). Ausgefallene/Feiertage ignorieren."""
+    ends = {}
+    for event in events or []:
+        if not isinstance(event, dict) or not event.get("teaching") or event.get("cancelled") or event.get("holiday"):
+            continue
+        day = str(event.get("startDate") or "")
+        if not DATE_RE.fullmatch(day):
+            continue
+        end = str(event.get("end") or (day + "T23:59:00"))
+        if day not in ends or end > ends[day]:
+            ends[day] = end
+    return ends
+
+
+def load_sets(folder):
+    """`online_uebungen.yaml` im Einheitenordner -> [{id, titel, app, vorgabe}] (leer ohne Datei)."""
+    path = Path(folder) / SET_FILE
+    if not path.is_file():
+        return []
+    data = YAML(typ="safe").load(path.read_text(encoding="utf-8")) or {}
+    sets = data.get("sets") or []
+    out = []
+    for item in sets:
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("app"), str):
+            out.append({
+                "id": item["id"], "titel": str(item.get("titel") or item["id"]), "app": item["app"],
+                "vorgabe": item.get("vorgabe") if isinstance(item.get("vorgabe"), dict) else {},
+            })
+    return out
+
+
+def set_url(app, set_id, datum):
+    """App-Adresse auf dem Server; set/stunde landen als URL-Parameter, der Code nie in der URL."""
+    return f"/apps/{app}.html?set={set_id}&stunde={datum}"
+
+
+def find_angebote(root, ids):
+    """Fördermaterial-Angebote (foerdermaterial/**/angebot.yaml) nach ID auflösen."""
+    root = Path(root)
+    wanted = set(ids)
+    found = {}
+    base = root / "foerdermaterial"
+    if not wanted or not base.is_dir():
+        return found
+    for directory, children, files in os.walk(base):
+        children[:] = [name for name in children if not name.startswith(".")]
+        if "angebot.yaml" not in files:
+            continue
+        path = Path(directory) / "angebot.yaml"
+        try:
+            data = YAML(typ="safe").load(path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            continue
+        if isinstance(data.get("id"), str) and data["id"] in wanted:
+            aufgaben = data.get("aufgaben") or []
+            quelle = aufgaben[0].get("quelle") if aufgaben and isinstance(aufgaben[0], dict) else None
+            found[data["id"]] = {
+                "id": data["id"], "titel": str(data.get("titel") or data["id"]),
+                "quelle": str(path.parent / quelle) if quelle else None,
+            }
+    return found
+
+
+def stage_materials(root, target, manifest):
+    """PDFs ins Build-Ziel kopieren, Manifest-PDF-Pfade auf die Web-Pfade umschreiben, manifest.json schreiben.
+
+    `pdf` im Manifest zeigt danach auf die ausgelieferte Datei (material/<einheit>/<datei>.pdf),
+    nicht mehr auf die Build-Quelle. Löscht ein vorhandenes target vorher. Rückgabe: kopierte Web-Pfade.
+    """
+    root = Path(root)
+    target = Path(target)
+    if target.exists():
+        shutil.rmtree(target)
+    material_dir = target / "material"
+    material_dir.mkdir(parents=True)
+    copied = []
+    for stunde in manifest["stunden"]:
+        for m in stunde["material"]:
+            src = root / m["pdf"]
+            dst = material_dir / stunde["einheit"].replace("/", "__") / Path(m["pdf"]).name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            m["pdf"] = dst.relative_to(target).as_posix()
+            copied.append(m["pdf"])
+    (target / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return copied
+
+
+def make_package(target):
+    """build/online/<klasse>/ als ZIP (Bytes) — für POST /api/publish auf den Server.
+
+    Nur reguläre Dateien, flache relative Pfade; das Server-Ende validiert erneut (Zip-Slip).
+    """
+    target = Path(target)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(target.rglob("*")):
+            if path.is_file():
+                zf.write(path, path.relative_to(target.parent).as_posix())
+    return buffer.getvalue()
+
+
+def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated):
+    """Manifest Schema 1 für eine Klasse. Nur bereinigte Materialien (online + PDF) kommen hinein."""
+    stunden = []
+    for c in candidates:
+        datum = c["datum"]
+        online = c.get("online") or {}
+        pflicht = set(online.get("pflicht") or [])
+        sets = sets_by_unit.get(c["einheit"], [])
+        uebungen = [{
+            "set": s["id"], "titel": s["titel"], "url": set_url(s["app"], s["id"], datum),
+            "pflicht": s["id"] in pflicht,
+        } for s in sets]
+        foerder_ids = online.get("foerder") or []
+        foerder = []
+        for fid in foerder_ids:
+            angebot = angebote.get(fid)
+            if not angebot:
+                foerder.append({"id": fid, "titel": fid, "pdf": None})
+                continue
+            foerder.append({"id": fid, "titel": angebot["titel"], "pdf": angebot.get("pdf")})
+        stunden.append({
+            "datum": datum, "lerngruppe": c["lerngruppe"], "titel": c["titel"], "thema": c["thema"],
+            "einheit": c["einheit"], "due": ends.get(datum, f"{datum}T23:59:00"),
+            # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
+            # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
+            "material": [dict(m) for m in c["materials"] if m["online"] and m["pdf"]],
+            "uebungen": uebungen, "foerder": foerder,
+        })
+    return {"schema": SCHEMA, "generated": generated, "klasse": klasse, "stunden": stunden}

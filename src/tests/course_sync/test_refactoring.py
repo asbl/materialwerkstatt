@@ -231,6 +231,35 @@ def test_release_test_task_runs_pytest(monkeypatch):
     assert calls == [("-m", "pytest", "src/tests/course_sync", "-q")]
 
 
+def test_chapter_upload_runs_only_selected_course_content_tests(tmp_path, monkeypatch):
+    import course_sync_tasks
+
+    course = "selected-course"
+    chapter = "001-example"
+    for directory in (
+        f"unterricht/kurse/{course}/tests",
+        "unterricht/kurse/another-course/tests",
+        "src/quarto/_local/tests",
+    ):
+        (tmp_path / directory).mkdir(parents=True)
+
+    calls = []
+    monkeypatch.setattr(course_sync_tasks, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(course_sync_tasks, "_run_python", lambda ctx, *args, **kwargs: calls.append(args))
+    monkeypatch.setattr(
+        course_sync_tasks.content_tests, "run", lambda root, *, course, python: calls.append((root, course))
+    )
+    monkeypatch.setattr(course_sync_tasks, "_print_status_best_effort", lambda course: None)
+
+    course_sync_tasks.upload_chapter_moodle.body(SimpleNamespace(), course=course, chapter=chapter)
+
+    assert calls == [
+        ("-m", "pytest", "src/tests/course_sync", "-q"),
+        (tmp_path, course),
+        (str(course_sync_tasks.COURSE_SYNC), "upload-chapter-moodle", course, chapter),
+    ]
+
+
 def test_raw_h5p_sources_survive_build_and_sync(application):
     course = application.COURSES_DIR / "demo"
     source = course / "h5p" / "quiz.h5p"

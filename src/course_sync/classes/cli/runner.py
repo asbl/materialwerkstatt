@@ -281,7 +281,7 @@ def run_cli_command(
     update_h5p_libraries_from_github: Callable[[str | None], list[dict[str, str]]] | None = None,
     update_h5p_libraries_from_local_export: Callable[[str], list[dict[str, str]]] | None = None,
     import_moodle_from_mbz: Callable[[str, Path, int, str], Path] | None = None,
-    export_static_site: Callable[[Path, Path | list[Path] | None, str], list[Path]] | None = None,
+    export_static_site: Callable[[Path, Path | list[Path] | None, str, str], list[Path]] | None = None,
 ) -> None:
     try:
         _ensure_remote_sync_task(args.command)
@@ -344,7 +344,7 @@ def run_cli_command(
             course_dirs = [resolve_course_dir(course_name, courses_dir) for course_name in course_names]
             course_dir = course_dirs[0] if len(course_dirs) == 1 else course_dirs or None
             output_dir = Path(args.output).expanduser()
-            exported_paths = export_static_site(output_dir, course_dir, args.site_url)
+            exported_paths = export_static_site(output_dir, course_dir, args.site_url, getattr(args, "xapi_endpoint", ""))
             for path in exported_paths:
                 print(path.relative_to(root_dir) if path.is_relative_to(root_dir) else path)
             return

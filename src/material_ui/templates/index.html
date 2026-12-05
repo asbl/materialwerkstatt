@@ -9,7 +9,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Material UI</title>
   <link rel="icon" type="image/svg+xml" href="{{ asset_url('favicon.svg') }}">
+  <!-- Vor den Stylesheets: die gespeicherte Farbwahl gilt ab dem ersten Aufbau. -->
+  <script src="{{ asset_url('theme-boot.js') }}"></script>
   <link rel="stylesheet" href="{{ asset_url('app.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('app-themes.css') }}">
   <link rel="stylesheet" href="{{ asset_url('app-navigation.css') }}">
   <link rel="stylesheet" href="{{ asset_url('app-workspace.css') }}">
   <link rel="stylesheet" href="{{ asset_url('app-controls.css') }}">
@@ -97,24 +100,27 @@
       <nav class="index-rail" id="viewRail" aria-label="Navigationsansicht">
         <button id="folderViewButton" type="button" class="index-rail-button active" aria-pressed="true" aria-label="Ordner" title="Ordner">{{ icon('folder') }}<span class="rail-label">Ordner</span></button>
         <button id="tagTreeViewButton" type="button" class="index-rail-button" aria-pressed="false" aria-label="Material finden" title="Material finden">{{ icon('tag') }}<span class="rail-label">Material</span></button>
+        <button id="expandIndex" type="button" class="index-rail-button index-rail-expand" aria-expanded="false" aria-controls="indexContent" aria-label="Index ausklappen" title="Index ausklappen">{{ icon('chevron-right') }}<span class="rail-label">Aufklappen</span></button>
       </nav>
       <div class="index-main">
         <header class="index-header">
           <strong id="indexTitle">Index</strong>
           <button id="reloadIndex" class="icon-button" type="button" aria-label="Aktuelle Ansicht aktualisieren" title="Aktuelle Ansicht aktualisieren">{{ icon('refresh') }}</button>
+          <button id="closeNavigation" class="icon-button drawer-only" type="button" aria-label="Navigation schließen" title="Navigation schließen">{{ icon('close') }}</button>
           <button id="toggleIndex" class="icon-button" type="button" aria-expanded="true" aria-controls="indexContent" aria-label="Index einklappen" title="Index einklappen">{{ icon('chevron-left') }}</button>
         </header>
         <div id="indexContent" class="index-content">
           <p id="indexWarnings" role="status" hidden></p>
           <section id="folderNavigation" class="folder-navigation" aria-label="Ordnernavigation">
             <details id="folderNavDetails" open>
-            <summary><h3 id="folderNavHeading">Ordner und Dateien</h3></summary>
+            <summary title="Ordnerliste ein- oder ausklappen"><h3 id="folderNavHeading" class="visually-hidden">Ordner und Dateien</h3></summary>
             <div id="folderViewControls">
               <label for="navigationFolder">Ordner</label>
               <input id="navigationFolder" type="search" list="navigationFolders" placeholder="Ordnerpfad suchen …" autocomplete="off">
               <datalist id="navigationFolders"></datalist>
             </div>
             <section id="tagNavigation" aria-label="Tag-Navigation" hidden>
+              <div class="tag-sticky">
               <div class="tag-controls">
                 <input id="tagSearch" type="hidden">
                 <div class="tag-filter-toolbar">
@@ -130,6 +136,7 @@
                 <button id="tagReset" class="tag-reset" type="button" hidden>Filter zurücksetzen</button>
               </div>
               <nav id="tagBreadcrumbs" aria-label="Themenpfad"></nav>
+              </div>
               <button id="tagBack" class="tag-back" type="button" hidden>← Eine Ebene zurück</button>
               <p id="tagNavigationHint" class="muted tag-navigation-hint">Thema wählen · Rechtsklick zum Bearbeiten</p>
               <section id="tagBadgePanel" aria-label="Tags zum Eingrenzen" hidden>
@@ -164,7 +171,7 @@
           </section>
         </div>
       </div>
-      <div id="indexResizer" class="index-resizer" role="separator" aria-orientation="vertical" aria-label="Indexbreite durch Ziehen ändern" title="Indexbreite durch Ziehen ändern"></div>
+      <div id="indexResizer" class="index-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="240" aria-valuemax="480" aria-valuenow="300" aria-label="Indexbreite ändern (Pfeiltasten, Doppelklick setzt zurück)" title="Indexbreite ändern: ziehen oder Pfeiltasten, Doppelklick setzt zurück"></div>
     </aside>
     <section class="editor-pane">
         <nav id="documentTabs" class="document-tabs" aria-label="Geöffnete Dokumente" hidden></nav>
@@ -275,8 +282,8 @@
       <div id="chatResizer" class="chat-resizer" role="separator" aria-orientation="vertical" aria-label="Chat-Breite ändern (Pfeiltasten, Doppelklick setzt zurück)" tabindex="0"></div>
       <header class="chat-dock-header">
         <strong>Chat</strong>
-        <button id="chatNew" class="chat-new" type="button" title="Neuen Chat beginnen; bisherige Chats bleiben im Verlauf">Neu</button>
-        <button id="chatDelete" type="button" title="Diesen Chat samt Verlauf löschen">Löschen</button>
+        <button id="chatNew" class="chat-new icon-button" type="button" aria-label="Neuer Chat" title="Neuen Chat beginnen; bisherige Chats bleiben im Verlauf">{{ icon('plus') }}</button>
+        <button id="chatDelete" class="chat-delete icon-button" type="button" aria-label="Chat löschen" title="Diesen Chat samt Verlauf löschen">{{ icon('trash') }}</button>
         <button id="closeChatDock" type="button" class="icon-button" aria-label="Chat schließen" title="Chat schließen">{{ icon('close') }}</button>
       </header>
       <select id="chatThread" class="chat-thread-select" aria-label="Chat auswählen" title="Bisherige Chats"></select>
@@ -803,10 +810,12 @@
         <h3>Linke Navigationsleiste</h3>
         <p class="muted">Die schmale Symbolleiste ganz links schaltet zwischen Ansichten um: Ordner, Material finden (Tags) sowie
           ggf. weitere Ansichten aus aktivierten Erweiterungen (z. B. Unterrichtseinheiten, Kalender, Kurse, Wissen). Den Namen
-          jeder Ansicht zeigt ein kurzes Antippen oder Überfahren mit der Maus.</p>
+          jeder Ansicht zeigt ein kurzes Antippen oder Überfahren mit der Maus. Ist der Index eingeklappt, bleibt diese
+          Symbolleiste stehen; der Pfeil ganz unten klappt ihn wieder auf.</p>
         <h3>Tastenkürzel im Editor</h3>
         <ul>
           <li><kbd>Strg</kbd>+<kbd>K</kbd> springt in die Suche; mit <kbd>&gt;</kbd> am Anfang findet sie Befehle der Oberfläche.</li>
+          <li><kbd>Strg</kbd>+<kbd>B</kbd> klappt die Navigationsleiste ein oder aus.</li>
           <li><kbd>Strg</kbd>+<kbd>S</kbd> speichert das Dokument.</li>
           <li><kbd>Strg</kbd>+<kbd>Enter</kbd> rendert neu.</li>
           <li><kbd>Strg</kbd>+<kbd>F</kbd> sucht im Dokument.</li>
@@ -844,6 +853,7 @@
       </header>
       <div class="settings-tabs" role="tablist" aria-label="Einstellungsbereiche">
         <button id="settingsTabFolders" type="button" role="tab" aria-selected="true" aria-controls="settingsFolders">Ordner</button>
+        <button id="settingsTabAppearance" type="button" role="tab" aria-selected="false" aria-controls="settingsAppearance" tabindex="-1">Darstellung</button>
         <button id="settingsTabPlugins" type="button" role="tab" aria-selected="false" aria-controls="settingsPlugins" tabindex="-1">Plugins</button>
         <button id="settingsTabVersion" type="button" role="tab" aria-selected="false" aria-controls="settingsVersion" tabindex="-1">Version</button>
       </div>
@@ -877,6 +887,17 @@
             <dt>build/</dt><dd>Erzeugte PDFs, nicht synchronisieren</dd>
           </dl>
           <p class="muted">Vorhandene Inhalte werden nicht automatisch verschoben.</p>
+        </section>
+        <section id="settingsAppearance" role="tabpanel" aria-labelledby="settingsTabAppearance" hidden>
+          <p class="muted">Farbschema dieser Oberfläche. „System“ folgt der Einstellung des Betriebssystems und verwendet dann das gewählte helle oder dunkle Theme. Die Akzentfarbe gilt zusätzlich zu jeder Palette. Die Wahl gilt für diesen Browser.</p>
+          <div id="themeModes" class="theme-modes" role="group" aria-label="Betriebsart"></div>
+          <h4>Helle Themes</h4>
+          <div id="themeLightChoices" class="theme-grid" role="group" aria-label="Helle Themes"></div>
+          <h4>Dunkle Themes</h4>
+          <div id="themeDarkChoices" class="theme-grid" role="group" aria-label="Dunkle Themes"></div>
+          <h4>Akzentfarbe</h4>
+          <div id="themeAccents" class="theme-accents" role="group" aria-label="Akzentfarbe"></div>
+          <p id="themeStatus" class="muted" role="status"></p>
         </section>
         <section id="settingsPlugins" class="marketplace-section" role="tabpanel" aria-labelledby="settingsTabPlugins" hidden>
           <header class="marketplace-header">

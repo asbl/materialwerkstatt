@@ -122,6 +122,103 @@ def test_changed_pdf_rejected(worksheet_app):
     assert result.status_code == 400
 
 
+def test_markdown_insert_collects_task_crops_into_worksheet_note(worksheet_app):
+    app, runtime, root = worksheet_app
+    client = app.test_client()
+    owner = 'unterricht/ab_test.qmd'
+    page = client.get('/api/worksheet/page', query_string={'path': owner, 'page': 1})
+    revision = page.headers['X-PDF-Revision']
+    tasks = client.get('/api/worksheet/tasks', query_string={'path': owner, 'page': 1}).json['tasks']
+    assert [task['label'] for task in tasks] == ['1', '2']
+    payload = {'path': owner, 'source': owner, 'page': 1, 'pdfRevision': revision,
+               'crops': [task['rect'] for task in tasks], 'labels': [task['label'] for task in tasks]}
+    result = client.post('/api/worksheet/markdown', json=payload)
+    assert result.status_code == 200, result.json
+    assert result.json['count'] == 2
+    assert result.json['path'] == 'unterricht/ab_test-notizen.md'
+    note = root / 'unterricht/ab_test-notizen.md'
+    text = note.read_text(encoding='utf-8')
+    assert 'kind: Notiz' in text  # Skelett der angelegten Notiz bleibt erhalten
+    assert '### 1 · Seite 1' in text and '### 2 · Seite 1' in text
+    assert text.count('](assets/') == 2 and '{width=90%}' in text
+    assets = [root / name for name in result.json['assets']]
+    assert len(assets) == 2 and all(asset.read_bytes().startswith(b'\x89PNG') for asset in assets)
+    assert result.json['revision'] == runtime.documents.read(note)['revision']
+    # Erneutes Sammeln hängt an dieselbe Notiz an, statt sie zu überschreiben.
+    second = client.post('/api/worksheet/markdown', json={**payload, 'crops': [tasks[0]['rect']], 'labels': ['1']})
+    assert second.status_code == 200
+    assert (root / 'unterricht/ab_test-notizen.md').read_text(encoding='utf-8').count('](assets/') == 3
+
+
+def test_markdown_insert_supports_explicit_target_and_rejects_bad_input(worksheet_app):
+    app, _, root = worksheet_app
+    client = app.test_client()
+    owner = 'unterricht/ab_test.qmd'
+    revision = client.get('/api/worksheet/page', query_string={'path': owner}).headers['X-PDF-Revision']
+    target = root / 'unterricht/eigenes.md'
+    target.write_text('# Sammlung\n', encoding='utf-8')
+    result = client.post('/api/worksheet/markdown', json={
+        'path': owner, 'page': 1, 'pdfRevision': revision,
+        'crops': [[0, 0, .5, .25]], 'target': 'unterricht/eigenes.md'})
+    assert result.status_code == 200, result.json
+    assert result.json['path'] == 'unterricht/eigenes.md'
+    text = target.read_text(encoding='utf-8')
+    assert text.startswith('# Sammlung\n') and '### Ausschnitt 1 · Seite 1' in text
+    assert not (root / 'unterricht/ab_test-notizen.md').exists()
+    # Fehlerfälle: veraltetes PDF, ungültige Rechtecke, fehlendes Ziel.
+    assert client.post('/api/worksheet/markdown', json={
+        'path': owner, 'page': 1, 'pdfRevision': 'stale', 'crops': [[0, 0, .5, .25]]}).status_code == 400
+    for crops in ([], [[0, 0, 2, 1]], [['x', 0, 1, 1]], 'kein-liste'):
+        assert client.post('/api/worksheet/markdown', json={
+            'path': owner, 'page': 1, 'pdfRevision': revision, 'crops': crops}).status_code == 400
+    assert client.post('/api/worksheet/markdown', json={
+        'path': owner, 'page': 1, 'pdfRevision': revision, 'crops': [[0, 0, .5, .25]],
+        'target': 'unterricht/fehlt.md'}).status_code == 400
+    assert client.post('/api/worksheet/markdown', json={
+        'path': owner, 'page': 1, 'pdfRevision': revision, 'crops': [[0, 0, .5, .25]],
+        'labels': [42]}).status_code == 400
+    # Fehlgeschlagene Aufrufe legen weder Notiz noch Assets an.
+    assets_dir = root / 'unterricht/assets'
+    before = sorted(p.name for p in assets_dir.glob('*.png')) if assets_dir.exists() else []
+    for payload in ({'path': owner, 'page': 1, 'pdfRevision': 'stale', 'crops': [[0, 0, .5, .25]]},
+                    {'path': owner, 'page': 1, 'pdfRevision': revision, 'crops': [[0, 0, 2, 1]]}):
+        assert client.post('/api/worksheet/markdown', json=payload).status_code == 400
+    after = sorted(p.name for p in assets_dir.glob('*.png')) if assets_dir.exists() else []
+    assert before == after
+
+
+def test_markdown_insert_marks_solution_and_sanitizes_labels(worksheet_app):
+    app, _, root = worksheet_app
+    client = app.test_client()
+    owner = 'unterricht/ab_test.qmd'
+    solution = 'unterricht/ab_test-loesung.qmd'
+    revision = client.get('/api/worksheet/page', query_string={'path': solution, 'page': 1}).headers['X-PDF-Revision']
+    # Steuerzeichen und Markdown-Link-Syntax in der Bezeichnung duerfen nicht durchgereicht werden.
+    result = client.post('/api/worksheet/markdown', json={
+        'path': owner, 'source': solution, 'page': 1, 'pdfRevision': revision,
+        'crops': [[0, 0, .5, .5]], 'labels': ['Aufgabe 1\n\n![x](y)']})
+    assert result.status_code == 200, result.json
+    text = (root / 'unterricht/ab_test-notizen.md').read_text(encoding='utf-8')
+    # Steuerzeichen entfernt, Klammern escaped: keine injizierte Markdown-Zeile/-Link.
+    assert '### Aufgabe 1 !\\[x\\](y) · Seite 1 · Lösung\n' in text
+    assert '\n\n![x](y)' not in text
+    assert '![Aufgabe 1 !\\[x\\](y) · Seite 1 · Lösung](assets/' in text
+
+
+def test_markdown_insert_rejects_oversized_total(worksheet_app, monkeypatch):
+    from material_ui import worksheet_routes
+    app, _, root = worksheet_app
+    client = app.test_client()
+    owner = 'unterricht/ab_test.qmd'
+    revision = client.get('/api/worksheet/page', query_string={'path': owner}).headers['X-PDF-Revision']
+    monkeypatch.setattr(worksheet_routes, 'MAX_MARKDOWN_ASSET_BYTES', 1)
+    result = client.post('/api/worksheet/markdown', json={
+        'path': owner, 'page': 1, 'pdfRevision': revision, 'crops': [[0, 0, .5, .25]]})
+    assert result.status_code == 400
+    assert not (root / 'unterricht/ab_test-notizen.md').exists()
+    assert not (root / 'unterricht/assets').exists()
+
+
 @contextmanager
 def live(app):
     server = make_server('127.0.0.1', 0, app, threaded=True)
@@ -354,6 +451,74 @@ def test_browser_chips_zoom_and_pan_in_worksheet_dialog(worksheet_app):
         dialog.get_by_role('button', name='Einfügen', exact=True).click()
         expect(dialog).not_to_be_visible()
         inner.wait_for_function("window.__excalidraw.getSceneElements().some(element => element.type === 'image' && !element.isDeleted)")
+        assert not errors
+        browser.close()
+
+
+@needs_present_app
+def test_browser_rectangle_collects_tasks_and_inserts_them_into_markdown(worksheet_app):
+    from playwright.sync_api import sync_playwright, expect
+    app, _, root = worksheet_app
+    client = app.test_client()
+    with live(app) as url, sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(viewport={'width': 1400, 'height': 900})
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.goto(url + '/?path=unterricht/ab_test.qmd')
+        page.wait_for_function("document.querySelector('#pdfPreview').src.includes('/api/pdf')")
+        page.get_by_role('button', name='Besprechen', exact=True).click()
+        frame = page.frame_locator('#deckFrame')
+        frame.get_by_role('button', name='Aus AB einfügen', exact=True).click(timeout=20000)
+        dialog = frame.get_by_role('dialog', name='Aus AB einfügen')
+        expect(dialog.get_by_role('button', name='Einfügen', exact=True)).to_be_enabled(timeout=20000)
+        chips = dialog.get_by_role('group', name='Aufgabe wählen').get_by_role('button')
+        expect(chips).to_have_count(2)
+        markdown_button = dialog.get_by_role('button', name='In Markdown einfügen', exact=True)
+        expect(markdown_button).to_be_disabled()
+
+        # Ein Rechteck über die Seite sammelt beide erkannten Aufgaben.
+        bounds = dialog.locator('img').bounding_box()
+        page.mouse.move(bounds['x'] + 4, bounds['y'] + 4)
+        page.mouse.down()
+        page.mouse.move(bounds['x'] + bounds['width'] - 4, bounds['y'] + bounds['height'] - 4, steps=6)
+        page.mouse.up()
+        expect(chips.nth(0)).to_have_attribute('aria-pressed', 'true')
+        expect(chips.nth(1)).to_have_attribute('aria-pressed', 'true')
+        expect(dialog.locator('.deck-worksheet-region.selected')).to_have_count(2)
+        expect(dialog.get_by_text('2 gesammelt')).to_be_visible()
+        expect(markdown_button).to_be_enabled()
+
+        # Antippen entfernt eine Aufgabe wieder aus der Sammlung.
+        chips.nth(0).click()
+        expect(chips.nth(0)).to_have_attribute('aria-pressed', 'false')
+        expect(dialog.get_by_text('1 gesammelt')).to_be_visible()
+        chips.nth(0).click()
+        expect(dialog.get_by_text('2 gesammelt')).to_be_visible()
+
+        # Ein Klick direkt auf eine Aufgabe auf der Seite toggelt sie ebenso.
+        tasks = client.get('/api/worksheet/tasks', query_string={'path': 'unterricht/ab_test.qmd', 'page': 1}).json['tasks']
+        rect = tasks[0]['rect']
+        inner = page.locator('#deckFrame').element_handle().content_frame()
+        point = inner.evaluate(
+            "([cx, cy]) => { const b = document.querySelector('.deck-worksheet-canvas img').getBoundingClientRect();"
+            " return [b.left + cx * b.width, b.top + cy * b.height]; }",
+            [(rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2])
+        page.mouse.click(point[0], point[1])
+        expect(chips.nth(0)).to_have_attribute('aria-pressed', 'false')
+        expect(dialog.get_by_text('1 gesammelt')).to_be_visible()
+        page.mouse.click(point[0], point[1])
+        expect(dialog.get_by_text('2 gesammelt')).to_be_visible()
+
+        # „In Markdown einfügen“ schreibt beide Aufgaben als Bilder in die Notiz.
+        markdown_button.click()
+        expect(dialog.locator('p[role="status"]')).to_contain_text('2 Aufgaben in unterricht/ab_test-notizen.md eingefügt')
+        note = (root / 'unterricht/ab_test-notizen.md').read_text(encoding='utf-8')
+        assert '### 1 · Seite 1' in note and '### 2 · Seite 1' in note
+        assert note.count('](assets/') == 2
+        assets = sorted(p.name for p in (root / 'unterricht/assets').glob('*.png'))
+        assert assets == ['1-seite-1.png', '2-seite-1.png']
+        assert all((root / 'unterricht/assets' / name).read_bytes().startswith(b'\x89PNG') for name in assets)
         assert not errors
         browser.close()
 

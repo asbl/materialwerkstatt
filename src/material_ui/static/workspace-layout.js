@@ -2,6 +2,7 @@ export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoa
   const INDEX_WIDTH_KEY = "material-ui:index-width";
   const INDEX_WIDTH_MIN = 240;
   const INDEX_WIDTH_MAX = 480;
+  const INDEX_WIDTH_DEFAULT = 300;
   let indexWidth = loadIndexWidthPreference();
 
   function loadIndexWidthPreference() {
@@ -9,18 +10,34 @@ export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoa
       const value = Number(localStorage.getItem(INDEX_WIDTH_KEY));
       if (Number.isFinite(value) && value >= INDEX_WIDTH_MIN && value <= INDEX_WIDTH_MAX) return value;
     } catch {
-      return 300;
+      return INDEX_WIDTH_DEFAULT;
     }
-    return 300;
+    return INDEX_WIDTH_DEFAULT;
+  }
+
+  function persistIndexWidth() {
+    try {
+      localStorage.setItem(INDEX_WIDTH_KEY, String(indexWidth));
+    } catch {
+      return;
+    }
   }
 
   function setIndexCollapsed(collapsed) {
+    const active = document.activeElement;
+    const focusWasInIndex = Boolean(active) && elements.workspace.contains(active);
+    const focusWasOnExpand = active === elements.expandIndex;
     elements.workspace.classList.toggle("index-collapsed", collapsed);
     elements.indexContent.hidden = collapsed;
     elements.toggleIndex.innerHTML = uiIcon(collapsed ? "chevron-right" : "chevron-left");
     elements.toggleIndex.setAttribute("aria-expanded", String(!collapsed));
     elements.toggleIndex.setAttribute("aria-label", collapsed ? "Index ausklappen" : "Index einklappen");
     elements.toggleIndex.title = collapsed ? "Index ausklappen" : "Index einklappen";
+    elements.expandIndex.setAttribute("aria-expanded", String(!collapsed));
+    // Der Index-Kopf verschwindet beim Einklappen: Der Fokus wandert auf den
+    // Aufklapp-Knopf der Rail und beim Aufklappen wieder zurueck.
+    if (collapsed && focusWasInIndex) elements.expandIndex.focus();
+    else if (!collapsed && focusWasOnExpand) elements.toggleIndex.focus();
     applyIndexWidth();
   }
 
@@ -64,6 +81,7 @@ export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoa
 
   function applyIndexWidth() {
     elements.workspace.style.setProperty("--index-width", `${indexWidth}px`);
+    elements.indexResizer.setAttribute("aria-valuenow", String(indexWidth));
   }
 
   function bindPreviewControls() {
@@ -85,14 +103,23 @@ export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoa
     narrow.addEventListener("change", applyView);
     const navigation = document.getElementById("workspaceNavigation");
     const closeNavigation = () => {
+      const wasOpen = elements.workspace.classList.contains("navigation-open");
+      const focusWasInside = elements.workspace.contains(document.activeElement);
       elements.workspace.classList.remove("navigation-open");
       navigation.setAttribute("aria-expanded", "false");
+      if (wasOpen && focusWasInside) navigation.focus();
     };
     navigation.addEventListener("click", () => {
       const open = elements.workspace.classList.toggle("navigation-open");
       navigation.setAttribute("aria-expanded", String(open));
-      if (open) setIndexCollapsed(false);
+      if (open) {
+        setIndexCollapsed(false);
+        // Die Schublade liegt ueber dem Editor: Der Fokus geht hinein, damit
+        // Tastaturbedienung nicht hinter dem Schleier weiterlaeuft.
+        elements.closeNavigation.focus();
+      }
     });
+    elements.closeNavigation.addEventListener("click", closeNavigation);
     document.addEventListener("keydown", event => {
       if (event.key === "Escape") closeNavigation();
     });
@@ -181,30 +208,41 @@ export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoa
 
   function bindIndexResizer() {
     const resizer = elements.indexResizer;
+    const setWidth = (width) => {
+      indexWidth = Math.min(INDEX_WIDTH_MAX, Math.max(INDEX_WIDTH_MIN, width));
+      applyIndexWidth();
+    };
     resizer.addEventListener("pointerdown", (event) => {
       event.preventDefault();
       resizer.setPointerCapture(event.pointerId);
       resizer.classList.add("active");
       const startX = event.clientX;
       const startWidth = indexWidth;
-      const move = (moveEvent) => {
-        indexWidth = Math.min(INDEX_WIDTH_MAX, Math.max(INDEX_WIDTH_MIN, startWidth + moveEvent.clientX - startX));
-        applyIndexWidth();
-      };
+      const move = (moveEvent) => setWidth(startWidth + moveEvent.clientX - startX);
       const finish = () => {
         resizer.classList.remove("active");
         resizer.removeEventListener("pointermove", move);
         resizer.removeEventListener("pointerup", finish);
         resizer.removeEventListener("pointercancel", finish);
-        try {
-          localStorage.setItem(INDEX_WIDTH_KEY, String(indexWidth));
-        } catch {
-          return;
-        }
+        persistIndexWidth();
       };
       resizer.addEventListener("pointermove", move);
       resizer.addEventListener("pointerup", finish);
       resizer.addEventListener("pointercancel", finish);
+    });
+    // Wie die Vorschau-Leiste: Pfeiltasten aendern die Breite, Doppelklick setzt zurueck.
+    resizer.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const step = event.shiftKey ? 40 : 10;
+      if (event.key === "Home") setWidth(INDEX_WIDTH_MIN);
+      else if (event.key === "End") setWidth(INDEX_WIDTH_MAX);
+      else setWidth(indexWidth + (event.key === "ArrowLeft" ? -step : step));
+      persistIndexWidth();
+    });
+    resizer.addEventListener("dblclick", () => {
+      setWidth(INDEX_WIDTH_DEFAULT);
+      persistIndexWidth();
     });
   }
 

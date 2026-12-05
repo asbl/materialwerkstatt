@@ -6,8 +6,9 @@ import os
 import tempfile
 import threading
 import time
+import weakref
 from pathlib import Path
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 
 from excalideck.generator import generate_deck
 from excalideck.processes import process_scope
@@ -19,12 +20,38 @@ from material_core.filesystem import atomic_copy_file, atomic_write_text
 from material_ui.jobs import ResourceJobQueue
 
 _LOCKS_GUARD = threading.Lock()
-_LOCKS: dict[Path, threading.RLock] = {}
+# Schwache Referenzen: Der Eintrag verschwindet, sobald kein Lauf mehr auf dem
+# Deck arbeitet. Ein Halten ueber die Laufzeit hinaus wuerde je Deck einen
+# Eintrag fuer immer behalten.
+_LOCKS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+
+# Sicherungen je Deck: die Juengsten bleiben als Rueckfall erhalten, aeltere
+# wuerden den Build-Ordner mit eingebetteten Bildern unbegrenzt wachsen lassen.
+BACKUP_LIMIT = 10
 
 
 def deck_lock(deck: Path):
+    key = deck.resolve()
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(deck.resolve(), threading.RLock())
+        lock = _LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def deck_locks(*decks: Path):
+    """Mehrere Deck-Locks in stabiler Reihenfolge nehmen.
+
+    Zwei Deck-Locks in beliebiger Reihenfolge koennen sich mit einem zweiten
+    Lauf verklemmen, der dieselben Decks in anderer Reihenfolge nimmt. Sortiert
+    nach Pfad ist die Ordnung fuer alle Aufrufer gleich.
+    """
+    with ExitStack() as stack:
+        for deck in sorted({deck.resolve() for deck in decks}):
+            stack.enter_context(deck_lock(deck))
+        yield
 
 
 def annotations_path(deck: Path) -> Path:
@@ -54,22 +81,55 @@ def _reading_frames(scene) -> list:
     return sorted(frames, key=lambda element: (element.get('y') or 0, element.get('x') or 0))
 
 
+def _frame_key(frame) -> str | None:
+    """Folienkennung eines Frames, falls der Build eine vergeben hat."""
+    custom = frame.get('customData')
+    key = custom.get('slideKey') if isinstance(custom, dict) else None
+    return key if isinstance(key, str) and key else None
+
+
+def _by_frame_key(frames) -> dict:
+    """Frames mit eindeutiger Folienkennung; doppelte Kennungen bleiben aussen vor.
+
+    Doppelte entstehen etwa beim Duplizieren einer Folie in der Present-App:
+    Sie werden nicht gepaart, damit keine Anmerkung auf die falsche Folie wandert.
+    """
+    keyed = [(key, frame) for key, frame in ((_frame_key(frame), frame) for frame in frames) if key]
+    counts: dict[str, int] = {}
+    for key, _ in keyed:
+        counts[key] = counts.get(key, 0) + 1
+    return {key: frame for key, frame in keyed if counts[key] == 1}
+
+
 def frame_mapping(old_scene, new_scene) -> dict:
     """Frame-IDs der alten auf die neue Deck-Fassung abbilden.
 
     Der Folienbau vergibt bei jedem Durchlauf neue Element-IDs; Anmerkungen
-    haengen an Folien, nicht an IDs. Frames gelten als gleiche Folie, wenn
-    Rechteck und Titel uebereinstimmen: Umbenannte, verschobene, entfernte
-    oder neu eingefuegte Folien bleiben bewusst ohne Abbildung, damit nie
-    still eine Anmerkung auf die falsche Folie wandert.
+    haengen an Folien, nicht an IDs. Zugeordnet wird ueber die stabile
+    Folienkennung (`customData.slideKey`): Sie stammt aus der Autoren-ID
+    `{#…}` der Ueberschrift oder aus dem Folientitel und ueberlebt damit eine
+    geaenderte Reihenfolge, mit gesetzter ID auch das Umbenennen.
+
+    Decks ohne Kennung (aeltere Fassungen) werden wie bisher ueber Rechteck und
+    Titel gepaart. Ohne Abbildung bleibt eine Folie bewusst ohne Zuordnung,
+    damit nie still eine Anmerkung auf die falsche Folie wandert.
     """
+    old_frames = _reading_frames(old_scene)
+    new_frames = _reading_frames(new_scene)
+    old_by_key = _by_frame_key(old_frames)
+    new_by_key = _by_frame_key(new_frames)
+    mapping = {old_by_key[key]['id']: new_by_key[key]['id']
+               for key in old_by_key.keys() & new_by_key.keys()}
+    paired_old, paired_new = set(mapping), set(mapping.values())
+
     def rect_key(frame):
         return (round(frame.get('x') or 0, 1), round(frame.get('y') or 0, 1),
                 round(frame.get('width') or 0, 1), round(frame.get('height') or 0, 1))
 
-    mapping = {}
-    old_by_rect = {rect_key(frame): frame for frame in _reading_frames(old_scene)}
-    for frame in _reading_frames(new_scene):
+    old_by_rect = {rect_key(frame): frame for frame in old_frames if frame['id'] not in paired_old}
+    for frame in new_frames:
+        if frame['id'] in paired_new:
+            continue
         old = old_by_rect.get(rect_key(frame))
         if old is not None and old.get('name') == frame.get('name'):
             mapping[old['id']] = frame['id']
@@ -135,16 +195,23 @@ class SlidesService:
             raise ValueError('Bitte zuerst ein Template mit Foliendesign wählen.')
 
         def work():
-            if force:
-                deck, backup = self.rebuild(source)
-                generated = True
-            else:
-                deck, generated = self.ensure(source)
-                backup = None
-            return {'ok': True, 'deck': self.config.relative(deck), 'generated': generated,
-                    'backup': self.config.relative(backup), 'message': 'Präsentation bereit.'}
+            deck, generated, backup, warning = self._prepare(source, force)
+            result = {'ok': True, 'deck': self.config.relative(deck), 'generated': generated,
+                      'backup': self.config.relative(backup), 'message': 'Präsentation bereit.'}
+            if warning:
+                result['annotation_warning'] = warning
+            return result
 
         return self.queue.start(self.config.relative(source), 'slides-rebuild' if force else 'slides-ensure', work)
+
+    def _prepare(self, source: Path, force: bool) -> tuple[Path, bool, Path | None, str | None]:
+        """Deck bereitstellen und den Hinweis zu Anmerkungen mitliefern."""
+        deck = self.deck_path(source)
+        with self.build_lock:
+            if not force and self.is_current(source):
+                return deck, False, None, None
+            deck, backup, warning = self.rebuild(source)
+            return deck, True, backup, warning
 
     def close(self):
         self.closed.set()
@@ -207,11 +274,13 @@ class SlidesService:
             self.rebuild(source)
             return deck, True
 
-    def rebuild(self, source: Path) -> tuple[Path, Path | None]:
+    def rebuild(self, source: Path) -> tuple[Path, Path | None, str | None]:
         """Erst fertig generieren, dann Deck und Anmerkungen gemeinsam sichern.
 
         Alte Anmerkungen werden der Sicherung zugeordnet, nicht dem neuen Deck.
         Bei fehlgeschlagener Generierung bleibt die bisherige Fassung verfügbar.
+        Der dritte Wert ist ein Hinweis zu Anmerkungen, die nicht uebertragen
+        werden konnten; er gehoert in die Rueckmeldung an die Oberflaeche.
         """
         deck = self.deck_path(source)
         with self.build_lock:
@@ -248,6 +317,7 @@ class SlidesService:
         if self.signature(source) != signature:
             raise ValueError('Die Quelle wurde während des Folienbaus geändert. Bitte erneut rendern.')
         published = False
+        annotation_warning = None
         try:
             with self.repository.lock if self.repository is not None else nullcontext():
                 if self.closed.is_set():
@@ -260,10 +330,11 @@ class SlidesService:
             # Folien neu gebaut: Anmerkungen aus dem Unterricht gehoeren zur
             # Folienstruktur, nicht zu den Zufalls-IDs des Builds. Sie werden
             # auf die neue Fassung umgeschrieben (Reihenfolge und Folientitel
-            # muessen passen); ohne Bezuege ueberleben sie unangetastet. Nur
-            # nicht mehr abildbare Anmerkungen entfallen (Backup und
-            # Versionshistorie bewahren weiterhin alles auf).
-            self._reconcile_annotations(deck, sidecar, old_deck)
+            # muessen passen); ohne Bezuege ueberleben sie unangetastet. Nicht
+            # mehr abbildbare Anmerkungen entfallen, und der Hinweis nennt sie
+            # (Backup und Versionshistorie bewahren weiterhin alles auf).
+            annotation_warning = self._reconcile_annotations(deck, sidecar, old_deck)
+            self._prune_backups(deck)
         except BaseException:
             # Keep the deck lock while restoring, but release the repository lock
             # before copying the (potentially large) saved scene and annotations.
@@ -279,40 +350,74 @@ class SlidesService:
                 else:
                     atomic_write_text(self.source_stamp(deck), old_stamp)
             raise
-        return deck, backup
+        return deck, backup, annotation_warning
 
-    def _reconcile_annotations(self, deck: Path, sidecar: Path, old_deck: str | None) -> None:
-        """Sidecar-Anmerkungen nach dem Folienbau auf die neue Fassung umschreiben."""
+    def _prune_backups(self, deck: Path) -> None:
+        """Nur die juengsten Sicherungen behalten; Namenssortierung ist Zeitfolge.
+
+        Jeder Rebuild legt eine Deck-Kopie samt Anmerkungen ab. Ohne Grenze
+        waechst der Build-Ordner mit den eingebetteten Bildern unbegrenzt.
+        """
+        try:
+            backups = sorted(deck.parent.glob(f'{deck.name}.bak-*'))
+            for old in backups[:-BACKUP_LIMIT]:
+                old.unlink(missing_ok=True)
+                annotations_path(old).unlink(missing_ok=True)
+        except OSError:
+            # Sicherungen sind Rueckfall, nicht Bedingung: Plattenhygiene darf
+            # den fertigen Folienbau nicht nachtraeglich anfechten.
+            return
+
+    def _reconcile_annotations(self, deck: Path, sidecar: Path, old_deck: str | None) -> str | None:
+        """Sidecar-Anmerkungen nach dem Folienbau auf die neue Fassung umschreiben.
+
+        Liefert einen Hinweis fuer die Oberflaeche, wenn Anmerkungen nicht
+        uebertragen werden konnten. Bei Stoerungen bleibt die Datei liegen,
+        statt stillschweigend entfernt zu werden; die Rebuild-Sicherung enthaelt
+        in jedem Fall die Fassung davor.
+        """
         try:
             if old_deck is None or not sidecar.is_file():
-                return
+                return None
             mapping = frame_mapping(json.loads(old_deck), json.loads(deck.read_text(encoding='utf-8')))
-            payload = json.loads(sidecar.read_text(encoding='utf-8'))
-            if not isinstance(payload, dict):
-                sidecar.unlink(missing_ok=True)
-                return
-            elements = payload.get('elements')
+            parsed = json.loads(sidecar.read_text(encoding='utf-8'))
+            elements = parsed.get('elements') if isinstance(parsed, dict) else None
             if not isinstance(elements, list):
+                # Eine unlesbare Datei blockiert das Laden der Praesentation;
+                # die Fassung davor liegt in der Sicherung.
                 sidecar.unlink(missing_ok=True)
-                return
+                return ('Gespeicherte Anmerkungen waren unlesbar und wurden verworfen. '
+                        'Die Fassung davor liegt in der Sicherung des Decks.')
             kept = [remap_annotation(element, mapping) for element in elements]
             rebuilt = []
+            dropped = 0
             for original, mapped in zip(elements, kept):
                 if mapped is None:
+                    dropped += 1
                     continue
                 rebuilt.append(mapped if mapped is not original else original)
             if not rebuilt:
                 sidecar.unlink(missing_ok=True)
-                return
-            if len(rebuilt) == len(elements) and all(a is b for a, b in zip(rebuilt, elements)):
-                return
-            payload['elements'] = rebuilt
+                return self._dropped_hint(dropped) if dropped else None
+            if not dropped and all(a is b for a, b in zip(rebuilt, elements)):
+                return None
+            parsed['elements'] = rebuilt
             file_ids = {element.get('fileId') for element in rebuilt if isinstance(element, dict)}
-            files = payload.get('files')
+            files = parsed.get('files')
             if isinstance(files, dict):
-                payload['files'] = {key: value for key, value in files.items() if key in file_ids}
-            atomic_write_text(sidecar, json.dumps(payload, ensure_ascii=False))
+                parsed['files'] = {key: value for key, value in files.items() if key in file_ids}
+            atomic_write_text(sidecar, json.dumps(parsed, ensure_ascii=False))
+            return self._dropped_hint(dropped) if dropped else None
         except (OSError, ValueError, TypeError):
             # Der Folienbau ist bereits erfolgt; Anmerkungen duerfen ihn nicht
-            # anfechten. Ohne belastbare Zuordnung greift die alte Bereinigung.
-            sidecar.unlink(missing_ok=True)
+            # anfechten. Die Datei bleibt liegen, damit nichts verloren geht.
+            return ('Anmerkungen konnten nicht auf die neue Fassung übertragen werden. '
+                    'Sie bleiben unverändert erhalten.')
+
+    @staticmethod
+    def _dropped_hint(dropped: int) -> str:
+        """Hinweis auf Anmerkungen, deren Folie es nicht mehr gibt."""
+        note = ('1 Anmerkung ohne passende Folie wurde nicht übertragen.'
+                if dropped == 1 else
+                f'{dropped} Anmerkungen ohne passende Folie wurden nicht übertragen.')
+        return f'{note} Die Fassung davor liegt in der Sicherung des Decks.'

@@ -236,11 +236,13 @@ def test_deck_backup_and_rollback_allow_other_document_access(deck_case, monkeyp
             assert case.sidecar.read_text() == "Alte Anmerkungen"
             assert case.stamp.read_text() == '{"signature":"vorher"}'
         else:
-            deck, backup = build.result(timeout=5)
+            deck, backup, _ = build.result(timeout=5)
             assert deck.read_text() == "Neues Deck"
             assert backup.read_text() == "Altes Deck"
             assert annotations_path(backup).read_text() == "Alte Anmerkungen"
-            assert not case.sidecar.exists()
+            # Unlesbare Anmerkungen bleiben liegen, statt bei einer Stoerung
+            # stillschweigend entfernt zu werden.
+            assert case.sidecar.read_text() == "Alte Anmerkungen"
 
 
 @pytest.mark.parametrize("change", ["source", "asset", "shutdown"])

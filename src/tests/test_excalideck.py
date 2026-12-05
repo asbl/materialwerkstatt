@@ -543,7 +543,7 @@ def test_presentation_rebuild_uses_updated_filter_in_same_process(tmp_path: Path
     original_deck = deck.read_bytes()
     model_filter.write_text(original_filter.replace("#fdecea", "#abcdef"), encoding="utf-8")
 
-    rebuilt, backup = service.rebuild(source)
+    rebuilt, backup, _ = service.rebuild(source)
 
     assert rebuilt == deck
     assert backup is not None

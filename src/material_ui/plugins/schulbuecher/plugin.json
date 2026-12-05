@@ -1,0 +1,12 @@
+{
+  "id": "schulbuecher",
+  "name": "Schulbücher",
+  "version": "0.2.0",
+  "minAppApi": 3,
+  "capabilities": ["repo-read"],
+  "pythonEntry": "register",
+  "jsEntry": "assets/plugin.js",
+  "styles": ["assets/schulbuecher.css"],
+  "modules": ["assets/reader.js", "assets/reading-state.js"],
+  "icons": "assets/icons.svg"
+}

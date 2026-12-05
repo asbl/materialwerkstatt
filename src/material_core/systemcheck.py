@@ -27,6 +27,8 @@ from pathlib import Path
 if __package__ in {None, ""}:  # als Skript gestartet (install.sh): src/ fuer die Projektmodule ergaenzen
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from material_core import workspace
+
 MANAGERS = ("pacman", "apt", "dnf", "zypper")
 REQUIRED_LEVELS = ("basis", "bauen")
 LEVELS = ("basis", "bauen", "empfohlen", "plugin", "optional", "entwicklung")
@@ -131,9 +133,25 @@ TOOLS: list[dict] = [
     },
     {
         "key": "node",
+        "level": "bauen",
+        "binaries": ["node"],
+        "purpose": "Präsentationsansicht aus dem Quellcode bauen",
+        "packages": {m: ["nodejs"] for m in MANAGERS},
+        "source_only": True,
+    },
+    {
+        "key": "npm",
+        "level": "bauen",
+        "binaries": ["npm"],
+        "purpose": "Abhängigkeiten der Präsentationsansicht installieren",
+        "packages": {m: ["npm"] for m in MANAGERS},
+        "source_only": True,
+    },
+    {
+        "key": "npx",
         "level": "entwicklung",
-        "binaries": ["node", "npx"],
-        "purpose": "markdownlint, Editor-Bundle und Praesentationsansicht bauen",
+        "binaries": ["npx"],
+        "purpose": "markdownlint und Editor-Bundle",
         "packages": {m: ["nodejs", "npm"] for m in MANAGERS},
     },
     {
@@ -226,8 +244,12 @@ def check_tools(tools: list[dict] | None = None) -> list[dict]:
 
     Ohne `tools` werden der Kern (TOOLS) und die aktivierten Plugins geprueft.
     """
+    if tools is None:
+        installed = workspace.installed()
+        tools = [tool for tool in TOOLS if not (installed and tool.get("source_only"))]
+        tools.extend(plugin_tools())
     results = []
-    for tool in [*TOOLS, *plugin_tools()] if tools is None else tools:
+    for tool in tools:
         entry = dict(tool)
         found = None
         if tool["key"] == "python":
@@ -279,7 +301,7 @@ def install_command(plan: dict) -> str:
 
 def report(results: list[dict], manager: str | None, levels: tuple[str, ...] = DEFAULT_LEVELS) -> str:
     lines = [f"Paketmanager: {manager or 'unbekannt'}", ""]
-    labels = {"basis": "Basis", "bauen": "PDF-Build", "empfohlen": "Empfohlen", "plugin": "Aktivierte Plugins",
+    labels = {"basis": "Basis", "bauen": "Build-Werkzeuge", "empfohlen": "Empfohlen", "plugin": "Aktivierte Plugins",
               "optional": "Optional", "entwicklung": "Entwicklung"}
     for level in LEVELS:
         if not any(r["level"] == level for r in results):

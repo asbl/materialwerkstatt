@@ -49,10 +49,14 @@ def _run_python(ctx, *args: str, pty: bool = False) -> None:
     subprocess.run([PYTHON, *command_args], check=True, cwd=cwd, env=env)
 
 
-def _run_content_tests() -> None:
-    """Tests der Kurse (`unterricht/kurse/<kurs>/tests`), sofern vorhanden."""
-    if content_tests.directories(ROOT_DIR) and content_tests.run(ROOT_DIR, python=PYTHON):
+def _run_content_tests(course: str = "") -> None:
+    if content_tests.directories(ROOT_DIR, course) and content_tests.run(ROOT_DIR, course=course, python=PYTHON):
         raise SystemExit("Inhaltstests fehlgeschlagen.")
+
+
+def _run_tests(ctx, course: str = "") -> None:
+    _run_python(ctx, "-m", "pytest", "src/tests/course_sync", "-q")
+    _run_content_tests(course)
 
 
 def _print_status_best_effort(course: str) -> None:
@@ -132,9 +136,8 @@ def _ensure_course_sync_metadata(course: str, remote_course_id: int | None, mood
 
 @task
 def test(ctx) -> None:
-    """Run the test suite: tool tests, then the tests of the courses."""
-    _run_python(ctx, "-m", "pytest", "src/tests/course_sync", "-q")
-    _run_content_tests()
+    """Run tool, course, and private template tests."""
+    _run_tests(ctx)
 
 
 @task(name="list-courses", optional=["verbose"])
@@ -320,15 +323,15 @@ def upload_chapter_moodle(
     - Playwright-Nutzer: Moodle-Zugang mit Trainer-Rolle (oder hoeher) im Kurs
     - Webservice-Nutzer: Eingeschrieben im Kurs (fuer API-Zugriffe)
 
-    Before-sync: laeuft die Testsuite (ausser mit --skip-tests), damit keine kaputte lokale
-    Synchronisierung in Moodle landet. After-sync: zeigt den lokalen Sync-Status des Kurses.
+    Before-sync: Werkzeugtests und Inhaltstests des gewaehlten Kurses (ausser mit --skip-tests).
+    After-sync: zeigt den lokalen Sync-Status des Kurses.
     Fuer die vollstaendig abgesicherte Variante mit MBZ-Backup-Diff und Remote-Verifikation
     als Standard siehe `inv kurse.publish`.
     """
     if not chapter:
         raise ValueError("CHAPTER must be provided, e.g.: inv kurse.upload-chapter-moodle --course=python-2026 --chapter=001-einstieg")
     if not skip_tests:
-        test(ctx)
+        _run_tests(ctx, course=course)
     args = [str(COURSE_SYNC), "upload-chapter-moodle", course, chapter]
     if course_url:
         args.extend(["--course-url", course_url])

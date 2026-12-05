@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import tempfile
@@ -94,6 +95,37 @@ def extract_markdown(source: Path, cwd: Path, media_rel: Path) -> str:
     return completed.stdout.strip()
 
 
+def _pdfpages_koerper(source_pdf: Path, pdf_reference: str) -> str:
+    """Erzeugt den \\includepdf-Koerper fuer ein pdfpages-Dokument.
+
+    Bei einheitlichem Seitenformat genuegt ein einzelnes \\includepdf.
+    Bei gemischten Formaten (z. B. Querformat-Seiten) wird pro Formatbereich
+    ein eigenes \\includepdf mit passendem \\pdfpagewidth emitted, damit die
+    Original-Seitengroesse erhalten bleibt (pdfpages fitpaper=true allein
+    aendert die PDF-Seitengroesse nicht zuverlaessig).
+    """
+    import pymupdf
+
+    with pymupdf.open(source_pdf) as doc:
+        groessen = [(round(page.rect.width, 2), round(page.rect.height, 2)) for page in doc]
+    if not groessen:
+        return f"\\includepdf[pages=-,fitpaper=true]{{{pdf_reference}}}\n"
+    bereiche: list[list] = []
+    for index, groesse in enumerate(groessen, start=1):
+        if bereiche and bereiche[-1][0] == groesse:
+            bereiche[-1][2] = index
+        else:
+            bereiche.append([groesse, index, index])
+    if len(bereiche) == 1:
+        return f"\\includepdf[pages=-,fitpaper=true]{{{pdf_reference}}}\n"
+    zeilen: list[str] = []
+    for (breite, hoehe), erste, letzte in bereiche:
+        seiten = str(erste) if erste == letzte else f"{erste}-{letzte}"
+        zeilen.append(f"\\pdfpagewidth={breite}bp \\pdfpageheight={hoehe}bp\n")
+        zeilen.append(f"\\includepdf[pages={seiten},noautoscale=true]{{{pdf_reference}}}\n")
+    return "".join(zeilen)
+
+
 def _write_page_stable_qmd(
     qmd_path: Path,
     *,
@@ -104,7 +136,7 @@ def _write_page_stable_qmd(
     source_pages: int,
     draft_qmd: Path | None,
 ) -> None:
-    pdf_reference = source_pdf.relative_to(qmd_path.parent).as_posix()
+    pdf_reference = Path(os.path.relpath(source_pdf, qmd_path.parent)).as_posix()
     draft_reference = draft_qmd.name if draft_qmd else ""
     draft_line = f"    editable-draft: {draft_reference}\n" if draft_reference else ""
     qmd_path.write_text(
@@ -126,7 +158,7 @@ def _write_page_stable_qmd(
         f"    source-pages: {source_pages}\n"
         f"{draft_line}"
         "---\n\n"
-        f"\\includepdf[pages=-,fitpaper=true]{{{pdf_reference}}}\n",
+        + _pdfpages_koerper(source_pdf, pdf_reference),
         encoding="utf-8",
     )
 
@@ -225,6 +257,10 @@ def import_docx(
         raise FileNotFoundError(source)
 
     slug = slugify(source.stem)
+    # slugify macht aus `ab_` ein `ab-`; Arbeitsblaetter erkennt der Bestand aber
+    # am Praefix `ab_` (material_core.conventions.is_worksheet_path).
+    if source.stem.lower().startswith(("ab_", "ab-")):
+        slug = f"ab_{slug.removeprefix('ab-')}"
     title = source.stem
     qmd_path = output_dir / f"{slug}.qmd"
     if qmd_path.exists() and not overwrite:

@@ -158,7 +158,10 @@ const views = createViewRegistry({
     closeDocument();
     return true;
   },
-  saveActiveView: (id) => {
+  saveActiveView: (id, previousId) => {
+    if (views.replacesWorkspace(id) || views.replacesWorkspace(previousId)) {
+      updateWorkspaceUrl(state.qmdPath);
+    }
     try {
       localStorage.setItem("material-ui:active-view", id);
     } catch {
@@ -206,8 +209,8 @@ const {
   setIndexCollapsed, setFocusMode, setFocusModePersisted, setChatOpen,
   setChatOpenPersisted, applyIndexWidth, bindPreviewControls, bindIndexResizer
 } = createWorkspaceLayout({ elements: stateView(elements, [
-    "chatInput", "indexContent", "indexResizer", "showChat", "toggleFocusMode",
-    "toggleIndex", "workspace"
+    "chatInput", "closeNavigation", "expandIndex", "indexContent", "indexResizer",
+    "showChat", "toggleFocusMode", "toggleIndex", "workspace"
   ]), uiIcon, ensureChatProvidersLoaded: () => ensureChatProvidersLoaded() });
 
 
@@ -366,7 +369,7 @@ const { openGitModal, closeGitModal, refreshGit } = createGitController({
 
 const { openJobsModal, closeJobsModal, refreshJobs } = createJobsController({ state, elements: stateView(elements, ["jobsList", "jobsModal", "jobsStatus", "refreshJobs"]), api, openModal, closeModal, setStatus });
 
-const { openSettingsModal, closeSettingsModal } = createSettingsController({ elements, api, openModal, closeModal, setStatus, restartServer });
+const { openSettingsModal, closeSettingsModal } = createSettingsController({ elements, api, openModal, closeModal, setStatus, restartServer, themeController });
 
 const workspace = createDocumentWorkspace({ search, documentState,
   state: stateView(state, [
@@ -385,8 +388,19 @@ const workspace = createDocumentWorkspace({ search, documentState,
 });
 
 function closeDocument(...args) { return workspace.closeDocument(...args); }
-function selectDocument(...args) { return workspace.selectDocument(...args); }
-function loadDocument(...args) { return workspace.loadDocument(...args); }
+async function showDocumentWorkspace() {
+  if (views.replacesWorkspace(state.navigationView)) {
+    await views.switchTo("folder", { skipGuard: true });
+  }
+}
+async function selectDocument(path, options) {
+  await showDocumentWorkspace();
+  return workspace.selectDocument(path, options);
+}
+async function loadDocument(...args) {
+  await showDocumentWorkspace();
+  return workspace.loadDocument(...args);
+}
 function showPdf(...args) { return workspace.showPdf(...args); }
 
 const unitsView = registerUnitsView({ views, api, selectDocument,
@@ -508,9 +522,13 @@ function tabLabel(path) {
 
 function updateDocumentUrl(path) {
   document.title = path ? `${tabLabel(path)} – Material UI` : "Material UI";
+  updateWorkspaceUrl(path, { clearImport: true });
+}
+
+function updateWorkspaceUrl(path, { clearImport = false } = {}) {
   const url = new URL(window.location.href);
-  url.searchParams.delete("import");
-  if (path) url.searchParams.set("path", path);
+  if (clearImport) url.searchParams.delete("import");
+  if (path && !views.replacesWorkspace(state.navigationView)) url.searchParams.set("path", path);
   else url.searchParams.delete("path");
   window.history.replaceState(null, "", url);
 }
@@ -586,14 +604,22 @@ function bindEvents() {
   }
   bindIndexResizer();
   bindPreviewControls();
-  elements.toggleIndex.addEventListener("click", () => {
-    const collapsed = !elements.workspace.classList.contains("index-collapsed");
+  const setIndexCollapsedPersisted = (collapsed) => {
     setIndexCollapsed(collapsed);
     try {
       localStorage.setItem("material-ui:index-collapsed", String(collapsed));
     } catch {
       return;
     }
+  };
+  const toggleIndexCollapsed = () => setIndexCollapsedPersisted(!elements.workspace.classList.contains("index-collapsed"));
+  elements.toggleIndex.addEventListener("click", toggleIndexCollapsed);
+  elements.expandIndex.addEventListener("click", () => setIndexCollapsedPersisted(false));
+  // In der eingeklappten Leiste bleibt die Rail bedienbar: ein Klick auf eine
+  // Ansicht klappt den Index auf und zeigt sie, statt ins Leere zu laufen.
+  elements.viewRail.addEventListener("click", (event) => {
+    if (!event.target.closest(".index-rail-button") || event.target.closest("#expandIndex")) return;
+    if (elements.workspace.classList.contains("index-collapsed")) setIndexCollapsedPersisted(false);
   });
   elements.toggleFocusMode.addEventListener("click", () => {
     setFocusModePersisted(!elements.workspace.classList.contains("focus-mode"));
@@ -985,6 +1011,11 @@ function bindEvents() {
       event.preventDefault();
       focusSearch();
     }
+    // Seitenleiste ein-/ausblenden wie in Editoren ueblich.
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
+      event.preventDefault();
+      toggleIndexCollapsed();
+    }
   });
   document.addEventListener("click", (event) => {
     if (!event.target.closest(".document-picker")) closePicker();
@@ -1182,7 +1213,7 @@ async function loadQmds() {
   const last = lastPath && state.qmds.find((entry) => entry.path === lastPath);
   const first = last || state.qmds.find((entry) => entry.path.includes("/arbeitsblaetter/")) || state.qmds[0];
   if (first) {
-    await selectDocument(first.path);
+    await workspace.selectDocument(first.path);
   }
 }
 

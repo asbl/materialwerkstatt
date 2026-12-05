@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import tarfile
 import tempfile
 import threading
@@ -2692,6 +2693,147 @@ pythonRunner: skulpt
         self.assertEqual(fixed_code["minorVersion"], 110)
         self.assertEqual(fixed_python["minorVersion"], 116)
         self.assertEqual(fixed_python["preloadedDependencies"][0]["minorVersion"], 110)
+
+    # Minified expressions of the broken build; ``this``/``e`` as emitted upstream.
+    _BROKEN_SORT_SCRIPT = (
+        'a=e.isSortQuestion()?e.currentSortOrder.join("[,]"):x;'
+        'this.isSortQuestion()&&this.answerGiven&&(e.sortOrder=this.currentSortOrder);'
+    )
+    _FIXED_SORT_SCRIPT = (
+        'a=e.isSortQuestion()?e.sortItemsMode.currentSortOrder.join("[,]"):x;'
+        'this.isSortQuestion()&&this.answerGiven&&(e.sortOrder=this.sortItemsMode.currentSortOrder);'
+    )
+
+    def _sort_fix_manager(self):
+        from course_sync.classes import H5PLibraryManager
+
+        runtime_dir = self.root / ".h5p-runtime"
+        return H5PLibraryManager(
+            workspace_lock=threading.RLock(),
+            runtime_dir=runtime_dir,
+            runtime_content_dir=runtime_dir / "content",
+            runtime_libraries_dir=runtime_dir / "libraries",
+            runtime_downloads_dir=runtime_dir / "downloads",
+            shared_libraries_dir=self.root / "ressourcen" / "libraries",
+            courses_dir=self.root / "kurse",
+            release_repo="repo",
+            release_tag="tag",
+            asset_prefixes={},
+            custom_short_names={},
+            ensure_directory=lambda path: path.mkdir(parents=True, exist_ok=True),
+            read_json=lambda path: json.loads(path.read_text(encoding="utf-8")),
+            read_json_or_default=lambda path, default: default if not path.exists() else json.loads(path.read_text(encoding="utf-8")),
+            write_json=lambda path, payload: path.write_text(json.dumps(payload), encoding="utf-8"),
+            fetch_json=lambda url: {},
+            download_file=lambda url, destination: None,
+        )
+
+    def _write_code_question_library(self, root: Path, source: str, patch_version: int = 0) -> Path:
+        library_dir = root / "H5P.CodeQuestion-6.141"
+        (library_dir / "dist").mkdir(parents=True)
+        (library_dir / "dist" / "h5p-content-code-question.js").write_text(source, encoding="utf-8")
+        (library_dir / "library.json").write_text(
+            json.dumps({"machineName": "H5P.CodeQuestion", "majorVersion": 6, "minorVersion": 141, "patchVersion": patch_version}),
+            encoding="utf-8",
+        )
+        return library_dir
+
+    def _assert_code_question_library(self, library_dir: Path, source: str, patch_version: int) -> None:
+        script = library_dir / "dist" / "h5p-content-code-question.js"
+        metadata = json.loads((library_dir / "library.json").read_text(encoding="utf-8"))
+        self.assertEqual(script.read_text(encoding="utf-8"), source)
+        self.assertEqual((metadata["minorVersion"], metadata["patchVersion"]), (141, patch_version))
+
+    def test_code_question_sort_runtime_fix_patches_shared_and_runtime_libraries(self) -> None:
+        library_dirs = [
+            self._write_code_question_library(root, self._BROKEN_SORT_SCRIPT)
+            for root in (self.root / "ressourcen" / "libraries", self.root / ".h5p-runtime" / "libraries")
+        ]
+        manager = self._sort_fix_manager()
+
+        manager.ensure_code_question_sort_runtime_fix()
+        manager.ensure_code_question_sort_runtime_fix()
+
+        for library_dir in library_dirs:
+            self._assert_code_question_library(library_dir, self._FIXED_SORT_SCRIPT, 1)
+
+    def test_code_question_sort_runtime_fix_upgrades_copies_patched_without_version_bump(self) -> None:
+        library_dir = self._write_code_question_library(
+            self.root / ".h5p-runtime" / "libraries",
+            self._BROKEN_SORT_SCRIPT.replace("e.currentSortOrder.join", "e.sortItemsMode.currentSortOrder.join"),
+        )
+
+        self._sort_fix_manager().ensure_code_question_sort_runtime_fix()
+
+        self._assert_code_question_library(library_dir, self._FIXED_SORT_SCRIPT, 1)
+
+    def test_code_question_sort_runtime_fix_leaves_unknown_builds_untouched(self) -> None:
+        library_dir = self._write_code_question_library(self.root / ".h5p-runtime" / "libraries", "newer build")
+
+        self._sort_fix_manager().ensure_code_question_sort_runtime_fix()
+
+        self._assert_code_question_library(library_dir, "newer build", 0)
+
+    def test_code_question_sort_runtime_fix_skips_releases_fixed_at_the_source(self) -> None:
+        library_dir = self._write_code_question_library(self.root / ".h5p-runtime" / "libraries", self._FIXED_SORT_SCRIPT)
+        library_json_path = library_dir / "library.json"
+        metadata = json.loads(library_json_path.read_text(encoding="utf-8"))
+        library_json_path.write_text(json.dumps({**metadata, "minorVersion": 145}), encoding="utf-8")
+
+        self._sort_fix_manager().ensure_code_question_sort_runtime_fix()
+
+        self.assertEqual(json.loads(library_json_path.read_text(encoding="utf-8"))["patchVersion"], 0)
+
+    def test_library_updates_apply_code_question_sort_fix(self) -> None:
+        for update in ("local_export", "github"):
+            with self.subTest(update=update):
+                runtime_dir = self.root / ".h5p-runtime"
+                for directory in (runtime_dir, self.root / "ressourcen"):
+                    shutil.rmtree(directory, ignore_errors=True)
+                export_dir = self.root / "export"
+                (runtime_dir / "downloads").mkdir(parents=True)
+                export_dir.mkdir(exist_ok=True)
+                archive_path = export_dir / "H5P.CodeQuestion-6.141_1.h5p"
+                with ZipFile(archive_path, "w") as archive:
+                    root = "H5P.CodeQuestion-6.141"
+                    archive.writestr(
+                        f"{root}/library.json",
+                        json.dumps({"machineName": "H5P.CodeQuestion", "majorVersion": 6, "minorVersion": 141, "patchVersion": 0}),
+                    )
+                    archive.writestr(f"{root}/dist/h5p-content-code-question.js", self._BROKEN_SORT_SCRIPT)
+                manager = self._sort_fix_manager()
+                manager._asset_prefixes = {"H5P.CodeQuestion": "H5P.CodeQuestion-6.141_"}
+
+                if update == "local_export":
+                    manager.update_custom_libraries_from_local_export(export_dir)
+                else:
+                    shutil.copy2(archive_path, runtime_dir / "downloads" / archive_path.name)
+                    manager._fetch_json = lambda url: {
+                        "assets": [{"name": archive_path.name, "browser_download_url": "unused"}]
+                    }
+                    manager.update_custom_libraries_from_github()
+
+                for libraries in (runtime_dir / "libraries", self.root / "ressourcen" / "libraries"):
+                    self._assert_code_question_library(libraries / "H5P.CodeQuestion-6.141", self._FIXED_SORT_SCRIPT, 1)
+
+    def test_runtime_setup_applies_code_question_sort_fix(self) -> None:
+        runtime_dir = self.root / ".h5p-runtime"
+        library_dir = self._write_code_question_library(runtime_dir / "libraries", self._BROKEN_SORT_SCRIPT)
+        for name in ("H5P.Question-1.5", "H5PEditor.ShowWhen-1.0", "H5PEditor.DateTime-1.0"):
+            (runtime_dir / "libraries" / name).mkdir()
+        (runtime_dir / ".core-ready").write_text("ok\n", encoding="utf-8")
+
+        self._sort_fix_manager().ensure_h5p_runtime_libraries()
+
+        self._assert_code_question_library(library_dir, self._FIXED_SORT_SCRIPT, 1)
+
+    def test_seeding_a_shared_code_question_library_applies_sort_fix(self) -> None:
+        self._write_code_question_library(self.root / "ressourcen" / "libraries", self._BROKEN_SORT_SCRIPT)
+        (self.root / ".h5p-runtime" / "libraries").mkdir(parents=True)
+
+        library_dir = self._sort_fix_manager().find_library_dir("H5P.CodeQuestion", 6, 141)
+
+        self._assert_code_question_library(library_dir, self._FIXED_SORT_SCRIPT, 1)
 
     def test_update_custom_libraries_from_github_downloads_latest_release_to_shared_and_runtime(self) -> None:
         from course_sync.classes import H5PLibraryManager

@@ -103,8 +103,12 @@ Teilfelder). Jedes Teilfeld wird in einer eigenen Farbe umrandet (rot, blau, gr�
 gelb wie im 400er-Feld); mit `produkt=ja` steht das Produkt des Teilfelds in seiner
 Mitte, in der Farbe des Teilfelds. `seiten` und `teilung` schneiden die Zeichenfläche
 wie `zuschnitt=eng` zu.
+`rand=keine` entfernt den Strich der Teilfeld-Rahmen; die hellen Teilflächen bleiben.
+`decke=ja` setzt in jedes Teilfeld ein großes, randloses Schreibfeld über die Punkte,
+leicht durchsichtig, sodass diese darunter noch ansatzweise erkennbar sind.
 `gesucht=ja` (braucht `seiten=ja`) ersetzt die Spaltenzahlen oben durch ein `?`, damit bei
 Divisionsaufgaben erkennbar ist, welcher Teil berechnet wird; Zeilenzahl und Produkte bleiben stehen.
+`gesucht=feld` setzt dort stattdessen ein leeres Schreibfeld, in das die Spaltenzahl eingetragen wird.
 Beispiel: `[Modell punktefeld | zeilen=6 | spalten=14 | teilung=10 | produkt=ja | seiten=ja | bildbreite=60mm]`
 zeigt 6 · 10 = 60 und 6 · 4 = 24 als zwei Teilfelder.
 

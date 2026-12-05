@@ -20,6 +20,8 @@
 #newDocModal #createNewDoc {
   background: var(--accent); color: var(--accent-contrast); border-color: var(--accent);
 }
+/* Nur in der Schublade sichtbar: eigenes Schliessen statt Einklappen. */
+.drawer-only { display: none; }
 #workspaceNavigation { display: none; }
 .workspace[data-view="edit"]:not(.kurs-mode),
 .workspace[data-view="preview"]:not(.kurs-mode) {
@@ -60,6 +62,9 @@
   .workspace .editor-pane, .workspace .preview-pane { min-height: 0; }
   .workspace .index-content { max-height: none; }
   .workspace .index-resizer { display: none; }
+  /* In der Schublade ist Einklappen sinnlos: sie schliesst sich ueber den eigenen Knopf. */
+  .workspace .index-header #toggleIndex { display: none; }
+  .workspace .index-header .drawer-only { display: inline-flex; }
   .workspace.chat-open .chat-dock { position: absolute; inset: 10px 10px 10px auto; width: min(380px, calc(100% - 20px)); z-index: 9; background: var(--panel); }
 }
 

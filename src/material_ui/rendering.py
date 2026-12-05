@@ -208,7 +208,7 @@ class RenderService:
             slide_warning = None
             if render_content(self.documents.read(source)["text"], source) == render_content(snapshot["text"], source) and template_slide_design(snapshot["text"])[0]:
                 try:
-                    deck, _ = self.slides.rebuild(source)
+                    deck, _, slide_warning = self.slides.rebuild(source)
                 except (ValueError, DeckDependencyError) as error:
                     from material_core.metadata import template_value
 

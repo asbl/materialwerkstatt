@@ -52,8 +52,17 @@ def _parse_scene(value) -> dict:
         parsed = json.loads(value)
     except json.JSONDecodeError as error:
         raise InvalidInput("Szene ist kein gueltiges JSON.") from error
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("elements"), list):
+    elements = parsed.get("elements") if isinstance(parsed, dict) else None
+    if not isinstance(elements, list):
         raise InvalidInput("Ungueltige Excalidraw-Szene.")
+    # Die Present-App prueft beim Laden dieselbe Form; eine Szene, die sie nicht
+    # oeffnen koennte, darf gar nicht erst in die Deck-Datei gelangen.
+    if any(not isinstance(element, dict) or not isinstance(element.get("id"), str)
+           or not isinstance(element.get("type"), str) for element in elements):
+        raise InvalidInput("Ungueltige Excalidraw-Szene: Elemente ohne id oder type.")
+    files = parsed.get("files")
+    if files is not None and not isinstance(files, dict):
+        raise InvalidInput("Ungueltige Excalidraw-Szene: files muss ein Objekt sein.")
     return parsed
 
 
@@ -87,7 +96,10 @@ def register_deck_routes(app: Flask, runtime) -> None:
     def deck_revision():
         """Leichter Revisionsabgleich fuer die Present-App (externe Aenderungen)."""
         source = _deck_path(config, required_arg("path"))
-        return jsonify({"revision": _revision(source), "mtime": source.stat().st_mtime})
+        # Unter dem Deck-Lock: sonst kann die Datei zwischen Pruefung und
+        # Hashing ausgetauscht werden und die Antwort faellt mit 500 aus.
+        with deck_lock(source):
+            return jsonify({"revision": _revision(source), "mtime": source.stat().st_mtime})
 
     @app.post("/api/deck/save")
     @locked_deck_request
@@ -140,12 +152,14 @@ def register_deck_routes(app: Flask, runtime) -> None:
     def deck_history():
         """Versionen der .excalidraw-Datei aus .material-history auflisten."""
         source = _deck_path(config, required_arg("path"))
-        return jsonify({"versions": runtime.documents.history(source)})
+        with deck_lock(source):
+            return jsonify({"versions": runtime.documents.history(source)})
 
     @app.get("/api/deck/history/<identifier>")
     def deck_history_snapshot(identifier):
         source = _deck_path(config, required_arg("path"))
-        return jsonify(runtime.documents.history_snapshot(source, identifier))
+        with deck_lock(source):
+            return jsonify(runtime.documents.history_snapshot(source, identifier))
 
     @app.get("/api/deck/annotations")
     @locked_deck_request
@@ -222,7 +236,7 @@ def register_deck_routes(app: Flask, runtime) -> None:
     def present_index():
         if not _present_built():
             raise ServiceUnavailable(
-                "Present-App ist noch nicht gebaut. Einmalig `inv deck-present` ausfuehren."
+                "Präsentationsansicht fehlt. Bitte `inv deck-present-build` ausführen."
             )
         html = (PRESENT_DIST / "index.html").read_text(encoding="utf-8")
         token = json.dumps(app.config["MATERIAL_CSRF_TOKEN"])
@@ -243,6 +257,6 @@ def register_deck_routes(app: Flask, runtime) -> None:
     def present_asset(filename):
         if not _present_built():
             raise ServiceUnavailable(
-                "Present-App ist noch nicht gebaut. Einmalig `inv deck-present` ausfuehren."
+                "Präsentationsansicht fehlt. Bitte `inv deck-present-build` ausführen."
             )
         return send_from_directory(PRESENT_DIST, filename)

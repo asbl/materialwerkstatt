@@ -1,0 +1,18 @@
+{
+  "id": "online",
+  "name": "Online-Material: Veröffentlichung auf material.it-teaching.de",
+  "version": "0.1.0",
+  "minAppApi": 3,
+  "capabilities": ["repo-read", "state-write", "network-outbound"],
+  "pythonEntry": "register",
+  "jsEntry": "assets/plugin.js",
+  "styles": ["assets/online-material.css"],
+  "systemRequirements": [
+    {
+      "key": "rsync",
+      "binaries": ["rsync"],
+      "purpose": "Publish nach build/online/<klasse>/ auf den Server (nur bei dry_run:false)",
+      "packages": {"apt": ["rsync"], "dnf": ["rsync"], "pacman": ["rsync"], "zypper": ["rsync"]}
+    }
+  ]
+}

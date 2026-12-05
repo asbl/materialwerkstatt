@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from subprocess import CompletedProcess
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -62,11 +63,16 @@ def test_plugin_loads_and_depends_on_calendar(app):
 def test_settings_routes_defaults_and_validation(app):
     client = app.test_client()
     masked = client.get("/api/plugins/erinnerungen/settings").get_json()
-    assert masked == {"desktopReminders": True, "reminderMinutes": 15}
-    ok = client.post("/api/plugins/erinnerungen/settings", json={"desktopReminders": False, "reminderMinutes": 30})
+    assert masked == {"desktopReminders": True, "notifyWhenOpen": False, "reminderMinutes": 15}
+    settings = {"desktopReminders": False, "notifyWhenOpen": True, "reminderMinutes": 30}
+    ok = client.post("/api/plugins/erinnerungen/settings", json=settings)
     assert ok.status_code == 200
-    assert ok.get_json() == {"desktopReminders": False, "reminderMinutes": 30}
-    for bad in ({"desktopReminders": "an"}, {"reminderMinutes": 0}, {"reminderMinutes": 121},
+    assert ok.get_json() == settings
+    assert client.post("/api/plugins/erinnerungen/settings", json={
+        "desktopReminders": False, "reminderMinutes": 30,
+    }).get_json() == settings
+    for bad in ({"desktopReminders": "an"}, {"notifyWhenOpen": 1},
+                {"reminderMinutes": 0}, {"reminderMinutes": 121},
                 {"reminderMinutes": 15.5}, {"reminderMinutes": True}, "keine-angabe"):
         assert client.post("/api/plugins/erinnerungen/settings", json=bad).status_code == 400
 
@@ -93,32 +99,85 @@ def test_due_reminders_selects_window_events_and_today_tasks():
          "lesson": {"title": "3. Stunde MA", "start": "2026-11-21T10:00:00+01:00"}},
     ]
     items = due_reminders(events, tasks, now=now, window_minutes=15, today=now.date())
+    assert items[0]["key"].startswith("event:")
     keys = {item["key"] for item in items}
     assert "event:a@2026-11-21T09:10:00+01:00" in keys
-    assert "task:1" in keys and "task:3" in keys and "task:4" in keys
-    assert not keys & {"event:b@2026-11-21T12:00:00+01:00", "event:c@2026-11-20T09:10:00+01:00", "task:2"}
+    assert not keys & {"event:b@2026-11-21T12:00:00+01:00", "event:c@2026-11-20T09:10:00+01:00"}
     assert all(not key.startswith(("event:d", "event:e", "event:f", "event:g")) for key in keys)
     bodies = {item["key"]: item["body"] for item in items}
-    assert bodies["task:1"] == "Heute fällig"
-    assert bodies["task:3"] == "Heute eingeplant"
-    assert bodies["task:4"] == "Heute eingeplant · fällig am 2026-11-25 · 3. Stunde MA"
     assert bodies["event:a@2026-11-21T09:10:00+01:00"] == "09:10 Uhr"
+    # Fällige und eingeplante TODOs kommen zusammen als eine Meldung, nicht einzeln.
+    summaries = [item for item in items if item["key"].startswith("tasks:2026-11-21:")]
+    assert len(summaries) == 1
+    assert summaries[0]["title"] == "3 Aufgaben heute"
+    assert summaries[0]["body"] == (
+        "1 fällig, 2 eingeplant · Heft kontrollieren, Heute eingeplant, Popup bearbeiten"
+    )
+
+
+def test_due_tasks_bundle_into_one_notification(repo):
+    from material_ui.plugins.storage import PluginStorage
+    from material_ui_plugins.erinnerungen.reminders import ReminderNotifier, due_reminders
+
+    zone = ZoneInfo("Europe/Berlin")
+    now = datetime(2026, 11, 21, 9, 0, tzinfo=zone)
+    today = now.date()
+    tasks = [{"id": str(i), "title": f"Aufgabe {i}", "startDate": today.isoformat()} for i in range(24)]
+    items = due_reminders([], tasks, now=now, today=today)
+    assert len(items) == 1
+    assert items[0]["title"] == "24 Aufgaben heute"
+    assert items[0]["body"].startswith("24 fällig · ")
+    assert items[0]["body"].endswith(" … +19 weitere")
+
+    storage = PluginStorage(repo / ".material-ui" / "plugins" / "erinnerungen")
+    sent = []
+    notifier = ReminderNotifier(storage, notify=lambda title, body: sent.append((title, body)) or True)
+    assert len(notifier.tick(items, today=today)) == 1
+    assert notifier.tick(items, today=today) == []
+    assert sent == [("24 Aufgaben heute", items[0]["body"])]
+
+    # Eine spaeter hinzugekommene Aufgabe loest eine weitere Sammelmeldung aus.
+    changed = due_reminders([], tasks + [
+        {"id": "24", "title": "Aufgabe 24", "startDate": today.isoformat()},
+    ], now=now, today=today)
+    assert len(changed) == 1 and changed[0]["key"] != items[0]["key"]
+    assert len(notifier.tick(changed, today=today)) == 1
+    assert len(sent) == 2
 
 
 def test_default_notify_uses_app_name_icon_and_argument_separator(monkeypatch):
     from material_ui_plugins.erinnerungen import reminders
 
     calls = []
+
+    def run(args, **kwargs):
+        calls.append((args, kwargs))
+        return CompletedProcess(args, 0, stdout=b"42\n")
+
     monkeypatch.setattr(reminders.shutil, "which", lambda name: "/usr/bin/notify-send")
-    monkeypatch.setattr(reminders.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(reminders.subprocess, "run", run)
     assert reminders.default_notify("Elternabend", "18:00 Uhr · Aula") is True
     args, kwargs = calls[0]
     assert args[0] == "/usr/bin/notify-send"
+    assert "--print-id" in args
     assert "--app-name=Material-UI" in args
     assert "--icon=appointment-soon" in args
     assert args[-3:] == ["--", "Elternabend", "18:00 Uhr · Aula"]
-    assert kwargs["timeout"] == 5 and kwargs["check"] is False
-    # Ohne notify-send nur Log, kein Fehler.
+    assert kwargs["timeout"] == 5 and kwargs["check"] is True
+    assert kwargs["stdout"] == reminders.subprocess.PIPE
+
+    for stdout in (b"", b"0\n", b"unbekannt\n"):
+        monkeypatch.setattr(
+            reminders.subprocess, "run",
+            lambda args, **kwargs: CompletedProcess(args, 0, stdout=stdout),
+        )
+        assert reminders.default_notify("x", "y") is False
+
+    def fail(args, **kwargs):
+        raise reminders.subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(reminders.subprocess, "run", fail)
+    assert reminders.default_notify("x", "y") is False
     monkeypatch.setattr(reminders.shutil, "which", lambda name: None)
     assert reminders.default_notify("x", "y") is False
 
@@ -129,7 +188,12 @@ def test_reminder_notifier_dedups_per_day(repo):
 
     storage = PluginStorage(repo / ".material-ui" / "plugins" / "erinnerungen")
     sent = []
-    notifier = ReminderNotifier(storage, notify=lambda title, body: sent.append((title, body)))
+
+    def notify(title, body):
+        sent.append((title, body))
+        return True
+
+    notifier = ReminderNotifier(storage, notify=notify)
     items = [{"key": "k1", "title": "A", "body": "b", "start": ""}]
     assert len(notifier.tick(items, today=date(2026, 11, 21))) == 1
     assert notifier.tick(items, today=date(2026, 11, 21)) == []  # gleicher Tag: Dedup
@@ -140,6 +204,104 @@ def test_reminder_notifier_dedups_per_day(repo):
     assert data == {"2026-11-21": ["k1"], "2026-11-22": ["k1"]}
     # Keys koennen Termintitel enthalten -> Datei liegt schreibgeschuetzt (0600).
     assert oct(storage.path("reminders.json").stat().st_mode & 0o777) == "0o600"
+
+
+def test_reminder_notifier_retries_failed_delivery_after_pause(repo, monkeypatch):
+    from material_ui_plugins.erinnerungen import reminders
+    from material_ui.plugins.storage import PluginStorage
+
+    storage = PluginStorage(repo / ".material-ui" / "plugins" / "erinnerungen")
+    clock = 100.0
+    monkeypatch.setattr(reminders, "monotonic", lambda: clock)
+    results = iter([True, False, True, True])
+    notifier = reminders.ReminderNotifier(storage, notify=lambda *_: next(results))
+    today = date(2026, 11, 21)
+    delivered, retry, later = {"key": "delivered"}, {"key": "retry"}, {"key": "later"}
+    items = [delivered, retry, later]
+
+    assert notifier.tick(items, today=today) == [delivered]
+    assert notifier.sent_on(today) == ["delivered"]
+    clock += 30
+    assert notifier.waiting_to_retry()
+    assert notifier.tick(items, today=today) == []
+    clock += 30
+    assert not notifier.waiting_to_retry()
+    assert notifier.tick(items, today=today) == [retry, later]
+    assert notifier.sent_on(today) == ["delivered", "later", "retry"]
+    assert notifier.tick(items, today=today) == []
+
+
+def test_reminder_notifier_retries_storage_without_sending_again(repo, monkeypatch):
+    from unittest.mock import Mock
+
+    from material_ui_plugins.erinnerungen.reminders import ReminderNotifier
+    from material_ui.plugins.storage import PluginStorage
+
+    storage = PluginStorage(repo / ".material-ui" / "plugins" / "erinnerungen")
+    notify = Mock(return_value=True)
+    notifier = ReminderNotifier(storage, notify=notify)
+    item = {"key": "key", "title": "Termin", "start": "2026-11-22T00:05:00+01:00"}
+    today = date(2026, 11, 21)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "write_json", Mock(side_effect=OSError("Schreibfehler")))
+        assert notifier.tick([item], today=today) == [item]
+        assert notifier.sent_on(today) == ["key"]
+        assert notifier.tick([item], today=today) == []
+        assert not storage.shared_path("reminders.json").exists()
+
+    tomorrow = today + timedelta(days=1)
+    assert notifier.tick([], today=tomorrow) == []
+    assert storage.read_json(storage.shared_path("reminders.json")) == {today.isoformat(): ["key"]}
+    assert ReminderNotifier(storage, notify=notify).tick([item], today=tomorrow) == []
+    notify.assert_called_once_with("Termin", "")
+
+
+def test_test_notification_route_reports_delivery_without_recording_reminder(app, monkeypatch):
+    from material_ui_plugins import erinnerungen
+
+    client = app.test_client()
+    url = "/api/plugins/erinnerungen/test"
+    monkeypatch.setattr(erinnerungen, "default_notify", lambda *_: False)
+    assert client.post(url).status_code == 503
+    monkeypatch.setattr(erinnerungen, "default_notify", lambda *_: True)
+    assert client.post(url).get_json() == {"ok": True}
+    assert client.get("/api/plugins/erinnerungen/status").get_json() == {
+        "sentToday": [], "deliveryState": "active",
+    }
+
+
+def test_delivery_status_reports_window_setting_and_pause(app, monkeypatch):
+    client = app.test_client()
+    service = _reminder_service(app)
+    url = "/api/plugins/erinnerungen/status"
+    monkeypatch.setattr(service.ctx.windows, "live_count", lambda: 1)
+    assert client.get(url).get_json()["deliveryState"] == "window_open"
+
+    client.post("/api/plugins/erinnerungen/settings", json={"notifyWhenOpen": True})
+    assert client.get(url).get_json()["deliveryState"] == "active"
+    monkeypatch.setattr(service.notifier, "waiting_to_retry", lambda: True)
+    assert client.get(url).get_json()["deliveryState"] == "retry_wait"
+    client.post("/api/plugins/erinnerungen/settings", json={"desktopReminders": False})
+    assert client.get(url).get_json()["deliveryState"] == "disabled"
+
+
+def test_tick_finds_next_days_appointment_and_sends_only_once(app, monkeypatch):
+    from unittest.mock import Mock
+
+    service = _reminder_service(app)
+    notify = Mock(return_value=True)
+    monkeypatch.setattr(service.notifier, "_notify", notify)
+    now = datetime(2026, 11, 21, 23, 55, tzinfo=ZoneInfo("Europe/Berlin"))
+    created = app.test_client().post("/api/plugins/kalender/events", json={
+        "title": "Mitternachtstermin", "date": "2026-11-22", "time": "00:05", "endTime": "00:30",
+    })
+    assert created.status_code == 201
+
+    service.replace_settings({"notifyWhenOpen": True})
+    assert [item["title"] for item in service.tick(ui_open=True, now=now)] == ["Mitternachtstermin"]
+    assert service.tick(ui_open=True, now=now + timedelta(minutes=6)) == []
+    notify.assert_called_once_with("Mitternachtstermin", "00:05 Uhr")
 
 
 def test_calendar_interface_reads_events_tasks_and_timezone(app):
@@ -167,7 +329,12 @@ def test_tick_only_when_ui_closed_and_reads_calendar_via_interface(app, monkeypa
     kalender = _kalender_service(app)
     service = _reminder_service(app)
     sent = []
-    monkeypatch.setattr(service.notifier, "_notify", lambda title, body: sent.append(title))
+
+    def notify(title, body):
+        sent.append(title)
+        return True
+
+    monkeypatch.setattr(service.notifier, "_notify", notify)
     zone = ZoneInfo("Europe/Berlin")
     now = datetime(2026, 11, 21, 9, 0, tzinfo=zone)
     day = now.date().isoformat()
@@ -182,11 +349,11 @@ def test_tick_only_when_ui_closed_and_reads_calendar_via_interface(app, monkeypa
     ])
     # UI offen -> keine Erinnerung.
     assert service.tick(ui_open=True, now=now) == [] and sent == []
-    # UI geschlossen -> Termin und TODO ueber das @calendar-Interface erinnert, danach Dedup.
+    # UI geschlossen -> Termin einzeln und TODOs als Sammelmeldung, danach Dedup.
     first = service.tick(ui_open=False, now=now)
-    assert {item["title"] for item in first} == {"Elternabend", "Hefte einsammeln"}
+    assert {item["title"] for item in first} == {"Elternabend", "1 Aufgabe heute"}
     assert service.tick(ui_open=False, now=now) == []
-    assert sorted(sent) == ["Elternabend", "Hefte einsammeln"]
+    assert sorted(sent) == ["1 Aufgabe heute", "Elternabend"]
     assert client.get("/api/plugins/erinnerungen/status").get_json()["sentToday"] == []  # anderer Tag (heute)
     # Deaktiviert -> keine Erinnerung an einem frischen Tag.
     service.replace_settings({"desktopReminders": False, "reminderMinutes": 15})

@@ -9,6 +9,8 @@ React-Komponente `@excalidraw/excalidraw`; der Build erfolgt mit Vite.
 - Über die Material-UI: `.excalidraw`-Datei in der Ordnerliste suchen und die
   Play-Schaltfläche klicken. Die App lädt das Deck automatisch und speichert
   Änderungen auf „Speichern“ direkt in die Repository-Datei zurück.
+  Der Build gehört zur Installation. `inv deck-present-build` baut die App
+  bei Bedarf separat neu.
 - Standalone: `inv deck-present` baut (falls nötig) und liefert die App unter
   `http://127.0.0.1:4180/` aus. Das Deck wird über „Öffnen“ oder Drag-and-Drop
   geladen; „Speichern“ lädt die bearbeitete Szene als Datei herunter.
@@ -123,7 +125,10 @@ die aktuelle Folie und eine schlanke Steuerleiste sind sichtbar.
   Das Icon benötigt die Clipboard-Berechtigung des Browsers und einen sicheren
   Kontext (HTTPS oder localhost); Tastatur-Einfügen funktioniert auch ohne
   die programmgesteuerte Clipboard-API. Bilder werden auf der aktuellen Folie
-  zentriert und mit der Szene bzw. den Anmerkungen gespeichert.
+  zentriert und mit der Szene bzw. den Anmerkungen gespeichert. Fehlt der
+  Bildtyp in der Zwischenablage, erkennt die App das Format an den ersten
+  Bytes. Liegt dort nur eine Datei statt eines Bildes (etwa im Dateimanager
+  kopiert), weist ein Hinweis auf Screenshot oder Drag-and-Drop hin.
 - **Formen** öffnet ein Dropup für Rechteck, Ellipse, Raute, Linie und Pfeil.
   Bei Linien und Pfeilen hält **Weiterzeichnen** das Werkzeug für mehrere
   Striche aktiv (standardmäßig eingeschaltet). Zum Beenden Auswahl oder Esc wählen.

@@ -13,14 +13,42 @@ from io import BytesIO
 import pymupdf
 from flask import jsonify, request, send_file
 
-from material_core.filesystem import atomic_write_text
+from material_core.filesystem import atomic_write_bytes, atomic_write_text
+from material_ui.assets import sanitize_stem, unique_name
 from material_ui.errors import InvalidInput
 from material_ui.http import required_arg
 from material_ui.slides import deck_lock
+from material_ui.worksheet_notes import ensure_worksheet_note
 from material_ui.worksheet_tasks import detect_tasks
 
 
 CANVAS_PART_BYTES = 16 * 1024 * 1024
+MAX_MARKDOWN_CROPS = 20
+MAX_MARKDOWN_ASSET_BYTES = 24 * 1024 * 1024
+
+
+def valid_crop(value):
+    """Rechteck auf die ganze Seite in Anteilen (0..1), wie es der Besprechungsdialog sendet."""
+    return (isinstance(value, list) and len(value) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value)
+            and 0 <= value[0] < value[2] <= 1 and 0 <= value[1] < value[3] <= 1)
+
+
+def crop_png(pdf, index, crop):
+    """Gerenderter PNG-Ausschnitt einer PDF-Seite; zu kleine Schnipsel sind ungültig."""
+    page = pdf[index]
+    rect = page.rect
+    clip = pymupdf.Rect(rect.x0 + crop[0] * rect.width, rect.y0 + crop[1] * rect.height,
+                        rect.x0 + crop[2] * rect.width, rect.y0 + crop[3] * rect.height)
+    if clip.width < 1 or clip.height < 1:
+        raise InvalidInput('Der Ausschnitt ist zu klein.')
+    scale = min(2.5, 2400 / max(clip.width, clip.height))
+    pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip, alpha=False)
+    png = pixmap.tobytes('png')
+    while len(png) > 4 * 1024 * 1024:
+        pixmap.shrink(1)
+        png = pixmap.tobytes('png')
+    return png, pixmap.width, pixmap.height
 
 
 def discussion_background(frame):
@@ -172,25 +200,12 @@ def register_worksheet_routes(app, runtime):
             if data.get('pdfRevision') != revision:
                 raise InvalidInput('Das PDF wurde geändert. Bitte die Seitenvorschau erneut öffnen.')
             crop = data.get('crop', [0, 0, 1, 1])
-            if (not isinstance(crop, list) or len(crop) != 4
-                    or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in crop)
-                    or not (0 <= crop[0] < crop[2] <= 1 and 0 <= crop[1] < crop[3] <= 1)):
+            if not valid_crop(crop):
                 raise InvalidInput('Ungültiger Ausschnitt.')
-            page = pdf[index]
-            rect = page.rect
-            clip = pymupdf.Rect(rect.x0 + crop[0] * rect.width, rect.y0 + crop[1] * rect.height,
-                                rect.x0 + crop[2] * rect.width, rect.y0 + crop[3] * rect.height)
-            if clip.width < 1 or clip.height < 1:
-                raise InvalidInput('Der Ausschnitt ist zu klein.')
-            scale = min(2.5, 2400 / max(clip.width, clip.height))
-            pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip, alpha=False)
-            png = pixmap.tobytes('png')
-            while len(png) > 4 * 1024 * 1024:
-                pixmap.shrink(1)
-                png = pixmap.tobytes('png')
+            png, png_width, png_height = crop_png(pdf, index, crop)
             image = 'data:image/png;base64,' + base64.b64encode(png).decode()
         if request.path.endswith('/fragment'):
-            return jsonify(image=image, width=pixmap.width, height=pixmap.height,
+            return jsonify(image=image, width=png_width, height=png_height,
                            metadata={'worksheetSource': config.relative(origin), 'page': index+1,
                                      'crop': crop, 'pdfRevision': revision})
         with store.lock:
@@ -212,8 +227,8 @@ def register_worksheet_routes(app, runtime):
                 frames = [el for el in scene['elements'] if el['type'] == 'frame' and not el.get('isDeleted')]
                 x = max((el['x'] + el['width'] for el in frames), default=-100) + 100
                 frame_id, file_id = uuid.uuid4().hex, image_id
-                width = min(1000, pixmap.width / 2)
-                height = pixmap.height * width / pixmap.width
+                width = min(1000, png_width / 2)
+                height = png_height * width / png_width
                 now = int(time.time() * 1000)
 
                 def element(kind, **fields):
@@ -236,3 +251,82 @@ def register_worksheet_routes(app, runtime):
                 atomic_write_text(target, json.dumps(scene, ensure_ascii=False))
                 # Existing sidecar annotations stay attached to their frames.
         return jsonify(path=config.relative(target), frame=frame_id, canvasBytes=target.stat().st_size)
+
+    @app.post('/api/worksheet/markdown')
+    def worksheet_markdown():
+        """Sammelt Aufgaben-Ausschnitte einer Seite und fügt sie in ein Markdown ein.
+
+        Ziel ist standardmässig die Notiz des Arbeitsblatts (sie wird angelegt, falls
+        sie fehlt); mit ``target`` lässt sich jedes bestehende Markdown im Projekt
+        wählen. Die Ausschnitte landen als PNG im ``assets/``-Ordner des Ziels und
+        werden dort relativ referenziert.
+        """
+        data = request.get_json()
+        owner = source(data.get('path', ''))
+        origin = source(data.get('source') or data.get('path', ''))
+        pdf, index, revision = open_page(origin, data.get('page', 1))
+        if data.get('pdfRevision') != revision:
+            raise InvalidInput('Das PDF wurde geändert. Bitte die Seitenvorschau erneut öffnen.')
+        crops = data.get('crops')
+        if (not isinstance(crops, list) or not 1 <= len(crops) <= MAX_MARKDOWN_CROPS
+                or not all(valid_crop(crop) for crop in crops)):
+            raise InvalidInput('Ungültige Ausschnitte.')
+        labels = data.get('labels') or []
+        if (not isinstance(labels, list) or len(labels) > len(crops)
+                or not all(isinstance(label, str) for label in labels)):
+            raise InvalidInput('Ungültige Aufgabenbezeichnungen.')
+        # Steuerzeichen und Whitespace-K runs raus: Bezeichnungen landen sonst
+        # ungefiltert (oder mehrzeilig) in Ueberschrift und Alt-Text.
+        labels = [re.sub(r'[\x00-\x1f\x7f\s]+', ' ', label).strip()[:80] or f'Ausschnitt {position + 1}'
+                  for position, label in enumerate(labels)]
+        labels += [f'Ausschnitt {position + 1}' for position in range(len(labels), len(crops))]
+        with pdf:
+            rendered = [crop_png(pdf, index, crop) for crop in crops]
+        if sum(len(png) for png, _, _ in rendered) > MAX_MARKDOWN_ASSET_BYTES:
+            raise InvalidInput(f'Die Ausschnitte sind zusammen zu gross (ueber {MAX_MARKDOWN_ASSET_BYTES // (1024 * 1024)} MiB).')
+        # Erst nach erfolgreicher Prüfung wird das Ziel angelegt bzw. gewählt.
+        if data.get('target'):
+            target = config.safe_visible_path(str(data['target']))
+            if target.suffix.lower() != '.md' or not target.is_file():
+                raise InvalidInput('Markdown-Ziel nicht gefunden.')
+        else:
+            try:
+                title = documents.source_meta(owner)['title']
+            except (KeyError, OSError, ValueError):
+                title = owner.stem.replace('_', ' ').replace('-', ' ')
+            target, created = ensure_worksheet_note(owner, title)
+            if created:
+                documents.invalidate_qmd_cache()
+        assets_dir = target.parent / 'assets'
+        if not assets_dir.resolve().is_relative_to(config.root.resolve()):
+            raise InvalidInput('Asset-Pfad liegt ausserhalb des Projekts.')
+        page_number = index + 1
+        # Stammt die Seite aus der Lösung, steht das in der Notiz wie im Besprechungs-Canvas.
+        suffix = ' · Lösung' if origin != owner else ''
+
+        def md_escape(text):
+            return text.replace('\\', '\\\\').replace('[', '\\[').replace(']', '\\]')
+
+        blocks = []
+        written = []
+        try:
+            # Lock gegen parallele Aufrufe: Dateinamen-Vergabe und Einfügen atomar.
+            with runtime.documents.lock:
+                assets_dir.mkdir(exist_ok=True)
+                for label, (png, _, _) in zip(labels, rendered):
+                    name = unique_name(assets_dir, f'{sanitize_stem(label)}-seite-{page_number}.png')
+                    atomic_write_bytes(assets_dir / name, png)
+                    written.append(assets_dir / name)
+                    shown = md_escape(label)
+                    alt = md_escape(f'{label} · Seite {page_number}{suffix}')
+                    blocks.append(f'### {shown} · Seite {page_number}{suffix}\n\n![{alt}](assets/{name}){{width=90%}}')
+                markdown = '\n\n'.join(blocks) + '\n'
+                result = runtime.documents.insert(target, markdown)
+        except Exception:
+            for path in written:
+                path.unlink(missing_ok=True)
+            raise
+        documents.invalidate_qmd_cache(target)
+        return jsonify(path=config.relative(target), count=len(crops), markdown=markdown,
+                       revision=result['revision'],
+                       assets=[config.relative(path) for path in written])
