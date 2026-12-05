@@ -339,6 +339,9 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
             if limit is not None and zaehler["geprueft"] >= limit:
                 zaehler["offen"] += 1
                 continue
+            # Bei einem Lauf ueber Hunderte Dateien ist sonst stundenlang nicht zu
+            # sehen, woran der Lauf gerade arbeitet.
+            log(f"  pruefe: {datei.name} ({dokument['groesse'] / 1e6:.0f} MB)")
             zwischen = datei.with_name(f".komprimiert-{datei.name}")
             try:
                 komprimieren.ghostscript(datei, zwischen, profil)
