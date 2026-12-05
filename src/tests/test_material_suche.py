@@ -115,3 +115,50 @@ def test_material_suche_task_ohne_treffer(tmp_path, monkeypatch, capsys):
     project_tasks.material_suche_task.body(None, "nichtvorhanden")
 
     assert "Keine Treffer." in capsys.readouterr().out
+
+
+def _scan_ohne_text(pfad: Path, seiten: int = 2) -> None:
+    """Bildseite ohne Textebene, wie ein Scan."""
+    pfad.parent.mkdir(parents=True, exist_ok=True)
+    with pymupdf.open() as dokument:
+        for _ in range(seiten):
+            dokument.new_page()
+        dokument.save(pfad)
+
+
+def test_index_fuellt_scans_aus_dem_zwischenspeicher(tmp_path):
+    _scan_ohne_text(tmp_path / "wissen/arbeitsblatt/mathematik/klasse-06/winkel/scan.pdf", 2)
+    registry = {
+        "version": 1,
+        "eintraege": {"abc": {"erschlossen": "2026-12-05T10:00:00+00:00",
+                              "pfad": "arbeitsblatt/mathematik/klasse-06/winkel/scan.pdf"}},
+    }
+    (tmp_path / "wissen").mkdir(exist_ok=True)
+    (tmp_path / "wissen" / "_pdf-erschliessung.json").write_text(json.dumps(registry), encoding="utf-8")
+    cache = tmp_path / "wissen" / ".cache" / "text"
+    cache.mkdir(parents=True)
+    (cache / "abc.jsonl").write_text(
+        json.dumps({"p": 1, "t": "Winkel messen mit dem Geodreieck", "ocr": True}) + "\n"
+        + json.dumps({"p": 2, "t": "Uebung 4 Gradzahl ablesen", "ocr": True}) + "\n",
+        encoding="utf-8")
+
+    index = material_suche.baue_index(tmp_path / "wissen")
+
+    seiten = index["dokumente"]["arbeitsblatt/mathematik/klasse-06/winkel/scan.pdf"]["seiten"]
+    assert seiten == ["Winkel messen mit dem Geodreieck", "Uebung 4 Gradzahl ablesen"]
+
+
+def test_index_laesst_vorhandene_textebene_unveraendert(tmp_path):
+    _pdf_mit_text(tmp_path / "wissen/arbeitsblatt/x/text.pdf", ["Klassenarbeit Brueche"])
+    registry = {"version": 1,
+                "eintraege": {"abc": {"pfad": "arbeitsblatt/x/text.pdf", "erschlossen": "2026-12-05"}}}
+    (tmp_path / "wissen").mkdir(exist_ok=True)
+    (tmp_path / "wissen" / "_pdf-erschliessung.json").write_text(json.dumps(registry), encoding="utf-8")
+    cache = tmp_path / "wissen" / ".cache" / "text"
+    cache.mkdir(parents=True)
+    (cache / "abc.jsonl").write_text(json.dumps({"p": 1, "t": "veralteter Erkennungstext"}) + "\n",
+                                     encoding="utf-8")
+
+    index = material_suche.baue_index(tmp_path / "wissen")
+
+    assert index["dokumente"]["arbeitsblatt/x/text.pdf"]["seiten"] == ["Klassenarbeit Brueche"]

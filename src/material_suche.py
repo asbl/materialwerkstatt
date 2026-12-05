@@ -5,8 +5,10 @@ mit Pfad, relativ zu ``wissen/``). Dieses Modul extrahiert den Text aller
 verzeichneten PDFs in einen lokalen Index (``build/material-index.json``,
 regenerierbar, nicht versioniert) und durchsucht ihn.
 
-Scans ohne Textebene werden im Index als ``ohne_text`` vermerkt; sie brauchen
-OCR (``inv wissen-ocr``) und bleiben hier stumm.
+Scans ohne Textebene werden im Index als ``ohne_text`` vermerkt. Wurden sie
+erkannt (``inv erschliessung-ocr``), fuellt der Index die leeren Seiten aus dem
+Zwischenspeicher der Wissensbasis (``wissen/.cache/text/<pruefsumme>.jsonl``);
+ohne Texterkennung bleiben sie stumm.
 """
 
 from __future__ import annotations
@@ -26,6 +28,37 @@ def index_pfad(root: Path) -> Path:
     return root / "build" / INDEX_NAME
 
 
+def _zwischenspeicher(wissen_root: Path, pruefsumme: str) -> list[dict]:
+    """Erkannter Text einer Quelle, je Seite eine Zeile (Format der Wissensbasis)."""
+    pfad = wissen_root / ".cache" / "text" / f"{pruefsumme}.jsonl"
+    try:
+        with pfad.open(encoding="utf-8") as datei:
+            return [json.loads(zeile) for zeile in datei if zeile.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def _seiten_mit_ocr(wissen_root: Path, pruefsumme: str, pfad: Path) -> list[str]:
+    """Seitentexte aus der Textebene; leere Seiten kommen aus der Texterkennung.
+
+    Eine vollstaendige Textebene bleibt unangetastet, damit der Index nicht
+    hinter dem aktuellen Stand des PDFs zurueckfaellt.
+    """
+    seiten = page_texts(pfad)
+    if seiten and all(text.strip() for text in seiten):
+        return seiten
+    erkannt = _zwischenspeicher(wissen_root, pruefsumme)
+    if not erkannt:
+        return seiten
+    ergaenzt = list(seiten)
+    for eintrag in erkannt:
+        nummer = eintrag.get("p")
+        text = " ".join(str(eintrag.get("t", "")).split())
+        if isinstance(nummer, int) and 1 <= nummer <= len(ergaenzt) and not ergaenzt[nummer - 1].strip():
+            ergaenzt[nummer - 1] = text
+    return ergaenzt
+
+
 def baue_index(wissen_root: Path, ziel: Path | None = None) -> dict:
     """Texte aller erschlossenen PDFs extrahieren und den Index schreiben."""
     eintraege = read_manifest(wissen_root / MANIFEST_NAME)["eintraege"]
@@ -34,7 +67,7 @@ def baue_index(wissen_root: Path, ziel: Path | None = None) -> dict:
         pfad = wissen_root / eintrag["pfad"]
         if not pfad.is_file():
             continue
-        seiten = page_texts(pfad)
+        seiten = _seiten_mit_ocr(wissen_root, _pruefsumme, pfad)
         dokumente[eintrag["pfad"]] = {
             "seiten": seiten,
             "erschlossen": eintrag.get("erschlossen"),
