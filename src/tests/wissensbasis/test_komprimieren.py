@@ -96,11 +96,23 @@ def test_vorfilter_ueberspringt_baende_ohne_bildsubstanz(tmp_path, monkeypatch):
     profil = Profile(200, 0.4)
 
     monkeypatch.setattr(komprimieren, "bildinventar", lambda path, dpi: Bildinventar(720.0, 700_000))
-    assert komprimieren.skip_reason(doc, einstellungen, profil) == "kein_bildanteil"
+    belege: dict = {}
+    assert komprimieren.skip_reason(doc, einstellungen, profil, belege) == "kein_bildanteil"
+    # Der Entscheid trägt seine Messwerte mit, sonst ist später nicht zu sehen, wie knapp er war.
+    assert belege == {"hoechste_ppi": 720, "moegliche_ersparnis": 700_000}
 
     # Gegenprobe: derselbe Band mit richtigem Bildinhalt bleibt ein Kandidat.
     monkeypatch.setattr(komprimieren, "bildinventar", lambda path, dpi: Bildinventar(300.0, 12_000_000))
     assert komprimieren.skip_reason(doc, einstellungen, profil) is None
+
+
+def test_fehlerart_trennt_zeitlimit_von_defekt():
+    """Ein gerissenes Budget darf nicht wie eine kaputte Datei aussehen: nur das Zeitlimit ist wiederholbar."""
+    import subprocess
+
+    assert komprimieren.fehlerart(komprimieren.Zeitlimit("zu langsam")) == "zeitlimit"
+    assert komprimieren.fehlerart(subprocess.TimeoutExpired("gs", 300)) == "zeitlimit"
+    assert komprimieren.fehlerart(RuntimeError("kaputt")) == "defekt"
 
 
 @needs_tools
@@ -130,6 +142,8 @@ def test_ocr_then_compress_replaces_original_and_migrates_hash(project):
     assert doc["groesse"] == path.stat().st_size < old_size * 0.7
     assert doc["komprimierung"]["status"] == "komprimiert"
     assert doc["komprimierung"]["profil"] == "lesen" and doc["komprimierung"]["dpi"] == 150
+    assert doc["komprimierung"]["bloecke"] == 1, "drei Seiten laufen in einem Stück"
+    assert doc["komprimierung"]["dauer_s"] >= 0, "die Dauer steht im Manifest"
     assert doc["komprimierung"]["vorher_sha256"] == old_sha
     assert doc["text"]["status"] == "ok" and doc["text"]["ocr_seiten"] == 3
     # notes follow the file
@@ -238,7 +252,12 @@ def test_no_saving_keeps_original(project, monkeypatch):
     path = fresh(project)
     pipeline.ocr("testfach")
     before = file_hash(path)
-    monkeypatch.setattr(komprimieren, "ghostscript", lambda src, dst, profile: shutil.copy(src, dst))
+
+    def unveraendert_kopieren(src, dst, profile):
+        shutil.copy(src, dst)
+        return {"bloecke": 1}
+
+    monkeypatch.setattr(komprimieren, "ghostscript", unveraendert_kopieren)
     pipeline.compress("testfach")
     assert file_hash(path) == before
     assert doc_of("scan.pdf")["komprimierung"]["status"] == "nicht_lohnend"
@@ -311,6 +330,20 @@ def test_lange_baende_werden_blockweise_verkleinert(project, monkeypatch):
         assert ergebnis.page_count == quelle.page_count == 4
     assert ziel.stat().st_size < path.stat().st_size
     assert sorted(p.name for p in path.parent.iterdir()) == [".komprimiert-lang.pdf", "lang.pdf"]
+
+
+@needs_tools
+def test_erschoepftes_gesamtbudget_meldet_zeitlimit(project, monkeypatch):
+    path = project / "quellen-testfach" / "buecher" / "lang.pdf"
+    make_scan_pdf(path, pages=2)
+    monkeypatch.setattr(komprimieren, "BLOECKE_SEITEN", 1)
+    monkeypatch.setattr(komprimieren, "GESAMT_BUDGET_SEKUNDEN", -1)
+    ziel = path.with_name(".komprimiert-lang.pdf")
+
+    with pytest.raises(komprimieren.Zeitlimit):
+        komprimieren.ghostscript(path, ziel, Profile(150, 0.7))
+    assert not ziel.exists()
+    assert not list(path.parent.glob(".komprimiert-bloecke-*")), "Arbeitsverzeichnis bleibt nicht liegen"
 
 
 @needs_tools

@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -328,9 +329,10 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
                 continue
             dokument["groesse"] = datei.stat().st_size
             dokument["text"] = dokument["text"] or {"status": "ok"}
-            grund = komprimieren.skip_reason(dokument, einstellungen, profil)
+            belege: dict = {}
+            grund = komprimieren.skip_reason(dokument, einstellungen, profil, belege)
             if grund:
-                eintrag["komprimierung"] = {"status": grund}
+                eintrag["komprimierung"] = {"status": grund, **belege}
                 zaehler[grund] += 1
                 manifest_speichern(root, daten)
                 continue
@@ -341,19 +343,24 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
             # sehen, woran der Lauf gerade arbeitet.
             log(f"  pruefe: {datei.name} ({dokument['groesse'] / 1e6:.0f} MB)")
             zwischen = datei.with_name(f".komprimiert-{datei.name}")
+            beginn = time.monotonic()
             try:
-                komprimieren.ghostscript(datei, zwischen, profil)
+                blockinfo = komprimieren.ghostscript(datei, zwischen, profil) or {}
             except Exception as fehler:  # noqa: BLE001 - eine kaputte Datei darf den Lauf nicht beenden
                 zwischen.unlink(missing_ok=True)
-                eintrag["komprimierung"] = {"status": "fehler", "meldung": f"{type(fehler).__name__}: {fehler}"[:300]}
+                eintrag["komprimierung"] = {"status": "fehler", "grund": komprimieren.fehlerart(fehler),
+                                            "dauer_s": round(time.monotonic() - beginn, 1),
+                                            "meldung": f"{type(fehler).__name__}: {fehler}"[:300]}
                 zaehler["fehler"] += 1
                 log(f"  Fehler bei {eintrag['pfad']}: {fehler}")
                 manifest_speichern(root, daten)
                 continue
+            dauer = round(time.monotonic() - beginn, 1)
             if not zwischen.is_file():
                 # Ghostscript kann ohne Fehlercode nichts schreiben (etwa wenn die
                 # Zieldatei währenddessen verschwindet); die Quelle bleibt unberührt.
-                eintrag["komprimierung"] = {"status": "fehler", "meldung": "keine Ausgabedatei"}
+                eintrag["komprimierung"] = {"status": "fehler", "grund": "defekt", "dauer_s": dauer,
+                                            "meldung": "keine Ausgabedatei"}
                 zaehler["fehler"] += 1
                 log(f"  Ohne Ergebnis: {eintrag['pfad']}")
                 manifest_speichern(root, daten)
@@ -363,7 +370,7 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
             if nachher >= dokument["groesse"] * (1 - einstellungen.mindest_ersparnis):
                 zwischen.unlink(missing_ok=True)
                 eintrag["komprimierung"] = {"status": "nicht_lohnend", "vorher_bytes": dokument["groesse"],
-                                            "nachher_bytes": nachher}
+                                            "nachher_bytes": nachher, "dauer_s": dauer, **blockinfo}
                 zaehler["nicht_lohnend"] += 1
                 manifest_speichern(root, daten)
                 continue
@@ -371,19 +378,19 @@ def komprimiere_erschlossene(root: Path = ROOT_DIR, match: str | None = None, li
                 datei, zwischen, _seiten(summe, dokument, log), einstellungen.gates)
             if fehler:
                 zwischen.unlink(missing_ok=True)
-                eintrag["komprimierung"] = {"status": "qualitaet_nicht_bestanden", "meldungen": fehler[:3]}
+                eintrag["komprimierung"] = {"status": "qualitaet_nicht_bestanden", "meldungen": fehler[:3],
+                                            "dauer_s": dauer, **blockinfo, "kennzahlen": kennzahlen}
                 zaehler["qualitaet_nicht_bestanden"] += 1
                 log(f"  Qualität nicht bestanden: {eintrag['pfad']}: {'; '.join(fehler[:2])}")
                 manifest_speichern(root, daten)
                 continue
             info = {"status": "komprimiert", "vorher_bytes": dokument["groesse"], "nachher_bytes": nachher,
-                    "profil": KOMPRESSION_PROFIL, "dpi": profil.dpi, "kennzahlen": kennzahlen}
+                    "profil": KOMPRESSION_PROFIL, "dpi": profil.dpi, "dauer_s": dauer, **blockinfo,
+                    "kennzahlen": kennzahlen}
             if trocken:
                 # Nicht als erledigt vermerken: ein Trockenlauf ersetzt keine Datei.
                 zwischen.unlink(missing_ok=True)
-                eintrag["komprimierung"] = {"status": "trocken_ok", "vorher_bytes": dokument["groesse"],
-                                            "nachher_bytes": nachher, "profil": KOMPRESSION_PROFIL,
-                                            "dpi": profil.dpi, "kennzahlen": kennzahlen}
+                eintrag["komprimierung"] = {**info, "status": "trocken_ok"}
                 zaehler["trocken_ok"] += 1
                 gespart += dokument["groesse"] - nachher
                 continue

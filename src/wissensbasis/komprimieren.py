@@ -35,6 +35,15 @@ GESAMT_BUDGET_SEKUNDEN = 2700
 VORFILTER_SICHERHEIT = 0.6
 
 
+class Zeitlimit(RuntimeError):
+    """Ghostscript hat sein Zeitbudget gerissen; die Quelle bleibt unberührt."""
+
+
+def fehlerart(error: BaseException) -> str:
+    """Ein gerissenes Zeitbudget ist etwas anderes als eine kaputte Datei — auch für spätere Läufe."""
+    return "zeitlimit" if isinstance(error, (Zeitlimit, subprocess.TimeoutExpired)) else "defekt"
+
+
 @dataclass
 class Profile:
     dpi: int
@@ -195,7 +204,8 @@ def special_features(path: Path) -> str | None:
     return None
 
 
-def skip_reason(doc: dict, settings: Settings, profile: Profile) -> str | None:
+def skip_reason(doc: dict, settings: Settings, profile: Profile, belege: dict | None = None) -> str | None:
+    """Warum dieses PDF nicht verkleinert wird; `belege` nimmt die Messwerte der Entscheidung auf."""
     if doc["format"] != "pdf":
         return "kein_pdf"
     if (doc.get("text") or {}).get("status") == "needs_ocr":
@@ -208,6 +218,8 @@ def skip_reason(doc: dict, settings: Settings, profile: Profile) -> str | None:
     inventar = bildinventar(ROOT / doc["pfad"], profile.dpi)
     if inventar is None:
         return "keine_bilder"
+    if belege is not None:
+        belege.update(hoechste_ppi=round(inventar.hoechste_ppi), moegliche_ersparnis=inventar.ersparnis_bytes)
     if inventar.hoechste_ppi < profile.dpi * 1.2:
         return "aufloesung_niedrig"
     # Ein einzelnes 720-dpi-Icon genügt, um ein ganzes Buch durch Ghostscript zu schicken — und ein
@@ -235,7 +247,10 @@ def ghostscript(src: Path, dst: Path, profile: Profile) -> dict:
     """
     seiten = _seitenzahl(src)
     if seiten <= BLOECKE_SEITEN or not shutil.which("qpdf"):
-        engine.shrink_pdf(src, dst, dpi=profile.dpi, qfactor=profile.qualitaet)
+        try:
+            engine.shrink_pdf(src, dst, dpi=profile.dpi, qfactor=profile.qualitaet, timeout=GESAMT_BUDGET_SEKUNDEN)
+        except subprocess.TimeoutExpired as error:
+            raise Zeitlimit(f"Ghostscript braucht länger als {GESAMT_BUDGET_SEKUNDEN} s") from error
         return {"bloecke": 1}
     arbeit = dst.parent / f"{TEMP_PREFIX}bloecke-{src.stem}"
     shutil.rmtree(arbeit, ignore_errors=True)  # Reste eines abgebrochenen Laufs gehören nicht zum neuen
@@ -246,14 +261,14 @@ def ghostscript(src: Path, dst: Path, profile: Profile) -> dict:
         for start in range(1, seiten + 1, BLOECKE_SEITEN):
             ende = min(start + BLOECKE_SEITEN - 1, seiten)
             if time.monotonic() > frist:
-                raise RuntimeError(f"Gesamtbudget von {GESAMT_BUDGET_SEKUNDEN} s nach Seite {start - 1} erschöpft")
+                raise Zeitlimit(f"Gesamtbudget von {GESAMT_BUDGET_SEKUNDEN} s nach Seite {start - 1} erschöpft")
             roh, teil = arbeit / f"roh-{start:04d}.pdf", arbeit / f"block-{start:04d}-{ende:04d}.pdf"
             subprocess.run(["qpdf", str(src), "--pages", ".", f"{start}-{ende}", "--", str(roh)],
                            check=True, capture_output=True, timeout=600)
             try:
                 engine.shrink_pdf(roh, teil, dpi=profile.dpi, qfactor=profile.qualitaet, timeout=BLOCK_BUDGET_SEKUNDEN)
             except subprocess.TimeoutExpired as error:
-                raise RuntimeError(f"Ghostscript braucht für Seite {start}-{ende} länger als {BLOCK_BUDGET_SEKUNDEN} s") from error
+                raise Zeitlimit(f"Ghostscript braucht für Seite {start}-{ende} länger als {BLOCK_BUDGET_SEKUNDEN} s") from error
             roh.unlink(missing_ok=True)
             teile.append(teil)
         subprocess.run(["qpdf", "--empty", "--pages", *map(str, teile), "--", str(dst)],
@@ -457,26 +472,30 @@ def compress_document(
     """Return (result, info). info holds sizes and profile; in a dry run nothing is written to the manifest."""
     name = profile_name(doc, settings)
     profile = settings.profile[name]
-    reason = skip_reason(doc, settings, profile)
+    belege: dict = {}
+    reason = skip_reason(doc, settings, profile, belege)
     if reason:
         if reason != "erst_ocr" and not dry_run:
-            doc["komprimierung"] = {"status": reason, "profil": name}
-        return reason, {}
+            doc["komprimierung"] = {"status": reason, "profil": name, **belege}
+        return reason, belege
     source = ROOT / doc["pfad"]
     temporary = _temporary(source)
     repaired: Path | None = None
     try:
         before = source.stat().st_size
         cached = load_pages(doc["sha256"])
+        bloecke = 0
 
         def evaluate(start: Path) -> tuple[int, list[str], dict]:
-            kennzahlen = ghostscript(start, temporary, profile) or {}
+            nonlocal bloecke
+            bloecke = (ghostscript(start, temporary, profile) or {}).get("bloecke", 1)
             after = temporary.stat().st_size
             if after > before * (1 - settings.mindest_ersparnis):
-                return after, [], kennzahlen
+                return after, [], {}
             failures, metrics = quality_report(source, temporary, cached, settings.gates, ocr_language(doc))
-            return after, failures, {**kennzahlen, **metrics}
+            return after, failures, metrics
 
+        start_zeit = time.monotonic()
         after, failures, metrics = evaluate(source)
         if failures and any(reason.startswith("Seitenzahl") for reason in failures):
             # Ghostscript loses pages on structurally damaged PDFs; qpdf rewrites them first.
@@ -484,12 +503,16 @@ def compress_document(
             if repaired is not None:
                 log(f"    Seitenzahl weicht ab, neuer Versuch mit reparierter Fassung: {source.name}")
                 after, failures, metrics = evaluate(repaired)
+        # Dauer und Blockzahl stehen bei jedem Entscheid im Manifest, damit ein Zeitlimit von einem
+        # Defekt zu unterscheiden ist.
+        aufwand = {"dauer_s": round(time.monotonic() - start_zeit, 1), "bloecke": bloecke}
         if after > before * (1 - settings.mindest_ersparnis):
             if not dry_run:
-                doc["komprimierung"] = {"status": "nicht_lohnend", "profil": name, "vorher_bytes": before, "nachher_bytes": after}
-            return "nicht_lohnend", {}
+                doc["komprimierung"] = {"status": "nicht_lohnend", "profil": name, "vorher_bytes": before,
+                                        "nachher_bytes": after, **aufwand, "kennzahlen": metrics}
+            return "nicht_lohnend", {**aufwand, "vorher_bytes": before, "nachher_bytes": after}
         info = {"profil": name, "dpi": profile.dpi, "vorher_bytes": before, "nachher_bytes": after,
-                "vorher_sha256": doc["sha256"], "kennzahlen": metrics}
+                **aufwand, "vorher_sha256": doc["sha256"], "kennzahlen": metrics}
         if failures:
             if not dry_run:
                 doc["komprimierung"] = {**info, "status": "qualitaet_nicht_bestanden", "gruende": failures}
@@ -554,7 +577,7 @@ def run(fach: Fach, manifest: dict, match: str | None = None, limit: int | None 
                 raise  # the file was already replaced: keep the journal entry so the next run can finish the migration
             result, info = "fehler", {}
             if not dry_run:
-                doc["komprimierung"] = {"status": "fehler", "meldung": str(error)[:300]}
+                doc["komprimierung"] = {"status": "fehler", "grund": fehlerart(error), "meldung": str(error)[:300]}
             log(f"    Fehler bei {doc['pfad']}: {type(error).__name__}: {error}")
         counts[result] += 1
         if result in {"komprimiert", "trocken_ok"}:
