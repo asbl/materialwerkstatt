@@ -102,7 +102,7 @@ def report(fach: Fach, manifest: dict, changes: dict | None = None, counts: dict
     lines = [f"[{fach.name}] {len(docs)} Dokumente in {manifest['quellenordner']}/"]
     if changes:
         lines.append("  Änderungen: " + ", ".join(f"{key} {len(value)}" for key, value in changes.items()))
-        for key in ("geaendert", "verschoben", "wiederhergestellt", "entfernt"):
+        for key in ("geaendert", "verschoben", "wiederhergestellt", "umbenannt", "entfernt"):
             lines += [f"    {key}: {entry}" for entry in changes[key][:10]]
     if counts:
         lines.append("  Lauf: " + ", ".join(f"{key} {value}" for key, value in counts.items()))
