@@ -66,19 +66,23 @@ Das Feld `thema` bündelt unterschiedliche Ordner unter derselben Themenfolge,
 z. B. `Arithmetik / Multiplikation`. Deshalb sind keine Ordnerumzüge notwendig.
 
 Die Einheiten stehen untereinander nach ihrem nächsten Termin, das Datum führt als
-eigene Spalte. Die Themenfolge steht als farbige Badges an der Einheit:
-`Arithmetik / Multiplikation` wird zu zwei Badges. Die Farbe hängt stabil am
-Themennamen, gleiche Themen sehen also überall gleich aus; verwandte Themen können
-ähnliche Töne bekommen. Zwei Einheiten zu verschiedenen Themen, die am selben Tag
-liegen, stehen dadurch direkt untereinander, und eine Themenüberschrift braucht die
-Liste nicht mehr. Kalendertermine und freie Stunden reihen sich weiterhin
-chronologisch zwischen die Einheiten ein. Datumsneutrale Einheiten und Einheiten
-ohne Termin folgen am Ende; einen Termin zeigt bei ihnen die Datumsspalte trotzdem
-an. Weitere Termine nennt eine Anzahl neben dem Datum, alle Daten stehen im
-Tooltip. Ohne Schuljahresfilter erscheint das Jahr klein unter dem Tag. Sind
-Einheiten mehrerer Fächer sichtbar, nennt der Einheitenkopf zusätzlich das Fach.
-In Klasse 05 sind Multiplikationsmaterialien aus Numeracy, Fördermaterial und den
-regulären Einheiten unter demselben Thema zusammengeführt.
+eigene Spalte. In der schmalen Seitenleiste reicht die Breite dafür nicht: dort
+rückt der Termin unter den Titel, damit dieser die Zeile allein bekommt. Die
+Themenfolge steht als farbige Badges an der Einheit: `Arithmetik / Multiplikation`
+wird zu zwei Badges. Die Farbe hängt stabil am Themennamen, gleiche Themen sehen
+also überall gleich aus. Liegen zwei Segmente einer Themenfolge zu nah beieinander,
+rückt das zweite Badge in einen weiter entfernten Ton, damit beide auf der Karte
+unterscheidbar bleiben; über verschiedene Themenfolgen hinweg kann derselbe Ton
+wiederkehren. Zwei Einheiten zu verschiedenen Themen, die am selben Tag liegen,
+stehen dadurch direkt untereinander, und eine Themenüberschrift braucht die Liste
+nicht mehr. Kalendertermine und freie Stunden reihen sich weiterhin chronologisch
+zwischen die Einheiten ein. Datumsneutrale Einheiten und Einheiten ohne Termin
+folgen am Ende; einen Termin zeigt bei ihnen die Datumsspalte trotzdem an. Weitere
+Termine nennt eine Anzahl neben dem Datum, alle Daten stehen im Tooltip. Ohne
+Schuljahresfilter erscheint das Jahr klein unter dem Tag. Sind Einheiten mehrerer
+Fächer sichtbar, nennt der Einheitenkopf zusätzlich das Fach. In Klasse 05 sind
+Multiplikationsmaterialien aus Numeracy, Fördermaterial und den regulären Einheiten
+unter demselben Thema zusammengeführt.
 
 Offene Entwürfe bleiben pro Einheit beim Wechsel von Klasse, Schuljahr oder
 Ansicht sowie beim Aktualisieren und beim Speichern einer anderen Einheit erhalten.

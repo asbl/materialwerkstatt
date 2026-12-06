@@ -335,12 +335,14 @@
 .units-view .unit-date-year { color: var(--muted); font-size: .68rem; font-weight: 400; letter-spacing: .02em; }
 .units-view .unit-date-none { color: var(--muted); font-size: .78rem; font-style: italic; font-weight: 400; }
 .units-view .unit-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; }
+/* Im schmalen Fenster bricht der Titel lieber an Silbengrenzen als mitten im Wort. */
+.units-view .unit-title { hyphens: auto; }
 .units-view .unit-badges { grid-column: 4; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .units-view .unit-badges:empty { display: none; }
 .units-view .unit-badge { --topic-hue: 174; max-width: 100%; overflow: hidden; border: 1px solid color-mix(in srgb, hsl(var(--topic-hue) 55% 45%) 45%, transparent); border-radius: var(--radius-pill); padding: 0 7px; background: color-mix(in srgb, hsl(var(--topic-hue) 55% 45%) 15%, transparent); color: color-mix(in srgb, hsl(var(--topic-hue) 62% 38%) 40%, var(--text)); font-size: var(--fs-xs); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 /* Ausfall-Hinweis der Planung haengt am summary und gehoert in die Titelspalte. */
-.units-view .unit-card > summary > .unit-plan-cancelled { grid-column: 4; }
-.units-view .unit-card > summary .unit-completion { margin: 0 var(--space-1) 0 0; padding: 0 6px; }
+.units-view .unit-card > summary > .unit-plan-cancelled { grid-column: 4; justify-self: start; margin-top: 4px; padding: 0 6px; border: 1px solid currentColor; border-radius: var(--radius-pill); color: var(--danger); font-size: var(--fs-xs); font-weight: 400; }
+.units-view .unit-card > summary .unit-completion { margin: 0 var(--space-1) 0 0; padding: 0 6px; white-space: nowrap; }
 .units-view .unit-card > summary .unit-type { margin-right: var(--space-1); }
 
 /* In der schmalen Seitenleiste reicht die Breite nicht fuer eine Datumsspalte:

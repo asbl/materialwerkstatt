@@ -14,6 +14,8 @@ from .config import ROOT, Fach
 from .text import slugify
 
 IGNORED_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", "_meta.yaml"}
+# Nur die Erklaerdatei direkt im Quellordner; ein README.md in Unterordnern kann echte Quelle sein.
+ROOT_IGNORED_NAMES = {"README.md"}
 EXTENSION_FORMATS = {
     ".pdf": "pdf",
     ".docx": "docx",
@@ -78,6 +80,8 @@ def iter_files(root: Path):
         subdirs[:] = sorted(name for name in subdirs if not name.startswith("."))
         for name in sorted(files):
             if name in IGNORED_NAMES or name.startswith(("~$", ".")):
+                continue
+            if name in ROOT_IGNORED_NAMES and Path(directory) == Path(root):
                 continue
             yield Path(directory) / name
 
@@ -152,7 +156,8 @@ def scan(fach: Fach, old: dict) -> tuple[dict, dict[str, list[str]]]:
     previous = {doc["pfad"]: doc for doc in old["dokumente"]}
     missing = {doc["id"]: doc for doc in old["dokumente"] if doc["pfad"] not in on_disk}
 
-    changes: dict[str, list[str]] = {"neu": [], "geaendert": [], "verschoben": [], "wiederhergestellt": [], "entfernt": []}
+    changes: dict[str, list[str]] = {"neu": [], "geaendert": [], "verschoben": [], "wiederhergestellt": [],
+                                     "umbenannt": [], "entfernt": []}
     used_ids: set[str] = set()
     documents: list[dict] = []
     pending: list[tuple[Path, str, os.stat_result]] = []
@@ -229,6 +234,10 @@ def scan(fach: Fach, old: dict) -> tuple[dict, dict[str, list[str]]]:
         if "id" not in entry:
             entry["id"] = _new_id(Path(entry["pfad"]).stem, entry["sha256"], used_ids)
             used_ids.add(entry["id"])
+    doppelt = _ensure_unique_ids(documents)
+    if doppelt:
+        changes["umbenannt"].extend(doppelt)
+    used_ids = {entry["id"] for entry in documents}
 
     changes["entfernt"] = sorted(
         doc["pfad"] for doc in old["dokumente"] if doc["pfad"] not in on_disk and doc["id"] not in used_ids
@@ -273,5 +282,32 @@ def _meta_fields(resolver: MetaResolver, path: Path) -> dict:
 
 
 def _new_id(stem: str, sha: str, used: set[str]) -> str:
+    """Eindeutige ID; Karten und Dossiers zitieren sie, zwei Dokumente dürfen sie nicht teilen."""
     slug = slugify(stem)
-    return slug if slug not in used else f"{slug}-{sha[:6]}"
+    if slug not in used:
+        return slug
+    kandidat = f"{slug}-{sha[:6]}"
+    nummer = 2
+    while kandidat in used:
+        kandidat = f"{slug}-{sha[:6]}-{nummer}"
+        nummer += 1
+    return kandidat
+
+
+def _ensure_unique_ids(documents: list[dict]) -> list[str]:
+    """Vergibt doppelt vergebene IDs neu: gleicher Stamm und gleicher Inhalt reichten bisher.
+
+    Der erste Pfad in Sortierreihenfolge behält seine ID, damit bestehende Verweise
+    aus Karten und Dossiers gültig bleiben.
+    """
+    vergeben: set[str] = set()
+    umbenannt: list[str] = []
+    for doc in sorted(documents, key=lambda eintrag: eintrag["pfad"]):
+        if doc["id"] not in vergeben:
+            vergeben.add(doc["id"])
+            continue
+        alt = doc["id"]
+        doc["id"] = _new_id(Path(doc["pfad"]).stem, doc["sha256"], vergeben)
+        vergeben.add(doc["id"])
+        umbenannt.append(f"{doc['pfad']}: {alt} -> {doc['id']}")
+    return umbenannt

@@ -294,7 +294,14 @@ def test_nested_topics_and_parent_material_selection(tmp_path):
             page.goto(url, wait_until='networkidle')
             page.locator('#viewButton-units').click()
             page.locator('.unit-card .unit-badge').first.wait_for(state='visible')
-            assert page.locator('.unit-card').first.locator('.unit-badge').all_text_contents() == ['Arithmetik', 'Multiplikation']
+            badges = page.locator('.unit-card').first.locator('.unit-badge')
+            assert badges.all_text_contents() == ['Arithmetik', 'Multiplikation']
+            # Zwei Segmente einer Themenfolge bekommen unterscheidbare Toene,
+            # auch wenn ihre Namen im selben Farbfeld landen (hier 130 und 140).
+            hues = badges.evaluate_all(
+                "nodes => nodes.map(node => Number(getComputedStyle(node).getPropertyValue('--topic-hue')))")
+            assert len(set(hues)) == 2
+            assert min(abs(hues[0] - hues[1]), 360 - abs(hues[0] - hues[1])) >= 40
             parent = page.locator('.unit-card').filter(has=page.locator('summary')).first
             expand_unit(parent)
             assert parent.locator('.unit-history').count() == 0
