@@ -2184,3 +2184,64 @@ def plugin_update(_ctx, plugin_id: str = "all", no_refresh: bool = False) -> Non
     for action in result["actions"]:
         print(f"{action['action']:>9}  {action['id']} {action['version']}  {action.get('name') or ''}")
     print("Updates wirken nach einem Neustart der Material-UI.")
+
+
+# Bestaende, die in keinem Repo liegen: Scans und Originaldateien ohne History.
+SICHERUNGS_ORDNER = ("ressourcen", "archiv")
+
+
+@task(
+    name="sichern",
+    positional=["ziel"],
+    optional=["trocken", "gleiche_platte"],
+    help={
+        "ziel": "Zielordner auf einem zweiten Medium (USB-Platte, NAS-Mount)",
+        "trocken": "Nur anzeigen, was gesichert wuerde",
+        "gleiche_platte": "Sicherung auf dieselbe Platte zulassen (schuetzt vor Loeschen, nicht vor Plattenausfall)",
+    },
+)
+def sichern(_ctx, ziel: str, trocken: bool = False, gleiche_platte: bool = False) -> None:
+    """Unversionierte Bestaende sichern: ressourcen/ und archiv/ liegen in keinem Repo.
+
+    Legt einen Schnappschuss <ziel>/material-<datum>/ an und verlinkt unveraenderte
+    Dateien per --link-dest mit dem letzten Stand; jede weitere Sicherung kostet
+    damit nur den Zuwachs. Ein Ziel auf derselben Platte wird abgelehnt, weil es
+    gegen einen Plattenausfall nichts hilft.
+    """
+    quelle = ROOT_DIR
+    ziel_pfad = Path(ziel).expanduser()
+    if not ziel_pfad.is_dir():
+        raise SystemExit(f"Ziel fehlt oder ist kein Ordner: {ziel_pfad}")
+    zu_sichern = [quelle / name for name in SICHERUNGS_ORDNER if (quelle / name).is_dir()]
+    if not zu_sichern:
+        raise SystemExit(f"Keiner der Ordner {', '.join(SICHERUNGS_ORDNER)} liegt unter {quelle}.")
+    if not gleiche_platte and ziel_pfad.stat().st_dev == quelle.stat().st_dev:
+        raise SystemExit(
+            "Das Ziel liegt auf derselben Platte wie die Quelle und schuetzt nicht vor einem "
+            "Plattenausfall. Zweites Medium anbinden oder --gleiche-platte setzen."
+        )
+
+    marke = time.strftime("%Y-%m-%d")
+    schnappschuss = ziel_pfad / f"material-{marke}"
+    nummer = 2
+    while schnappschuss.exists():
+        schnappschuss = ziel_pfad / f"material-{marke}-{nummer}"
+        nummer += 1
+    letzter = ziel_pfad / "aktuell"
+    befehl = ["rsync", "--archive", "--delete", "--human-readable", "--stats"]
+    if letzter.is_dir():
+        befehl.append(f"--link-dest={letzter.resolve()}")
+    if trocken:
+        befehl.append("--dry-run")
+        print(f"Trockenlauf nach {schnappschuss}:")
+        for ordner in zu_sichern:
+            _run([*befehl, str(ordner), str(schnappschuss / ordner.name)])
+        return
+    schnappschuss.mkdir(parents=True, exist_ok=True)
+    for ordner in zu_sichern:
+        print(f"Sichere {ordner.name} nach {schnappschuss / ordner.name}")
+        _run([*befehl, str(ordner), str(schnappschuss / ordner.name)])
+    if letzter.is_symlink() or letzter.exists():
+        letzter.unlink()
+    letzter.symlink_to(schnappschuss.name)
+    print(f"Fertig. Letzter Stand: {letzter} -> {schnappschuss.name}")

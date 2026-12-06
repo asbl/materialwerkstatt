@@ -4,6 +4,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import project_tasks  # noqa: E402
@@ -637,3 +639,48 @@ def test_portsuche_ohne_lsof_ueberspringt_fremde_prozesse(monkeypatch):
         server.bind(("127.0.0.1", 0))
         server.listen()
         assert os.getpid() in project_tasks._listening_pids_from_proc(server.getsockname()[1])
+
+
+def test_sichern_lehnt_ein_ziel_auf_derselben_platte_ab(tmp_path, monkeypatch):
+    monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
+    (tmp_path / "ressourcen").mkdir()
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+
+    with pytest.raises(SystemExit) as fehler:
+        project_tasks.sichern.body(None, ziel=str(ziel))
+
+    assert "derselben Platte" in str(fehler.value)
+
+
+def test_sichern_trockenlauf_schreibt_nichts_und_sichert_alle_ordner(tmp_path, monkeypatch):
+    monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
+    (tmp_path / "ressourcen/quellen").mkdir(parents=True)
+    (tmp_path / "archiv").mkdir()
+    (tmp_path / "unterricht").mkdir()  # gehoert nicht dazu
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+    aufrufe = []
+    monkeypatch.setattr(project_tasks, "_run", lambda befehl, **kw: aufrufe.append(befehl))
+
+    project_tasks.sichern.body(None, ziel=str(ziel), trocken=True, gleiche_platte=True)
+
+    assert len(aufrufe) == 2, "je ein rsync fuer ressourcen und archiv"
+    assert all(befehl[0] == "rsync" and "--dry-run" in befehl for befehl in aufrufe)
+    assert sorted(Path(b[-1]).name for b in aufrufe) == ["archiv", "ressourcen"]
+    assert not list(ziel.iterdir()), "der Trockenlauf legt nichts an"
+
+
+def test_sichern_nutzt_den_letzten_stand_als_link_dest(tmp_path, monkeypatch):
+    monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
+    (tmp_path / "ressourcen").mkdir()
+    ziel = tmp_path / "ziel"
+    (ziel / "material-2026-01-01").mkdir(parents=True)
+    (ziel / "aktuell").symlink_to("material-2026-01-01")
+    aufrufe = []
+    monkeypatch.setattr(project_tasks, "_run", lambda befehl, **kw: aufrufe.append(befehl))
+
+    project_tasks.sichern.body(None, ziel=str(ziel), trocken=True, gleiche_platte=True)
+
+    assert any(flagge.startswith("--link-dest=") for flagge in aufrufe[0])
+    assert str(ziel / "material-2026-01-01") in aufrufe[0][aufrufe[0].index("--dry-run") - 1]
