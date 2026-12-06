@@ -121,11 +121,11 @@ def test_sidebar_edits_and_filters_uses(tmp_path):
                 row.locator('input[name=datum]').fill(day)
                 row.locator('select[name=material]').select_option('ab_bibi.qmd')
             page.locator('button[type=submit]').filter(has_text='Speichern').click()
-            page.wait_for_function("document.querySelector('.unit-card > summary')?.textContent.startsWith('Bibi & Tina') && !document.querySelector('.unit-card > summary').textContent.includes('noch ohne')")
+            page.wait_for_function("document.querySelector('.unit-card .unit-title')?.textContent === 'Bibi & Tina'")
             expand_unit(page.locator('.unit-card'))
             # Ohne Schuljahresfilter: naechster Termin mit Jahr, weitere Termine als Anzahl.
             assert page.locator('.unit-card time').all_text_contents() == ['06.11.2026']
-            assert page.locator('.unit-card .unit-dates-more').inner_text() == '+1'
+            assert page.locator('[data-groups] > .unit-card .unit-dates-more').inner_text() == '+1'
             assert page.locator('.unit-card .unit-dates-more').get_attribute('title') == '06.11.2026 · 05.11.2027'
             open_unit_menu(page, '.unit-filters')
             page.locator('[data-year]').select_option('2027/2028')
@@ -243,7 +243,7 @@ def test_drafts_survive_filters_refresh_other_save_and_reload(tmp_path):
             assert a.locator('[name=titel]').input_value() == 'Entwurf A'
             expand_unit(a)
             a.locator('[type=submit]').click()
-            page.wait_for_function("[...document.querySelectorAll('.unit-card > summary')].some(s => s.textContent.startsWith('Entwurf A'))")
+            page.wait_for_function("[...document.querySelectorAll('.unit-card .unit-title')].some(title => title.textContent === 'Entwurf A')")
             assert b.locator('[name=titel]').input_value() == 'Entwurf B'
             assert not (tmp_path / 'unterricht/mathematik/klasse-05/arithmetik/b/einheit.yaml').exists()
             with page.expect_response(lambda r: r.url.endswith('/api/units')):
@@ -293,8 +293,8 @@ def test_nested_topics_and_parent_material_selection(tmp_path):
             page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
             page.goto(url, wait_until='networkidle')
             page.locator('#viewButton-units').click()
-            page.locator('.unit-topic > summary').wait_for(state='visible')
-            assert page.locator('.unit-topic > summary').all_text_contents() == ['Arithmetik / Multiplikation']
+            page.locator('.unit-card .unit-badge').first.wait_for(state='visible')
+            assert page.locator('.unit-card').first.locator('.unit-badge').all_text_contents() == ['Arithmetik', 'Multiplikation']
             parent = page.locator('.unit-card').filter(has=page.locator('summary')).first
             expand_unit(parent)
             assert parent.locator('.unit-history').count() == 0
@@ -549,16 +549,23 @@ def test_class_timeline_is_flat_dated_and_supports_recurring_units(tmp_path):
             page.locator('[data-class="klasse-10"]').click()
             open_unit_menu(page, '.unit-filters')
             page.locator('[data-year]').select_option('2026/2027')
-            assert page.locator('.unit-topic > summary').all_text_contents() == ['Potenzen']
-            assert page.locator('.unit-topic .unit-topic').count() == 0
-            rows = page.locator('.unit-topic .unit-card > summary').all_text_contents()
-            assert rows == ['EinführungIn Bearbeitung28.10', 'Ganzzahlige ExponentenIn Bearbeitung03.11 +1', 'RechengesetzeIn Bearbeitung10.11']
+            # Ohne Themenkoepfe: die Liste folgt dem Datum, das Thema steht als Badge.
+            assert page.locator('.unit-topic').count() == 0
+            # Das Grid nimmt dem summary das native Dreieck; die Karte behaelt eine eigene Marke.
+            marker = page.locator('[data-groups] > .unit-card > summary').first.evaluate(
+                "node => [getComputedStyle(node).listStyleType, getComputedStyle(node, '::before').content]")
+            assert marker == ['none', '""']
+            assert page.locator('[data-groups] > .unit-card .unit-title').all_text_contents() == ['Einführung', 'Ganzzahlige Exponenten', 'Rechengesetze']
+            assert page.locator('[data-groups] > .unit-card time').all_text_contents() == ['28.10', '03.11', '10.11']
+            assert page.locator('[data-groups] > .unit-card .unit-badges').all_text_contents() == ['Potenzen', 'Potenzen', 'Potenzen']
+            assert page.locator('.unit-card .unit-dates-more').inner_text() == '+1'
             assert page.locator('.unit-recurring .unit-card').count() == 2
             assert 'Ohne Termin' not in page.locator('[data-groups]').inner_text()
             assert 'Altes Thema' not in page.locator('[data-groups]').inner_text()
             open_unit_menu(page, '.unit-filters')
             page.locator('[data-year]').select_option('2027/2028')
-            assert page.locator('.unit-topic .unit-card > summary').all_text_contents() == ['EinführungIn Bearbeitung20.10']
+            assert page.locator('[data-groups] > .unit-card .unit-title').all_text_contents() == ['Einführung']
+            assert page.locator('[data-groups] > .unit-card time').all_text_contents() == ['20.10']
             assert page.locator('.unit-recurring .unit-card').count() == 2
             open_unit_menu(page, '.unit-filters')
             page.locator('[data-year]').select_option('')
@@ -574,6 +581,16 @@ def test_class_timeline_is_flat_dated_and_supports_recurring_units(tmp_path):
             page.reload(wait_until='networkidle')
             assert not page.locator('[data-show-undated]').is_checked()
             assert page.locator('.unit-recurring .unit-card').count() == 3
+            # Einheiten ohne Termin stehen geschlossen am Ende der Liste.
+            tail = page.locator('[data-groups]').evaluate(
+                "host => [...host.children].filter(node => node.matches('.unit-card, .unit-recurring'))"
+                ".map(node => node.classList.contains('unit-recurring'))")
+            assert tail and all(tail[-1:]) and not any(tail[:-1])
+            # Die Badge-Farbe haengt am Thema: gleiches Thema gleiche Farbe,
+            # verschiedene Themen verschiedene Farben.
+            colors = page.locator('.unit-card .unit-badge').evaluate_all(
+                "badges => badges.map(badge => [badge.textContent, getComputedStyle(badge).getPropertyValue('--topic-hue').trim()])")
+            assert len({hue for _, hue in colors}) == len({topic for topic, _ in colors}) == 3
             assert 'Altes Thema' not in page.locator('[data-groups]').inner_text()
             browser.close()
     finally:
@@ -1166,12 +1183,12 @@ def test_view_filters_expansion_and_scroll_survive_refresh_and_reload(unit_app):
         assert page.locator('[data-year]').input_value() == '2027/2028'
         assert card.get_attribute('open') is not None
         page.wait_for_function("document.querySelector('.units-view').scrollTop >= 230")
-        # A closed topic must also remain closed after a refresh.
-        page.locator('.unit-topic > summary').click()
+        # A closed unit must also remain closed after a refresh.
+        page.locator('.unit-card > summary').first.click()
         open_unit_menu(page, '[data-options-menu]')
         with page.expect_response(lambda r: r.url.endswith('/api/units')):
             page.locator('#reloadIndex').click()
-        page.wait_for_function("!document.querySelector('.unit-topic').open")
+        page.wait_for_function("!document.querySelector('.unit-card').open")
         browser.close()
 
 
@@ -1377,14 +1394,14 @@ def test_class_badges_filter_school_year_and_split_upper_school_terms(unit_app):
         page.reload(wait_until='networkidle')
         assert selected.inner_text() == '10'
         page.get_by_role('button', name='Q2', exact=True).click()
-        assert page.locator('.unit-card > summary').all_text_contents() == ['Zweites HalbjahrIn Bearbeitung04.02.2027']
+        assert page.locator('.unit-card .unit-title').all_text_contents() == ['Zweites Halbjahr']
         page.reload(wait_until='networkidle')
         assert selected.inner_text() == 'Q2'
-        assert page.locator('.unit-card > summary').all_text_contents() == ['Zweites HalbjahrIn Bearbeitung04.02.2027']
+        assert page.locator('.unit-card .unit-title').all_text_contents() == ['Zweites Halbjahr']
         page.get_by_role('button', name='Q1', exact=True).click()
-        assert page.locator('.unit-card > summary').all_text_contents() == ['Erstes HalbjahrIn Bearbeitung04.11.2026']
+        assert page.locator('.unit-card .unit-title').all_text_contents() == ['Erstes Halbjahr']
         page.get_by_role('button', name='Q4', exact=True).click()
-        assert page.locator('.unit-card > summary').all_text_contents() == ['Viertes HalbjahrIn Bearbeitung04.02.2027']
+        assert page.locator('.unit-card .unit-title').all_text_contents() == ['Viertes Halbjahr']
         open_unit_menu(page, '.unit-filters')
         page.locator('[data-year]').select_option('2025/2026')
         assert badges.all_text_contents() == ['6']
@@ -1766,8 +1783,53 @@ def test_browser_planning_sorts_exam_between_free_days(tmp_path):
         browser.close()
 
 
+def test_browser_planning_collapses_free_tail(tmp_path):
+    """Nach der letzten Einheit bleiben die naechsten freien Stunden sichtbar, der Rest klappt hinter einen Knopf."""
+    from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
+    from material_ui.app import create_app
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    base = tmp_path / 'unterricht/mathematik/klasse-10/potenzen'
+    write_qmd(base / 'einstieg' / 'ab.qmd', '---\ntitle: Test\n---\nText\n')
+    app = create_app(config=AppConfig(tmp_path))
+    runtime = app.extensions['material_runtime']
+    service = UnitService(runtime.config, runtime.services.documents)
+    unit = service.read(base / 'einstieg')
+    unit['data'].update(thema='Potenzen', einsatz=[{'datum': '2026-11-02'}])
+    service.save(unit['path'], unit['data'], unit['revision'])
+    free_days = [f'2026-11-{day:02d}' for day in range(9, 21)]
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.clock.set_fixed_time('2026-11-07T12:00:00+01:00')
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+        page.route('**/api/plugins/kalender/events?*', lambda route: route.fulfill(json={'events': [
+            {'startDate': day, 'teaching': {'klasse': 'klasse-10'}, 'units': [], 'title': 'Mathematik', 'lessonId': day}
+            for day in free_days]}))
+        page.route('**/api/plugins/kalender/holidays?*', lambda route: route.fulfill(json={'days': []}))
+        page.route('**/api/plugins/kalender/planning-markers', lambda route: route.fulfill(json={'rows': []}))
+        page.goto(url, wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        page.locator('[data-class="klasse-10"]').click()
+        more = page.locator('.unit-plan-more')
+        more.wait_for(state='visible')
+        assert page.locator('.unit-plan-day').count() == 12
+        # Fuenf Stunden bleiben sichtbar, die uebrigen sieben stehen hinter dem Knopf.
+        assert page.locator('.unit-plan-day:not([hidden])').count() == 5
+        assert page.locator('.unit-plan-day[hidden]').count() == 7
+        assert more.inner_text() == '7 weitere offene Stunden anzeigen'
+        assert more.get_attribute('aria-expanded') == 'false'
+        more.click()
+        assert page.locator('.unit-plan-day[hidden]').count() == 0
+        assert more.inner_text() == 'Weniger offene Stunden anzeigen'
+        assert more.get_attribute('aria-expanded') == 'true'
+        more.click()
+        assert page.locator('.unit-plan-day[hidden]').count() == 7
+        browser.close()
+
+
 @pytest.mark.parametrize('failed_endpoint', [None, 'events', 'holidays', 'planning-markers'])
-def test_browser_planning_rebuilds_topics_and_survives_api_failures(failed_endpoint):
+def test_browser_planning_keeps_chronological_order_and_survives_api_failures(failed_endpoint):
     from test_material_ui import sync_playwright
     if sync_playwright is None:
         pytest.skip('Playwright fehlt')
@@ -1789,49 +1851,37 @@ def test_browser_planning_rebuilds_topics_and_survives_api_failures(failed_endpo
         result = page.evaluate('''async failed => {
           const {renderUnitPlanning} = await import('/unit-planning.js');
           const host = document.querySelector('#host');
-          const states = new Map();
-          const watchDetails = (node, key, fallback) => {
-            node.dataset.stateKey = key;
-            node.open = states.get(key) ?? fallback;
-            node.addEventListener('toggle', () => { if (node.isConnected) states.set(key, node.open); });
-          };
           const setup = () => {
-            host.innerHTML = `<details class="unit-topic" data-topic-key="potenzen" open><summary>Potenzen</summary>
+            host.innerHTML = `<details class="unit-card" data-unit-path="exam" data-sort-date="2026-12-16"><summary>Klausur</summary></details>
               <details class="unit-card" data-unit-path="intro" data-sort-date="2026-11-10"><summary>Einführung</summary></details>
-              <details class="unit-card" data-unit-path="exam" data-sort-date="2026-12-16"><summary>Klausur</summary></details>
-              </details><details class="unit-topic" data-topic-key="other" open><summary>Anderes Thema</summary>
-              <details class="unit-card" data-unit-path="other" data-sort-date="2026-11-24"><summary>Andere Einheit</summary></details></details>`;
+              <details class="unit-card" data-unit-path="other" data-sort-date="2026-11-24"><summary>Andere Einheit</summary></details>`;
           };
           let markers = [{datum: '2026-11-17', titel: 'Trenner', farbe: '#d99a36'}];
           const api = async url => {
             if (failed && url.includes('/' + failed)) throw Error('offline');
             return url.includes('/events?') ? {events: []} : url.includes('/holidays?') ? {days: []} : {rows: markers};
           };
-          const options = {host, api, schoolClass: 'klasse-10', schoolYear: '2026/2027', schoolTerm: '', watchDetails, create: () => {}};
+          const options = {host, api, schoolClass: 'klasse-10', schoolYear: '2026/2027', schoolTerm: '', create: () => {}};
           setup(); await renderUnitPlanning(options);
-          const dates = [...host.querySelectorAll('.unit-card')].map(n => n.dataset.sortDate);
-          const examSection = host.querySelector('[data-unit-path="exam"]').parentElement;
-          const key = examSection.dataset.stateKey;
-          examSection.open = false;
-          await new Promise(resolve => setTimeout(resolve, 30));
-          await renderUnitPlanning(options);
-          const closedOnRefresh = !host.querySelector('[data-unit-path="exam"]').parentElement.open;
-          setup(); await renderUnitPlanning(options);
-          const closedOnRebuild = !host.querySelector('[data-unit-path="exam"]').parentElement.open;
-          // Remove the intervening unit and marker: both topic runs must coalesce.
-          host.querySelector('[data-unit-path="other"]').parentElement.remove();
+          // Karten und Trenner stehen nach ihrem Datum; Schuljahresgrenzen bleiben aussen vor.
+          const order = [...host.children].map(node => node.dataset.sortDate)
+            .filter(day => day && day >= '2026-11-01' && day < '2027-01-01');
+          const paths = [...host.querySelectorAll('.unit-card')].map(node => node.dataset.unitPath);
+          // Ein Neuaufbau verschiebt nur Knoten: eine geoeffnete Einheit bleibt offen.
+          host.querySelector('[data-unit-path="intro"]').open = true;
           markers = []; await renderUnitPlanning(options);
-          return {dates, key, closedOnRefresh, closedOnRebuild,
-            topics: host.querySelectorAll('.unit-topic').length,
+          return {order, paths,
+            keptOpen: host.querySelector('[data-unit-path="intro"]').open,
             cards: host.querySelectorAll('.unit-card').length,
             status: host.querySelector('[role="status"]').textContent};
         }''', failed_endpoint)
-        assert result['dates'] == ['2026-11-10', '2026-11-24', '2026-12-16']
-        assert result['key'] == 'potenzen', 'Zuklappzustand haengt am Thema, nicht am ersten Einheitenpfad'
-        assert result['closedOnRefresh']
-        assert result['closedOnRebuild']
-        assert result['topics'] == 1
-        assert result['cards'] == 2
+        expected = ['2026-11-10', '2026-11-24', '2026-12-16']
+        if failed_endpoint != 'planning-markers':
+            expected.insert(1, '2026-11-17')
+        assert result['order'] == expected
+        assert result['paths'] == ['intro', 'other', 'exam']
+        assert result['keptOpen']
+        assert result['cards'] == 3
         assert bool(result['status']) == bool(failed_endpoint)
         browser.close()
 
@@ -2380,7 +2430,7 @@ def test_view_switch_reuses_loaded_calendar_terms(unit_app):
         browser.close()
 
 
-def test_completion_filter_removes_emptied_topic(unit_app):
+def test_completion_filter_removes_empty_blocks(unit_app):
     from test_material_ui import LiveServer, free_port, sync_playwright
     if sync_playwright is None:
         pytest.skip('Playwright fehlt')
@@ -2399,7 +2449,7 @@ def test_completion_filter_removes_emptied_topic(unit_app):
         page.wait_for_selector('.unit-card')
         page.locator('[data-class="klasse-05"]').click()
         page.wait_for_function("document.querySelectorAll('.unit-card').length === 2")
-        assert page.locator('.unit-topic > summary').all_text_contents() == ['Potenzen']
+        assert page.locator('.unit-card .unit-badges').all_text_contents() == ['Potenzen', 'Potenzen']
 
         # Erste Einheit fertig melden, dann im Statusfilter die letzte offene ebenfalls.
         first = page.locator('.unit-card').first
@@ -2416,13 +2466,13 @@ def test_completion_filter_removes_emptied_topic(unit_app):
         expand_unit(last)
         last.get_by_role('button', name='Als fertig markieren', exact=True).click()
         page.wait_for_function("document.querySelectorAll('.unit-card').length === 0")
-        assert page.locator('.unit-topic, .unit-recurring').count() == 0
+        assert page.locator('.unit-card, .unit-recurring').count() == 0
         assert page.locator('.unit-empty', has_text='Keine Einheiten für diese Auswahl').count() == 1
         assert page.locator('.unit-empty [data-filter-reset]').is_visible()
         browser.close()
 
 
-def test_topic_collapse_survives_rerender_and_menu_escape(unit_app):
+def test_unit_expansion_survives_rerender_and_menu_escape(unit_app):
     from test_material_ui import LiveServer, free_port, sync_playwright
     if sync_playwright is None:
         pytest.skip('Playwright fehlt')
@@ -2437,16 +2487,16 @@ def test_topic_collapse_survives_rerender_and_menu_escape(unit_app):
         page.locator('[data-class="klasse-05"]').click()
         page.wait_for_function("document.querySelectorAll('.unit-card').length === 2")
 
-        topic = page.locator('.unit-topic').first
-        title = topic.locator(':scope > summary').inner_text()
-        assert topic.get_attribute('open') is not None
-        topic.locator(':scope > summary').click()
-        assert topic.get_attribute('open') is None
+        card = page.locator('.unit-card').first
+        path = card.get_attribute('data-unit-path')
+        # Die geoeffnete Datei waehlt ihre Einheit aus und klappt sie auf.
+        assert card.get_attribute('open') is not None
+        card.locator(':scope > summary').click()
+        page.wait_for_function("path => !document.querySelector(`[data-unit-path=\"${path}\"]`).open", arg=path)
         # Ein Filterwechsel baut die Sektion neu auf; der Zuklappzustand bleibt.
         page.locator('[data-show-undated]').check()
         page.wait_for_function("document.querySelector('[data-show-undated]').checked")
-        closed = page.locator('.unit-topic').filter(has=page.locator('summary', has_text=title)).first
-        assert closed.get_attribute('open') is None
+        assert page.locator(f'[data-unit-path="{path}"]').get_attribute('open') is None
 
         # Esc schliesst das Menue und gibt den Fokus an seinen Ausloeser zurueck.
         open_unit_menu(page, '.unit-filters')

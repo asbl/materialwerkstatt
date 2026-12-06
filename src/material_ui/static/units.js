@@ -154,16 +154,34 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     }
     return [...choices.values()].sort((a, b) => a.grade - b.grade || a.half.localeCompare(b.half));
   }
+  // Der Termin steht als eigene Spalte vor der Einheit: Tag fett, Jahr klein
+  // darunter, damit die Spalte auch ohne Schuljahresfilter schmal bleibt.
   const dateSummary = unit => {
     const dates = [...new Set(uses(unit).map(use => use.datum))].sort();
-    if (!dates.length) return unit.data.datumsneutral ? 'wiederkehrend' : 'Ohne Datum';
-    // Ohne Schuljahresfilter sind die Jahre nicht eindeutig: dann das Jahr nennen.
-    const label = value => (schoolYear ? labelDate(value).slice(0, 5) : labelDate(value));
+    if (!dates.length) return '';
+    const label = value => (schoolYear ? labelDate(value).slice(0, 5)
+      : `${labelDate(value).slice(0, 6)}<small class="unit-date-year">${esc(value.slice(0, 4))}</small>`);
     const more = dates.length > 1
-      ? ` <small class="unit-dates-more" title="${esc(dates.map(labelDate).join(' · '))}">+${dates.length - 1}</small>`
+      ? `<small class="unit-dates-more" title="${esc(dates.map(labelDate).join(' · '))}">+${dates.length - 1}</small>`
       : '';
     return `<time datetime="${esc(dates[0])}" title="${labelDate(dates[0])}">${label(dates[0])}</time>${more}`;
   };
+  // Die Farbe haengt stabil am Themennamen: gleiche Themen haben ueberall dieselbe
+  // Farbe. Jedes Segment der Themenfolge wird ein Badge, damit eine Einheit mit
+  // zwei Themen ohne Ueberschrift erkennbar bleibt. Der feste Startwert des Hashes
+  // verteilt die ueblichen Themen auf deutlich unterscheidbare Farbtoene.
+  const TOPIC_HASH_SEED = 74;
+  const topicHue = part => {
+    let hash = TOPIC_HASH_SEED;
+    for (const char of normalizeSearch(part)) hash = Math.imul(hash ^ char.codePointAt(0), 0x01000193);
+    return Math.floor((Math.abs(hash) % 360) / 10) * 10;
+  };
+  const topicBadges = unit => (unit.data.thema || '').split('/').map(part => part.trim()).filter(Boolean)
+    .map(part => `<span class="unit-badge" style="--topic-hue:${topicHue(part)}">${esc(part)}</span>`).join('');
+  // Ohne Termin bleibt die Datumsspalte leer; der Hinweis steht neben dem Titel,
+  // damit die Spalte auch im schmalen Fenster nicht den Titel verdraengt.
+  const undatedLabel = unit => (uses(unit).length ? ''
+    : `<small class="unit-date-none">${unit.data.datumsneutral ? 'wiederkehrend' : 'Ohne Datum'}</small>`);
   const firstDate = unit => uses(unit).map(use => use.datum).sort()[0] || '9999';
   function typeIcon(type) {
     return `<svg class="icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg#${type}"></use></svg>`;
@@ -187,7 +205,6 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     if (!active || !reveal) return;
     const card = [...section.querySelectorAll('.unit-card')].find(card => card.dataset.unitPath === path);
     if (!card) return;
-    const topic = card.closest('.unit-topic'); if (topic) topic.open = true;
     card.open = true;
     card.querySelector(':scope > summary').scrollIntoView({ block: 'nearest' });
   }
@@ -720,79 +737,65 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     watchDetails(section.querySelector('.unit-filters'), 'filters');
     renderLoadErrors();
     const visibleUnits = displayedUnits().filter(unit => unit.klasse === schoolClass && passesFilters(unit, { completionFilter, tagFilter, subjectFilter, groupFilter, onlyUndated, groupDefaults, schoolYear, searchFilter }) && (uses(unit).length || unit.data.datumsneutral || ((showUndated || onlyUndated) && !(unit.data.einsatz || []).length) || drafts.has(unit.path) || quickDates.has(unit.path) || (justCreated.has(unit.path) && !(unit.data.einsatz || []).length)));
-    const topicOf = unit => (unit.data.datumsneutral ? '' : unit.data.thema.split('/').map(part => part.trim()).filter(Boolean).join(' / '));
-    const topicKey = (klasse, fach, topic) => `topic:${klasse}:${fach}:${topic}`;
-    const groups = new Map();
-    for (const unit of visibleUnits) {
-      // Fach gehoert zum Gruppenschluessel: gleichnamige Themen zweier Faecher
-      // bleiben getrennt.
-      const topic = topicOf(unit), fach = unit.fach || '';
-      const key = `${fach}\u0000${topic}`;
-      if (!groups.has(key)) groups.set(key, { topic, fach, entries: [], first: '9999' });
-      const group = groups.get(key);
-      group.entries.push(unit);
-      if (firstDate(unit) < group.first) group.first = firstDate(unit);
-    }
     const multipleSubjects = new Set(visibleUnits.map(unit => unit.fach).filter(Boolean)).size > 1;
     const container = section.querySelector('[data-groups]');
     // Karten sofort zeigen: die Terminzeilen haengen sich ein, sobald der
     // Kalender geantwortet hat. Bis dahin ist nur der Bereich „beschäftigt“.
     container.setAttribute('aria-busy', 'true');
     renderFilterChips(section.querySelector('[data-filter-chips]'), visibleUnits.length);
-    function renderGroups(nodes, parent) {
-      for (const [key, node] of [...nodes].sort((a, b) => a[1].first.localeCompare(b[1].first) || a[1].topic.localeCompare(b[1].topic, 'de'))) {
-        const topic = node.topic;
-        const group = document.createElement(topic ? 'details' : 'div');
-        group.className = topic ? 'unit-topic' : 'unit-recurring';
-        group.dataset.sortDate = node.first;
-        // Ein Zuklappzustand pro Klasse, Fach und Thema; die Planung teilt Themen
-        // in mehrere Läufe und verwendet denselben Schlüssel.
-        group.dataset.topicKey = topicKey(schoolClass, node.fach, topic);
-        if (topic) {
-          const fach = multipleSubjects && node.fach ? `<small class="unit-fach">${esc(node.fach)}</small>` : '';
-          group.innerHTML = `<summary>${esc(topic)}${fach}</summary>`;
-          watchDetails(group, group.dataset.topicKey, true);
-        }
-        for (const unit of node.entries.sort((a, b) => firstDate(a).localeCompare(firstDate(b)) || a.data.titel.localeCompare(b.data.titel, 'de'))) {
-          const card = document.createElement('details');
-          card.className = `unit-card${unit.data.typ === 'klausur' ? ' unit-exam' : ''}`;
-          card.dataset.sortDate = firstDate(unit);
-          card.dataset.unitPath = unit.path;
-          // Share a native accordion group across topics, including programmatic opens.
-          card.setAttribute('name', 'material-ui-unit');
-          watchDetails(card, `unit:${unit.path}`, justCreated.has(unit.path) || drafts.has(unit.path) || quickDates.has(unit.path));
-          const description = unit.data.kurzbeschreibung.trim();
-          const showDescription = description && !/^Materialien:/i.test(description) && description !== unit.data.titel;
-          const tags = unit.data.tags || [];
-          card.innerHTML = `<summary><span class="unit-drag-handle" aria-hidden="true" title="Auf eine freie Stunde ziehen"></span><span class="unit-title">${esc(unit.data.titel)}</span>${unit.data.typ === 'klausur' ? '<small class="unit-type">Klausur</small>' : ''}<small class="unit-completion ${unit.data.fertig ? 'is-done' : ''}">${unit.data.fertig ? 'Fertig' : 'In Bearbeitung'}</small><small class="unit-dates">${dateSummary(unit)}</small></summary>
+    function unitCard(unit, sortDate) {
+      const card = document.createElement('details');
+      card.className = `unit-card${unit.data.typ === 'klausur' ? ' unit-exam' : ''}`;
+      card.dataset.sortDate = sortDate;
+      card.dataset.unitPath = unit.path;
+      // Share a native accordion group across units, including programmatic opens.
+      card.setAttribute('name', 'material-ui-unit');
+      watchDetails(card, `unit:${unit.path}`, justCreated.has(unit.path) || drafts.has(unit.path) || quickDates.has(unit.path));
+      const description = unit.data.kurzbeschreibung.trim();
+      const showDescription = description && !/^Materialien:/i.test(description) && description !== unit.data.titel;
+      const tags = unit.data.tags || [];
+      const fach = multipleSubjects && unit.fach ? `<small class="unit-fach">${esc(unit.fach)}</small>` : '';
+      card.innerHTML = `<summary><span class="unit-drag-handle" aria-hidden="true" title="Auf eine freie Stunde ziehen"></span><span class="unit-when">${dateSummary(unit)}</span><span class="unit-head"><span class="unit-title">${esc(unit.data.titel)}</span>${unit.data.typ === 'klausur' ? '<small class="unit-type">Klausur</small>' : ''}${fach}${undatedLabel(unit)}<small class="unit-completion ${unit.data.fertig ? 'is-done' : ''}">${unit.data.fertig ? 'Fertig' : 'In Bearbeitung'}</small></span><span class="unit-badges">${topicBadges(unit)}</span></summary>
             <p class="unit-tags"${tags.length ? ' aria-label="Tags"' : ''} data-tags-row>${tags.map(tag => `<span class="tag-chip">${esc(tag)}</span>`).join(' ')}<button type="button" class="icon-button unit-inline-edit" data-edit-tags aria-label="${tags.length ? 'Tags bearbeiten' : 'Tags hinzufügen'}" title="${tags.length ? 'Tags bearbeiten' : 'Tags hinzufügen'}">${typeIcon('rename')}</button></p>
             <div data-quick-date-form></div><ul class="unit-materials" data-materials aria-label="Materialien"></ul>
             ${showDescription ? `<details class="unit-notes"><summary>Notizen<button type="button" class="icon-button unit-inline-edit" data-edit-notes aria-label="Notizen bearbeiten" title="Notizen bearbeiten">${typeIcon('rename')}</button></summary><p data-notes-text>${esc(description)}</p></details>` : ''}
             <div class="unit-actions"><button type="button" class="unit-edit" data-quick-date aria-label="Termine anzeigen und bearbeiten" title="Vorhandene Termine anzeigen und bearbeiten">${typeIcon('history')} Termine</button><button type="button" class="unit-edit" data-new-worksheet title="Neues Arbeitsblatt anlegen">${typeIcon('plus')} AB</button><button type="button" class="unit-edit" data-new-note title="Neue Notiz zur Einheit anlegen">${typeIcon('plus')} Notiz</button><button type="button" class="unit-edit" data-edit aria-label="Einheit bearbeiten">${typeIcon('settings')}<span>Bearbeiten</span></button></div><div data-editor></div>`;
-          card.querySelector(':scope > summary').addEventListener('click', () => selectUnit(unit.path));
-          renderMaterials(unit, card.querySelector('[data-materials]'));
-          renderLernstand(unit, card);
-          if (!unit.data.lernstand) renderUnitActions(unit, card.querySelector('.unit-actions'));
-          card.querySelector('[data-new-note]').addEventListener('click', () => createNote(unit));
-          card.querySelector('[data-new-worksheet]').addEventListener('click', () => createWorksheet(unit));
-          card.querySelector('[data-quick-date]').onclick = () => {
-            if (!quickDates.has(unit.path)) {
-              const existing = existingDateRows(unit);
-              quickDates.set(unit.path, { unit: structuredClone(unit), existing, dates: existing.length ? [] : [''], lerngruppe: '' });
-            }
-            selectUnit(unit.path); persistWorkspace(); renderQuickDates(unit, card); card.querySelector('.unit-quick-dates input[type=date]')?.focus();
-          };
-          if (quickDates.has(unit.path)) renderQuickDates(unit, card);
-          for (const details of card.querySelectorAll('.unit-notes')) watchDetails(details, `${unit.path}:${details.className}`);
-          card.querySelector('[data-edit]').addEventListener('click', () => edit(unit, card));
-          group.append(card);
-          if (drafts.has(unit.path)) edit(unit, card);
+      card.querySelector(':scope > summary').addEventListener('click', () => selectUnit(unit.path));
+      renderMaterials(unit, card.querySelector('[data-materials]'));
+      renderLernstand(unit, card);
+      if (!unit.data.lernstand) renderUnitActions(unit, card.querySelector('.unit-actions'));
+      card.querySelector('[data-new-note]').addEventListener('click', () => createNote(unit));
+      card.querySelector('[data-new-worksheet]').addEventListener('click', () => createWorksheet(unit));
+      card.querySelector('[data-quick-date]').onclick = () => {
+        if (!quickDates.has(unit.path)) {
+          const existing = existingDateRows(unit);
+          quickDates.set(unit.path, { unit: structuredClone(unit), existing, dates: existing.length ? [] : [''], lerngruppe: '' });
         }
-        parent.append(group);
-      }
+        selectUnit(unit.path); persistWorkspace(); renderQuickDates(unit, card); card.querySelector('.unit-quick-dates input[type=date]')?.focus();
+      };
+      if (quickDates.has(unit.path)) renderQuickDates(unit, card);
+      for (const details of card.querySelectorAll('.unit-notes')) watchDetails(details, `${unit.path}:${details.className}`);
+      card.querySelector('[data-edit]').addEventListener('click', () => edit(unit, card));
+      if (drafts.has(unit.path)) edit(unit, card);
+      return card;
     }
-    renderGroups(groups, container);
-    if (!groups.size) {
+    // Das Datum ordnet die Liste, das Thema steht als Badge an der Einheit: ein
+    // Thema mit zwei Abschnitten braucht keine eigene Ueberschrift mehr.
+    const cards = visibleUnits.map(unit => ({ unit, first: firstDate(unit) }));
+    cards.sort((a, b) => a.first.localeCompare(b.first) || a.unit.data.titel.localeCompare(b.unit.data.titel, 'de'));
+    const withoutDate = ({ unit, first }) => first === '9999' || unit.data.datumsneutral;
+    for (const card of cards) if (!withoutDate(card)) container.append(unitCard(card.unit, card.first));
+    // Datumsneutrale Einheiten und solche ohne Termin folgen am Ende: sie gehoeren
+    // in keine Datumsfolge.
+    const recurring = cards.filter(withoutDate);
+    if (recurring.length) {
+      const block = document.createElement('div');
+      block.className = 'unit-recurring';
+      block.dataset.sortDate = '9999';
+      for (const card of recurring) block.append(unitCard(card.unit, card.first));
+      container.append(block);
+    }
+    if (!visibleUnits.length) {
       const empty = document.createElement('p');
       empty.className = 'unit-empty';
       empty.textContent = classes.length
@@ -806,7 +809,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       }
       container.append(empty);
     }
-    const planningOptions = { host: container, api, schoolClass, schoolYear, schoolTerm, watchDetails,
+    const planningOptions = { host: container, api, schoolClass, schoolYear, schoolTerm,
       assign: (event, row, trigger) => assignToLesson(event, row, trigger),
       move: (event, row, trigger, unitPath) => moveLesson(event, row, trigger, unitPath),
       create: event => {
@@ -885,8 +888,6 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     captureView(); skipCapture = true;
     selectedUnitPath = unit.path; pendingRevealPath = '';
     schoolClass = unit.klasse; schoolYear = ''; schoolTerm = unitTerm(unit); searchFilter = ''; tagFilter = ''; completionFilter = ''; subjectFilter = ''; groupFilter = ''; onlyUndated = false; showUndated = true;
-    const topic = unit.data.thema.split('/').map(part => part.trim()).filter(Boolean).join(' / ');
-    expanded.set(`topic:${unit.klasse}:${unit.fach || ''}:${topic}`, true);
     expanded.set(`unit:${unit.path}`, true);
   }
   function revealNavigationTarget() {

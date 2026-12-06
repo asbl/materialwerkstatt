@@ -65,15 +65,20 @@ führen zu einem Konflikt statt zum Überschreiben. **Aktualisieren** liest exte
 Das Feld `thema` bündelt unterschiedliche Ordner unter derselben Themenfolge,
 z. B. `Arithmetik / Multiplikation`. Deshalb sind keine Ordnerumzüge notwendig.
 
-Die Themenfolge wird als eine Themenüberschrift dargestellt, z. B.
-**Arithmetik / Multiplikation**, darunter direkt die Einheiten. Sind Einheiten
-mehrerer Fächer sichtbar, nennt die Überschrift zusätzlich das Fach; gleichnamige
-Themen verschiedener Fächer bleiben getrennt. Im Einheitenkopf steht der nächste
-Termin, weitere Termine nennt eine Anzahl und alle Daten der Tooltip. Ohne
-Schuljahresfilter erscheint zusätzlich das Jahr. Themen lassen sich zuklappen; der
-Zustand bleibt pro Klasse, Fach und Thema erhalten, auch wenn neue Termine das
-Thema in mehrere Abschnitte teilen. In Klasse 05 sind Multiplikationsmaterialien aus Numeracy,
-Fördermaterial und den regulären Einheiten unter diesem Thema zusammengeführt.
+Die Einheiten stehen untereinander nach ihrem nächsten Termin, das Datum führt als
+eigene Spalte. Die Themenfolge steht als farbige Badges an der Einheit:
+`Arithmetik / Multiplikation` wird zu zwei Badges. Die Farbe hängt stabil am
+Themennamen, gleiche Themen sehen also überall gleich aus; verwandte Themen können
+ähnliche Töne bekommen. Zwei Einheiten zu verschiedenen Themen, die am selben Tag
+liegen, stehen dadurch direkt untereinander, und eine Themenüberschrift braucht die
+Liste nicht mehr. Kalendertermine und freie Stunden reihen sich weiterhin
+chronologisch zwischen die Einheiten ein. Datumsneutrale Einheiten und Einheiten
+ohne Termin folgen am Ende; einen Termin zeigt bei ihnen die Datumsspalte trotzdem
+an. Weitere Termine nennt eine Anzahl neben dem Datum, alle Daten stehen im
+Tooltip. Ohne Schuljahresfilter erscheint das Jahr klein unter dem Tag. Sind
+Einheiten mehrerer Fächer sichtbar, nennt der Einheitenkopf zusätzlich das Fach.
+In Klasse 05 sind Multiplikationsmaterialien aus Numeracy, Fördermaterial und den
+regulären Einheiten unter demselben Thema zusammengeführt.
 
 Offene Entwürfe bleiben pro Einheit beim Wechsel von Klasse, Schuljahr oder
 Ansicht sowie beim Aktualisieren und beim Speichern einer anderen Einheit erhalten.
@@ -363,11 +368,14 @@ geladen sind. Ein Wechsel der Ansicht verwendet die bereits geladenen Termine we
 erst **Aktualisieren** holt sie neu.
 
 Kommende, noch unbelegte Unterrichtstage stehen als schmale Zeilen **Noch offen**
-zwischen den Themenblöcken, nach Datum des Themenbeginns eingeordnet. Mehrere
+chronologisch zwischen den Einheiten, nach ihrem eigenen Datum eingeordnet. Mehrere
 Stunden am selben Tag werden zusammengefasst. Erst beim Aufklappen erscheinen
 Uhrzeit, Kurs und die dezenten Aktionen **+ Lerneinheit** und **Ausfall**.
 Zugeordnete Termine werden nicht noch einmal als freie Termine angezeigt, auch
-wenn die zugehörige Einheit durch einen Filter ausgeblendet ist.
+wenn die zugehörige Einheit durch einen Filter ausgeblendet ist. Sind nach der
+letzten Einheit mehr als acht freie Stunden offen, bleiben die nächsten fünf
+sichtbar; den Rest holt **N weitere offene Stunden anzeigen** hervor, ohne dass
+Stunden verschwinden.
 
 **+ Lerneinheit** öffnet das Anlegeformular mit Datum, Klasse, Fach und Lerngruppe.
 **Ausfall** kennzeichnet genau dieses Vorkommen lokal; **Ausfall aufheben** macht

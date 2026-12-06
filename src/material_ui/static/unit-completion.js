@@ -54,18 +54,18 @@ export function createUnitCompletion({ api, getSection, getUnits, getCompletionF
       for (const button of card.querySelectorAll('[data-unit-done]')) button.textContent = done ? '✓ Fertig' : 'Als fertig markieren';
       if (!matchesCompletion({ data: { fertig: done } }, getCompletionFilter())) {
         card.remove();
-        pruneEmptyGroups();
+        pruneEmptyBlocks();
       }
     }
     completionControls(unit.path, false);
     getSection().querySelector('[data-status]').textContent = '';
   }
-  // Ein Statusfilter darf keine leeren Themenkoepfe zuruecklassen: die letzte
-  // Karte eines Themas nimmt den Rahmen mit. Bleibt gar nichts uebrig, zeigt
-  // ein voller Aufbau den leeren Zustand samt Filter-Reset.
-  function pruneEmptyGroups() {
-    for (const group of getSection().querySelectorAll('.unit-topic, .unit-recurring')) {
-      if (!group.querySelector('.unit-card')) group.remove();
+  // Ein Statusfilter darf keinen leeren Block der undatierten Einheiten
+  // zuruecklassen. Bleibt gar nichts uebrig, zeigt ein voller Aufbau den leeren
+  // Zustand samt Filter-Reset.
+  function pruneEmptyBlocks() {
+    for (const block of getSection().querySelectorAll('.unit-recurring')) {
+      if (!block.querySelector('.unit-card')) block.remove();
     }
     if (!getSection().querySelector('[data-groups] .unit-card')) render();
   }

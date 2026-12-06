@@ -44,8 +44,8 @@ export function preloadUnitPlanning({ api, schoolYear = '' }) {
   cached(`holidays:${queryFrom}:${to}`, () => api(`/api/plugins/kalender/holidays?from=${queryFrom}&to=${to}`)).catch(() => {});
 }
 
-// Enrich the existing unit tree; never render a second calendar alongside it.
-export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, schoolTerm, create, assign = null, move = null, watchDetails }) {
+// Enrich the existing unit list; never render a second calendar alongside it.
+export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, schoolTerm, create, assign = null, move = null }) {
   const today = new Date().toLocaleDateString('sv-SE');
   const range = planningQuery(schoolYear, today);
   const { startYear, from, queryFrom } = range;
@@ -117,7 +117,7 @@ export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, s
             event.cancelled = !event.cancelled;
             // Preserve the open tree and update every appearance of this occurrence.
             planningCache.clear();
-            await renderUnitPlanning({ host, api, schoolClass, schoolYear, schoolTerm, create, assign, move, watchDetails });
+            await renderUnitPlanning({ host, api, schoolClass, schoolYear, schoolTerm, create, assign, move });
           } catch (error) { status.textContent = error.message; cancel.disabled = false; }
         };
         parent.append(row);
@@ -175,40 +175,12 @@ export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, s
       button.onclick = () => editPlanningMarker({ host, api, schoolClass, schoolYear, schoolTerm, create }, marker);
       line.append(button); host.append(line);
     }
-    // Rebuild runs from stable topic identities, including previously split topics.
+    // Einheiten, freie Stunden und Trenner stehen chronologisch untereinander:
+    // die Reihenfolge kommt allein aus dem Datum, nicht aus Themenueberschriften.
     const previousFocus = document.activeElement;
-    const entries = [], owners = new Map(), templates = new Map();
-    for (const node of [...host.children]) {
-      if (node.matches('.unit-topic, .unit-recurring')) {
-        const key = node.dataset.topicKey;
-        if (!templates.has(key)) templates.set(key, node);
-        for (const card of node.querySelectorAll(':scope > .unit-card')) {
-          owners.set(card, key); entries.push(card);
-        }
-        node.remove();
-      } else entries.push(node);
-    }
+    const entries = [...host.children];
     entries.sort((a, b) => (a.dataset.sortDate || '9999').localeCompare(b.dataset.sortDate || '9999'));
-    let previousOwner = null, run = null;
-    for (const node of entries) {
-      if (!owners.has(node)) { host.append(node); previousOwner = null; continue; }
-      const key = owners.get(node);
-      if (key !== previousOwner) {
-        const template = templates.get(key);
-        run = template.cloneNode(false);
-        run.removeAttribute('data-state-key');
-        run.dataset.sortDate = node.dataset.sortDate;
-        const summary = template.querySelector(':scope > summary');
-        if (summary) {
-          run.append(summary.cloneNode(true));
-          // Zuklappzustand folgt dem Thema (Klasse, Fach, Thema), nicht dem ersten
-          // Einheitenpfad eines Laufs: neue Termine teilen das Thema neu auf.
-          watchDetails?.(run, key, true);
-        }
-        host.append(run); previousOwner = key;
-      }
-      run.append(node);
-    }
+    for (const node of entries) host.append(node);
     collapseFreeTail(host, openDays);
     host.append(status);
     // Karten werden beim Neuaufbau kurz aus- und wieder eingehaengt; der
@@ -227,16 +199,17 @@ export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, s
   }
 }
 
-// Nach der letzten Einheit stehen alle freien Stunden bis zum Schuljahresende. Davon bleiben
-// die naechsten Termine sichtbar, der Rest klappt hinter einen Knopf: Die Liste bleibt
-// kurz, ohne dass Stunden verschwinden (der Knopf nennt die Anzahl).
+// Freie Stunden stehen chronologisch zwischen den Einheiten; nach der letzten Einheit
+// folgt der Rest bis zum Schuljahresende. Davon bleiben die naechsten sichtbar, der
+// Ueberhang klappt hinter einen Knopf: Die Liste bleibt kurz, ohne dass Stunden
+// verschwinden (der Knopf nennt die Anzahl).
 const FREE_TAIL_VISIBLE = 5;
 const FREE_TAIL_THRESHOLD = 8;
 function collapseFreeTail(host, openDays) {
   const children = [...host.children];
   let lastRun = -1;
-  // Wiederkehrende Gruppen haben kein Datum und stehen ohnehin am Ende der Liste.
-  children.forEach((node, index) => { if (node.matches('.unit-topic')) lastRun = index; });
+  // Einheiten ohne Termin stehen ohnehin am Ende der Liste.
+  children.forEach((node, index) => { if (node.matches('.unit-card')) lastRun = index; });
   const days = children.slice(lastRun + 1).filter(node => node.matches('.unit-plan-day'));
   if (days.length <= FREE_TAIL_THRESHOLD) return;
   const hideable = days.slice(FREE_TAIL_VISIBLE).filter(node => !openDays.has(node.dataset.planKey));
