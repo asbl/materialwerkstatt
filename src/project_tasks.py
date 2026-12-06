@@ -840,7 +840,7 @@ def material_index(_ctx) -> None:
     ohne_text = sum(dokument["ohne_text"] for dokument in index["dokumente"].values())
     print(
         f"Index gebaut: {len(index['dokumente'])} PDF(s) aus wissen/_pdf-erschliessung.json, "
-        f"{ohne_text} Seite(n) ohne Text (Scan? OCR mit inv wissen-ocr noetig)."
+        f"{ohne_text} Seite(n) ohne Text (Scan? OCR mit inv erschliessung-ocr noetig)."
     )
 
 
