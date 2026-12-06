@@ -115,6 +115,17 @@ def test_fehlerart_trennt_zeitlimit_von_defekt():
     assert komprimieren.fehlerart(RuntimeError("kaputt")) == "defekt"
 
 
+def test_qpdf_warnungen_gelten_als_erfolg(monkeypatch):
+    """Beschädigte Dateien beenden qpdf mit 3 und liefern trotzdem ein brauchbares Ergebnis."""
+    monkeypatch.setattr(komprimieren.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=3, stderr=b""))
+    komprimieren._qpdf(["quelle.pdf"], 10)
+
+    monkeypatch.setattr(komprimieren.subprocess, "run",
+                        lambda *args, **kwargs: SimpleNamespace(returncode=2, stderr=b"qpdf: nicht lesbar\n"))
+    with pytest.raises(RuntimeError, match="nicht lesbar"):
+        komprimieren._qpdf(["quelle.pdf"], 10)
+
+
 @needs_tools
 def test_vorfilter_laesst_scans_durch(project):
     fresh(project)

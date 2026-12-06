@@ -238,6 +238,14 @@ def _seitenzahl(path: Path) -> int:
         return 0
 
 
+def _qpdf(argumente: list[str], timeout: int) -> None:
+    """qpdf endet bei beschädigten Dateien mit 3 („mit Warnungen"); das Ergebnis ist dann brauchbar."""
+    result = subprocess.run(["qpdf", *argumente], capture_output=True, timeout=timeout)
+    if result.returncode not in (0, 3):
+        meldung = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise RuntimeError(meldung[-1] if meldung else f"qpdf endete mit {result.returncode}")
+
+
 def ghostscript(src: Path, dst: Path, profile: Profile) -> dict:
     """Verkleinert `src` nach `dst`, lange Dokumente seitenblockweise. Gibt Kennzahlen für das Manifest zurück.
 
@@ -263,16 +271,19 @@ def ghostscript(src: Path, dst: Path, profile: Profile) -> dict:
             if time.monotonic() > frist:
                 raise Zeitlimit(f"Gesamtbudget von {GESAMT_BUDGET_SEKUNDEN} s nach Seite {start - 1} erschöpft")
             roh, teil = arbeit / f"roh-{start:04d}.pdf", arbeit / f"block-{start:04d}-{ende:04d}.pdf"
-            subprocess.run(["qpdf", str(src), "--pages", ".", f"{start}-{ende}", "--", str(roh)],
-                           check=True, capture_output=True, timeout=600)
+            try:
+                _qpdf([str(src), "--pages", ".", f"{start}-{ende}", "--", str(roh)], 600)
+            except RuntimeError:
+                # Nicht jede Datei lässt sich zerlegen; dann eben wie bisher das ganze Dokument.
+                engine.shrink_pdf(src, dst, dpi=profile.dpi, qfactor=profile.qualitaet, timeout=GESAMT_BUDGET_SEKUNDEN)
+                return {"bloecke": 1}
             try:
                 engine.shrink_pdf(roh, teil, dpi=profile.dpi, qfactor=profile.qualitaet, timeout=BLOCK_BUDGET_SEKUNDEN)
             except subprocess.TimeoutExpired as error:
                 raise Zeitlimit(f"Ghostscript braucht für Seite {start}-{ende} länger als {BLOCK_BUDGET_SEKUNDEN} s") from error
             roh.unlink(missing_ok=True)
             teile.append(teil)
-        subprocess.run(["qpdf", "--empty", "--pages", *map(str, teile), "--", str(dst)],
-                       check=True, capture_output=True, timeout=900)
+        _qpdf(["--empty", "--pages", *map(str, teile), "--", str(dst)], 900)
         if _seitenzahl(dst) != seiten:
             raise RuntimeError(f"Zusammenfügen ergab {_seitenzahl(dst)} statt {seiten} Seiten")
         return {"bloecke": len(teile)}
