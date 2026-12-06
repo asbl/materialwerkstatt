@@ -108,6 +108,17 @@ def test_identical_files_are_processed_once(project):
     assert "Duplikate (1" in pipeline.report(FACH, load_manifest(FACH))
 
 
+def test_duplicates_do_not_count_as_open_compression_work(project):
+    make_scan_pdf(books(project) / "a.pdf", seed=4)
+    shutil.copy(books(project) / "a.pdf", books(project) / "b.pdf")
+    pipeline.update("testfach")
+
+    zeilen = pipeline.report(FACH, load_manifest(FACH)).splitlines()
+    kompression = next(z for z in zeilen if "Komprimierung:" in z)
+    assert "offen 1" in kompression, f"nur das Original ist offen: {kompression}"
+    assert "offen 2" not in kompression, f"die Dublette ist keine offene Arbeit: {kompression}"
+
+
 # ---------------------------------------------------------------- features Ghostscript would drop
 
 def scan_with(project, name: str, *, form: bool = False, toc: bool = False) -> Path:
