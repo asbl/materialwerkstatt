@@ -156,6 +156,31 @@ def test_verlinse_ersetzt_auch_includepdf_pfad(tmp_path):
     assert "\\includepdf[pages=-,fitpaper=true]{../../../wissen/arbeitsblatt/mathematik/klasse-10/trigonometrie/01-erste-ubungen.pdf}" in text
 
 
+def test_verlinse_ersetzt_jeden_includepdf_verweis(tmp_path):
+    """Mehrteilige Arbeitsblätter haben mehrere include-Verweise; alle müssen dem PDF folgen."""
+    qmd = tmp_path / "unterricht" / "klasse-10" / "01-erste-ubungen.qmd"
+    qmd.parent.mkdir(parents=True)
+    qmd.write_text(
+        "---\n"
+        "title: 01 Erste Übungen\n"
+        "material:\n"
+        "  import:\n"
+        "    kind: onlyoffice\n"
+        "    mode: pdfpages\n"
+        "    source: _eingang/onlyoffice/01 Erste Übungen.docx\n"
+        "    source-pages: 5\n"
+        "---\n\n"
+        "\\includepdf[pages=1-2,noautoscale=true]{../../../_eingang/onlyoffice/01-original.pdf}\n"
+        "\\includepdf[pages=5,noautoscale=true]{../../../_eingang/onlyoffice/01-original.pdf}\n",
+        encoding="utf-8",
+    )
+    modul.verlinse_import_pdf(qmd, "wissen/arbeitsblatt/mathematik/klasse-10/01.pdf", root=tmp_path)
+    text = qmd.read_text(encoding="utf-8")
+    assert "_eingang/onlyoffice/01-original.pdf" not in text
+    assert text.count(r"\includepdf") == 2
+    assert text.count("wissen/arbeitsblatt/mathematik/klasse-10/01.pdf") == 3  # Header einmal, Körper zweimal
+
+
 def test_verlinse_ohne_docx_quelle_wird_abgelehnt(tmp_path):
     qmd = tmp_path / "ohne-import.qmd"
     qmd.write_text("---\ntitle: Ohne\n---\n\nKörper.\n", encoding="utf-8")

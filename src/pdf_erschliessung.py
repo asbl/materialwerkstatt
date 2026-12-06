@@ -164,7 +164,9 @@ def verlinse_import_pdf(qmd_pfad: Path, pdf_pfad: str, *, root: Path = ROOT_DIR)
     body = parts.body
     if _INCLUDEPDF_MUSTER.search(body):
         relativ = os.path.relpath((root / pdf_pfad).resolve(), qmd_pfad.parent)
-        body = _INCLUDEPDF_MUSTER.sub(lambda m: m.group(1) + relativ + m.group(3), body, count=1)
+        # Mehrteilige Arbeitsblätter setzen je Seitenbereich einen \\includepdf-Verweis; nach dem
+        # Erschließen ist der Staging-Ordner leer, also müssen alle auf den neuen Ort zeigen.
+        body = _INCLUDEPDF_MUSTER.sub(lambda m: m.group(1) + relativ + m.group(3), body)
     atomic_write_text(qmd_pfad, parts.prefix + neuer_header + parts.closing + body)
     return qmd_pfad
 
