@@ -176,8 +176,24 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     for (const char of normalizeSearch(part)) hash = Math.imul(hash ^ char.codePointAt(0), 0x01000193);
     return Math.floor((Math.abs(hash) % 360) / 10) * 10;
   };
-  const topicBadges = unit => (unit.data.thema || '').split('/').map(part => part.trim()).filter(Boolean)
-    .map(part => `<span class="unit-badge" style="--topic-hue:${topicHue(part)}">${esc(part)}</span>`).join('');
+  // Zwei Badges einer Karte sollen unterscheidbar bleiben: liegt der Ton eines
+  // Segments zu nah an einem schon vergebenen, rueckt es um 90 Grad weiter.
+  const topicBadgeHues = parts => {
+    const hues = [];
+    for (const part of parts) {
+      let hue = topicHue(part);
+      for (let guard = 0; guard < 4 && hues.some(used => Math.min(Math.abs(used - hue), 360 - Math.abs(used - hue)) < 40); guard++) {
+        hue = (hue + 90) % 360;
+      }
+      hues.push(hue);
+    }
+    return hues;
+  };
+  const topicBadges = unit => {
+    const parts = (unit.data.thema || '').split('/').map(part => part.trim()).filter(Boolean);
+    const hues = topicBadgeHues(parts);
+    return parts.map((part, index) => `<span class="unit-badge" style="--topic-hue:${hues[index]}">${esc(part)}</span>`).join('');
+  };
   // Ohne Termin bleibt die Datumsspalte leer; der Hinweis steht neben dem Titel,
   // damit die Spalte auch im schmalen Fenster nicht den Titel verdraengt.
   const undatedLabel = unit => (uses(unit).length ? ''
