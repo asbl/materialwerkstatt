@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pymupdf
@@ -12,7 +13,7 @@ from conftest import make_scan_pdf, needs_tools
 from wissensbasis import komprimieren, pipeline
 from wissensbasis.config import Fach
 from wissensbasis.extract import cache_path, load_pages
-from wissensbasis.komprimieren import Profile, image_ppi, spread, visual_similarity, word_overlap
+from wissensbasis.komprimieren import Bildinventar, Profile, image_ppi, spread, visual_similarity, word_overlap
 from wissensbasis.notes import read_note
 from wissensbasis.scan import file_hash, load_manifest
 
@@ -63,6 +64,51 @@ def test_word_overlap_ignores_noise_but_notices_lost_words():
     assert word_overlap(text, text.upper()) == 1.0
     assert word_overlap(text, "Grundvorstellungen zu ,, ## Handeln") == pytest.approx(0.4, abs=0.01)
     assert word_overlap(text, "völlig anderer Inhalt hier") == 0.0
+
+
+PDFIMAGES = """page   num  type   width height color comp bpc  enc interp  object ID x-ppi y-ppi size ratio
+--------------------------------------------------------------------------------------------
+   1     0 image     600   800  rgb       3   8  jpeg   no        14  0   300   300  400K 3.7%
+   2     1 image      60    60  rgb       3   8  jpeg   no        16  0   720   720    2K 1.6%
+   3     2 image     100   100  gray      1   1  image  no        18  0   720   720    1K 1.6%
+"""
+
+
+def test_bildinventar_zaehlt_nur_was_sich_verkleinern_laesst(monkeypatch, tmp_path):
+    """Icons und Striche tragen nichts bei: sie sind winzig oder einbittig, und beim Herunterrechnen auf
+    eine Druckauflösung fällt bei ihnen nichts weg. Entscheidend ist die Summe, nicht das höchste ppi."""
+    monkeypatch.setattr(komprimieren.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=PDFIMAGES))
+
+    inventar = komprimieren.bildinventar(tmp_path / "band.pdf", 200)
+
+    assert inventar.hoechste_ppi == 720
+    # Nur das Foto wird kleiner: 400 KiB mal (1 - (200/300)^2).
+    assert inventar.ersparnis_bytes == pytest.approx(400 * 1024 * 5 / 9, rel=0.01)
+
+
+def test_vorfilter_ueberspringt_baende_ohne_bildsubstanz(tmp_path, monkeypatch):
+    """Sonst genügt ein einziges 720-dpi-Icon, um ein 380-Seiten-Band eine halbe Stunde durch
+    Ghostscript zu schicken — mit dem Ergebnis, dass die Datei danach größer ist."""
+    (tmp_path / "band.pdf").write_bytes(b"")
+    doc = {"format": "pdf", "pfad": "band.pdf", "groesse": 15_800_000, "quellenart": "schulbuch",
+           "text": {"status": "ok"}}
+    einstellungen = komprimieren.Settings(mindestgroesse=0, profile={"drucken": Profile(200, 0.4)})
+    profil = Profile(200, 0.4)
+
+    monkeypatch.setattr(komprimieren, "bildinventar", lambda path, dpi: Bildinventar(720.0, 700_000))
+    assert komprimieren.skip_reason(doc, einstellungen, profil) == "kein_bildanteil"
+
+    # Gegenprobe: derselbe Band mit richtigem Bildinhalt bleibt ein Kandidat.
+    monkeypatch.setattr(komprimieren, "bildinventar", lambda path, dpi: Bildinventar(300.0, 12_000_000))
+    assert komprimieren.skip_reason(doc, einstellungen, profil) is None
+
+
+@needs_tools
+def test_vorfilter_laesst_scans_durch(project):
+    fresh(project)
+    pipeline.ocr("testfach")
+    einstellungen = komprimieren.load_settings(FACH)
+    assert komprimieren.skip_reason(doc_of("scan.pdf"), einstellungen, Profile(150, 0.7)) is None
 
 
 # ---------------------------------------------------------------- pipeline: OCR first, then compress
@@ -247,3 +293,31 @@ def test_zwischendateien_sind_versteckt_und_enden_auf_pdf(tmp_path):
         target = komprimieren._temporary(source, kind)
         assert target.name.startswith(komprimieren.TEMP_PREFIX) and target.suffix == ".pdf"
         assert target.parent == source.parent and target != source
+
+
+@needs_tools
+def test_lange_baende_werden_blockweise_verkleinert(project, monkeypatch):
+    """Als Ganzes wird Ghostscript je Seite überproportional langsam; blockweise bleibt die Zeit planbar
+    und die Seitenzahl erhalten."""
+    path = project / "quellen-testfach" / "buecher" / "lang.pdf"
+    make_scan_pdf(path, pages=4)
+    monkeypatch.setattr(komprimieren, "BLOECKE_SEITEN", 2)
+    ziel = path.with_name(".komprimiert-lang.pdf")
+
+    kennzahlen = komprimieren.ghostscript(path, ziel, Profile(150, 0.7))
+
+    assert kennzahlen == {"bloecke": 2}
+    with pymupdf.open(ziel) as ergebnis, pymupdf.open(path) as quelle:
+        assert ergebnis.page_count == quelle.page_count == 4
+    assert ziel.stat().st_size < path.stat().st_size
+    assert sorted(p.name for p in path.parent.iterdir()) == [".komprimiert-lang.pdf", "lang.pdf"]
+
+
+@needs_tools
+def test_recover_entfernt_blockverzeichnis_eines_abgebrochenen_laufs(project):
+    fresh(project)
+    reste = project / "quellen-testfach" / ".komprimiert-abc123"
+    reste.mkdir()
+    (reste / "block-0001-0020.pdf").write_bytes(b"")
+    komprimieren.recover(FACH, load_manifest(FACH))
+    assert not reste.exists()

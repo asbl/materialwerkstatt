@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,10 +22,17 @@ from .scan import file_hash, save_manifest
 
 TEMP_PREFIX = ".komprimiert-"
 FINAL_STATUS = {
-    "komprimiert", "nicht_lohnend", "klein", "aufloesung_niedrig", "keine_bilder", "qualitaet_nicht_bestanden", "fehler",
-    "verschluesselt", "formular", "anhaenge",
+    "komprimiert", "nicht_lohnend", "klein", "aufloesung_niedrig", "keine_bilder", "kein_bildanteil",
+    "qualitaet_nicht_bestanden", "fehler", "verschluesselt", "formular", "anhaenge",
 }
 WORD = re.compile(r"[a-zäöüß]{3,}")
+
+# Ghostscript wird beim ganzen Dokument überproportional langsam, deshalb rechnet es blockweise.
+BLOECKE_SEITEN = 20
+BLOCK_BUDGET_SEKUNDEN = 300
+GESAMT_BUDGET_SEKUNDEN = 2700
+# Der Vorfilter schätzt nur den Pixelgewinn der Bilder. Nur ablehnen, wenn er deutlich zu wenig verspricht.
+VORFILTER_SICHERHEIT = 0.6
 
 
 @dataclass
@@ -119,26 +127,57 @@ def _pixel_mediabox_ppi(path: Path) -> float | None:
         return None
 
 
-def image_ppi(path: Path) -> float | None:
-    """Highest image resolution in the PDF (pdfimages -list), None if there are no raster images."""
+@dataclass
+class Bildinventar:
+    """Was an Bildern im PDF steckt, soweit es sich überhaupt herunterrechnen lässt."""
+    hoechste_ppi: float
+    ersparnis_bytes: int
+
+
+def _bildgroesse(text: str) -> int:
+    """pdfimages schreibt Bildgrößen mit Einheit: 414B, 51.0K, 1.2M."""
+    treffer = re.match(r"^([\d.]+)([BKM]?)$", text)
+    if not treffer:
+        return 0
+    return int(float(treffer.group(1)) * {"B": 1, "K": 1024, "M": 1024 ** 2}[treffer.group(2)])
+
+
+def bildinventar(path: Path, dpi: int) -> Bildinventar | None:
+    """Höchste Bildauflösung und die Bytes, die ein Herunterrechnen auf `dpi` überhaupt trifft.
+
+    Die Bytes eines Bildes sind seine komprimierte Größe; je Bild fällt der Anteil (dpi/ppi)² der Bildpunkte
+    weg. Verkleinern lässt sich nur, was überhaupt Farbe oder Graustufen trägt: Striche und Icons liegen als
+    1-bit-Maske vor und werden beim JPEG-Umweg sogar größer. Einzelne hochaufgelöste Icons sagen deshalb
+    nichts über das Sparpotential eines Buchs — es zählt die Summe über alle Bilder.
+    """
     try:
         result = subprocess.run(["pdfimages", "-list", str(path)], capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         return None
-    values = []
+    hoechste, ersparnis = 0.0, 0.0
     for line in result.stdout.splitlines()[2:]:
         parts = line.split()
-        if len(parts) > 13 and parts[2] == "image":
-            try:
-                values.append(float(parts[12]))
-            except ValueError:
-                continue
-    if not values:
+        if len(parts) < 15 or parts[2] != "image":
+            continue
+        try:
+            ppi, bits = float(parts[12]), int(parts[7])
+        except ValueError:
+            continue
+        hoechste = max(hoechste, ppi)
+        if bits >= 8 and ppi > dpi:
+            ersparnis += _bildgroesse(parts[14]) * (1 - (dpi / ppi) ** 2)
+    if hoechste <= 0.0:
         return None
     pixel_mediabox_ppi = _pixel_mediabox_ppi(path)
     if pixel_mediabox_ppi is not None:
-        return max(max(values), pixel_mediabox_ppi)
-    return max(values)
+        hoechste = max(hoechste, pixel_mediabox_ppi)
+    return Bildinventar(hoechste, int(ersparnis))
+
+
+def image_ppi(path: Path) -> float | None:
+    """Highest image resolution in the PDF (pdfimages -list), None if there are no raster images."""
+    inventar = bildinventar(path, dpi=0)
+    return None if inventar is None else inventar.hoechste_ppi
 
 
 def special_features(path: Path) -> str | None:
@@ -166,16 +205,64 @@ def skip_reason(doc: dict, settings: Settings, profile: Profile) -> str | None:
     feature = special_features(ROOT / doc["pfad"])
     if feature:
         return feature
-    ppi = image_ppi(ROOT / doc["pfad"])
-    if ppi is None:
+    inventar = bildinventar(ROOT / doc["pfad"], profile.dpi)
+    if inventar is None:
         return "keine_bilder"
-    if ppi < profile.dpi * 1.2:
+    if inventar.hoechste_ppi < profile.dpi * 1.2:
         return "aufloesung_niedrig"
+    # Ein einzelnes 720-dpi-Icon genügt, um ein ganzes Buch durch Ghostscript zu schicken — und ein
+    # 380-Seiten-Band kostet dort eine halbe Stunde, ohne dass etwas zu holen ist.
+    if inventar.ersparnis_bytes < doc["groesse"] * settings.mindest_ersparnis * VORFILTER_SICHERHEIT:
+        return "kein_bildanteil"
     return None
 
 
-def ghostscript(src: Path, dst: Path, profile: Profile) -> None:
-    engine.shrink_pdf(src, dst, dpi=profile.dpi, qfactor=profile.qualitaet)
+def _seitenzahl(path: Path) -> int:
+    """0, wenn sich das PDF nicht öffnen lässt — dann entscheidet Ghostscript allein, wie bisher."""
+    try:
+        with pymupdf.open(path) as document:
+            return document.page_count
+    except Exception:  # noqa: BLE001 - beschädigte Dateien sind Sache der Reparaturstufe
+        return 0
+
+
+def ghostscript(src: Path, dst: Path, profile: Profile) -> dict:
+    """Verkleinert `src` nach `dst`, lange Dokumente seitenblockweise. Gibt Kennzahlen für das Manifest zurück.
+
+    Ghostscript wird beim ganzen Dokument überproportional langsam: an einem 380-Seiten-Band brauchte es je
+    Seite rund dreißigmal mehr Zeit als in Blöcken zu 20 Seiten, sodass jedes Gesamtlimit reißt. Einzelblöcke
+    sind planbar, und ein hängender Block lässt sich mit seinem Seitenbereich benennen.
+    """
+    seiten = _seitenzahl(src)
+    if seiten <= BLOECKE_SEITEN or not shutil.which("qpdf"):
+        engine.shrink_pdf(src, dst, dpi=profile.dpi, qfactor=profile.qualitaet)
+        return {"bloecke": 1}
+    arbeit = dst.parent / f"{TEMP_PREFIX}bloecke-{src.stem}"
+    shutil.rmtree(arbeit, ignore_errors=True)  # Reste eines abgebrochenen Laufs gehören nicht zum neuen
+    arbeit.mkdir()
+    teile: list[Path] = []
+    frist = time.monotonic() + GESAMT_BUDGET_SEKUNDEN
+    try:
+        for start in range(1, seiten + 1, BLOECKE_SEITEN):
+            ende = min(start + BLOECKE_SEITEN - 1, seiten)
+            if time.monotonic() > frist:
+                raise RuntimeError(f"Gesamtbudget von {GESAMT_BUDGET_SEKUNDEN} s nach Seite {start - 1} erschöpft")
+            roh, teil = arbeit / f"roh-{start:04d}.pdf", arbeit / f"block-{start:04d}-{ende:04d}.pdf"
+            subprocess.run(["qpdf", str(src), "--pages", ".", f"{start}-{ende}", "--", str(roh)],
+                           check=True, capture_output=True, timeout=600)
+            try:
+                engine.shrink_pdf(roh, teil, dpi=profile.dpi, qfactor=profile.qualitaet, timeout=BLOCK_BUDGET_SEKUNDEN)
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(f"Ghostscript braucht für Seite {start}-{ende} länger als {BLOCK_BUDGET_SEKUNDEN} s") from error
+            roh.unlink(missing_ok=True)
+            teile.append(teil)
+        subprocess.run(["qpdf", "--empty", "--pages", *map(str, teile), "--", str(dst)],
+                       check=True, capture_output=True, timeout=900)
+        if _seitenzahl(dst) != seiten:
+            raise RuntimeError(f"Zusammenfügen ergab {_seitenzahl(dst)} statt {seiten} Seiten")
+        return {"bloecke": len(teile)}
+    finally:
+        shutil.rmtree(arbeit, ignore_errors=True)
 
 
 # ------------------------------------------------------------------ quality gates
@@ -338,7 +425,10 @@ def relink(fach: Fach, manifest: dict, log=print) -> None:
 def recover(fach: Fach, manifest: dict, log=print) -> None:
     """Finish or roll back a compression that was interrupted between replacing the file and updating the manifest."""
     for leftover in fach.quellen.rglob(f"{TEMP_PREFIX}*"):
-        leftover.unlink(missing_ok=True)
+        if leftover.is_dir():  # Blockverzeichnis eines abgebrochenen Laufs
+            shutil.rmtree(leftover, ignore_errors=True)
+        else:
+            leftover.unlink(missing_ok=True)
     for doc in manifest["dokumente"]:
         info = doc.get("komprimierung") or {}
         if info.get("status") != "ausstehend":
@@ -380,11 +470,12 @@ def compress_document(
         cached = load_pages(doc["sha256"])
 
         def evaluate(start: Path) -> tuple[int, list[str], dict]:
-            ghostscript(start, temporary, profile)
+            kennzahlen = ghostscript(start, temporary, profile) or {}
             after = temporary.stat().st_size
             if after > before * (1 - settings.mindest_ersparnis):
-                return after, [], {}
-            return (after, *quality_report(source, temporary, cached, settings.gates, ocr_language(doc)))
+                return after, [], kennzahlen
+            failures, metrics = quality_report(source, temporary, cached, settings.gates, ocr_language(doc))
+            return after, failures, {**kennzahlen, **metrics}
 
         after, failures, metrics = evaluate(source)
         if failures and any(reason.startswith("Seitenzahl") for reason in failures):
