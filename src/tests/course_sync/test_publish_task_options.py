@@ -20,7 +20,7 @@ def test_publish_passes_negative_backup_option_and_other_flags(monkeypatch):
     course_sync_tasks.publish.body(SimpleNamespace(), **parsed)
     assert len(commands) == 1
     assert "--verify-mbz-sync" not in commands[0]
-    assert "--headless" in commands[0]
+    assert "--headed" not in commands[0]
 
 
 def test_publish_preserves_backup_check_by_default(monkeypatch):

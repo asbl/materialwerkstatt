@@ -235,7 +235,7 @@ def sync_miniworlds_examples_moodle(
     course_url: str = "",
     username: str = "",
     password: str = "",
-    headless: bool = False,
+    headless: bool = True,
     timeout: int = 30000,
     verify_mbz_sync: bool = False,
     verify_remote: bool = False,
@@ -270,8 +270,8 @@ def sync_miniworlds_examples_moodle(
             args.extend(["--username", username])
         if password:
             args.extend(["--password", password])
-        if headless:
-            args.append("--headless")
+        if not headless:
+            args.append("--headed")
         if timeout != 30000:
             args.extend(["--timeout", str(timeout)])
         if verify_mbz_sync:
@@ -308,7 +308,7 @@ def upload_chapter_moodle(
     username: str = "",
     password: str = "",
     storage_state: str = "",
-    headless: bool = False,
+    headless: bool = True,
     timeout: int = 30000,
     verify_mbz_sync: bool = False,
     verify_remote: bool = False,
@@ -317,7 +317,7 @@ def upload_chapter_moodle(
     """Upload or update one chapter's H5P packages in Moodle via Playwright.
 
     Usage:
-        inv kurse.upload-chapter-moodle --course=COURSE --chapter=CHAPTER [--course-url URL] [--username USER] [--password PASS] [--headless]
+        inv kurse.upload-chapter-moodle --course=COURSE --chapter=CHAPTER [--course-url URL] [--username USER] [--password PASS] [--no-headless]
 
     Requires:
     - Playwright-Nutzer: Moodle-Zugang mit Trainer-Rolle (oder hoeher) im Kurs
@@ -345,8 +345,8 @@ def upload_chapter_moodle(
         args.extend(["--password", password])
     if storage_state:
         args.extend(["--storage-state", storage_state])
-    if headless:
-        args.append("--headless")
+    if not headless:
+        args.append("--headed")
     if timeout != 30000:
         args.extend(["--timeout", str(timeout)])
     if verify_mbz_sync:
@@ -375,7 +375,7 @@ def sync_h5p_demo_courses_moodle(
     english_course: str = "h5p-demo-en",
     german_course_url: str = "",
     english_course_url: str = "",
-    headless: bool = False,
+    headless: bool = True,
     timeout: int = 30000,
     verify_mbz_sync: bool = False,
     verify_remote: bool = False,
@@ -403,8 +403,8 @@ def sync_h5p_demo_courses_moodle(
             args = [str(COURSE_SYNC), "upload-chapter-moodle", course, chapter]
             if course_url:
                 args.extend(["--course-url", course_url])
-            if headless:
-                args.append("--headless")
+            if not headless:
+                args.append("--headed")
             if timeout != 30000:
                 args.extend(["--timeout", str(timeout)])
             if verify_mbz_sync:
@@ -464,7 +464,7 @@ def upload_course_moodle(
     username: str = "",
     password: str = "",
     storage_state: str = "",
-    headless: bool = False,
+    headless: bool = True,
     timeout: int = 30000,
     verify_mbz_sync: bool = True,
     verify_remote: bool = True,
@@ -498,8 +498,8 @@ def upload_course_moodle(
         args.extend(["--password", password])
     if storage_state:
         args.extend(["--storage-state", storage_state])
-    if headless:
-        args.append("--headless")
+    if not headless:
+        args.append("--headed")
     if timeout != 30000:
         args.extend(["--timeout", str(timeout)])
     if verify_mbz_sync:
@@ -524,7 +524,7 @@ def verify_moodle(
     username: str = "",
     password: str = "",
     storage_state: str = "",
-    headless: bool = False,
+    headless: bool = True,
     timeout: int = 30000,
     missing_ids_only: bool = False,
 ) -> None:
@@ -545,8 +545,8 @@ def verify_moodle(
         args.extend(["--password", password])
     if storage_state:
         args.extend(["--storage-state", storage_state])
-    if headless:
-        args.append("--headless")
+    if not headless:
+        args.append("--headed")
     if timeout != 30000:
         args.extend(["--timeout", str(timeout)])
     if missing_ids_only:
@@ -572,7 +572,7 @@ def publish(
     username: str = "",
     password: str = "",
     storage_state: str = "",
-    headless: bool = False,
+    headless: bool = True,
     timeout: int = 30000,
     prune_extra_sections: bool = False,
     verify_mbz_sync: bool = True,
@@ -601,8 +601,8 @@ def publish(
         args.extend(["--password", password])
     if storage_state:
         args.extend(["--storage-state", storage_state])
-    if headless:
-        args.append("--headless")
+    if not headless:
+        args.append("--headed")
     if timeout != 30000:
         args.extend(["--timeout", str(timeout)])
     if prune_extra_sections:
