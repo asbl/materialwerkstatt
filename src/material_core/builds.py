@@ -81,6 +81,12 @@ def _concurrent_render_race(output: str, own_copy: Path) -> bool:
 
 RENDER_LOCK_TIMEOUT = float(os.environ.get("MATERIAL_RENDER_LOCK_TIMEOUT", "120"))
 
+# Obergrenze fuer einen einzelnen Quarto-Render. Der Projektstart kostet in
+# grossen Materialbestaenden schon ohne eigentliche Arbeit Dutzende Sekunden,
+# parallel laufende Builds vervielfachen das. Ein zu knappes Limit macht aus
+# einem langsamen Render einen harten Fehlschlag statt einer Vorschau.
+RENDER_TIMEOUT = float(os.environ.get("MATERIAL_RENDER_TIMEOUT", "300"))
+
 
 @contextmanager
 def render_lock(root: Path, timeout: float = RENDER_LOCK_TIMEOUT):
@@ -401,11 +407,18 @@ class BuildService:
                 try:
                     atomic_write_text(snapshot_source, self.render_text(source, snapshot["text"]), overwrite=False)
                     for _attempt in range(3):
-                        result = self.run_process(
-                            command, cwd=source.parent, text=True, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, timeout=90, check=False,
-                            env=self.render_environment(snapshot["text"]),
-                        )
+                        try:
+                            result = self.run_process(
+                                command, cwd=source.parent, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=RENDER_TIMEOUT, check=False,
+                                env=self.render_environment(snapshot["text"]),
+                            )
+                        except subprocess.TimeoutExpired as error:
+                            raise ValueError(
+                                f"Render hat nach {int(RENDER_TIMEOUT)} s nicht geantwortet"
+                                " – vermutlich ist der Rechner durch andere Builds ausgelastet."
+                                " Bitte den Render erneut starten."
+                            ) from error
                         output = result.stdout or ""
                         returncode = result.returncode
                         if returncode == 0 or not _concurrent_render_race(output, snapshot_source):

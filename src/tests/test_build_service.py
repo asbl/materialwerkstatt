@@ -145,6 +145,23 @@ def test_plain_render_failure_is_not_retried(tmp_path):
     assert len(calls) == 1
 
 
+def test_render_timeout_reports_load_instead_of_raw_command(tmp_path):
+    source = tmp_path / "blatt.qmd"
+    source.write_text("# Inhalt\n")
+    seen = {}
+
+    def render(command, **kwargs):
+        seen["timeout"] = kwargs["timeout"]
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    with pytest.raises(ValueError) as error:
+        BuildService(tmp_path, render).build_document(source)
+    assert seen["timeout"] == builds.RENDER_TIMEOUT
+    assert "nicht geantwortet" in str(error.value)
+    assert "TimeoutExpired" not in str(error.value)
+    assert not list(tmp_path.glob("material-ui-render-*"))
+
+
 def test_asset_build_skips_tex_fragments_and_libraries(tmp_path):
     assets = tmp_path / "assets"
     assets.mkdir()

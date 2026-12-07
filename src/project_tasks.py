@@ -434,9 +434,14 @@ def _load_build_manifest() -> dict:
 
 
 def _store_build_manifest(manifest: dict) -> None:
+    from material_core.build_watch import manifest_lock
     path = _build_manifest_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    with manifest_lock(ROOT_DIR):
+        # Mit dem Stand auf der Platte zusammenfuehren: parallele Laeufe (build-watch, UI)
+        # sollen sich nicht gegenseitig Eintraege wegschreiben.
+        merged = {**_load_build_manifest(), **manifest}
+        atomic_write_text(path, json.dumps(merged, indent=2, sort_keys=True))
 
 
 def _manifest_eintrag_setzen(manifest: dict, source_path: Path, revision: str, pdf_path: Path | None) -> None:
@@ -777,6 +782,71 @@ def build(_ctx, source: str | None = None, alles: bool = False, template_update:
             veraendert = True
     if veraendert:
         _store_build_manifest(manifest)
+
+
+@task(
+    name="build-watch",
+    help={
+        "ruhe": "Sekunden ohne Aenderung, bevor eine Quelle gebaut wird (Standard 20)",
+        "pause": "Pause nach jedem Bau in Sekunden (Standard 10)",
+        "intervall": "Sekunden zwischen den Pruefungen (Standard 15)",
+        "max_last": "Load je CPU, ueber der nichts gebaut wird (Standard 0.8)",
+        "einmal": "Nur einen Durchlauf (alle bereiten Dokumente) machen und beenden",
+        "trocken": "Nur anzeigen, was gebaut wuerde",
+    },
+)
+def build_watch(_ctx, ruhe: float = 20.0, pause: float = 10.0, intervall: float = 15.0,
+                max_last: float = 0.8, einmal: bool = False, trocken: bool = False) -> None:
+    """Geaenderte, schon gebaute Arbeitsblaetter im Hintergrund neu bauen (niedrige Prioritaet, entprellt)."""
+    from material_core import build_watch as watch
+
+    service = BuildService(ROOT_DIR, _run)
+    patterns = _render_patterns()
+
+    def sources() -> list[Path]:
+        return [path for path in watch.iter_sources(ROOT_DIR) if _is_configured_qmd_source(path, patterns)]
+
+    def build_one(source: Path) -> None:
+        started = time.monotonic()
+        try:
+            result = service.build_document(source, quarto=QUARTO)
+        except BuildFailure as error:
+            raise ValueError(str(error)) from error
+        with watch.manifest_lock(ROOT_DIR):
+            manifest = _load_build_manifest()          # frisch lesen: andere Laeufe schreiben mit
+            _manifest_eintrag_setzen(manifest, source, result.source_revision, result.pdf_path)
+            _store_build_manifest(manifest)
+        print(f"+ {source.relative_to(ROOT_DIR)} ({time.monotonic() - started:.0f}s)", flush=True)
+
+    watcher = watch.Watcher(ROOT_DIR, service, sources, build_one, ruhe=ruhe, pause=pause, max_last=max_last)
+    if trocken:
+        ready, busy = watcher.stale()
+        for path in ready:
+            print(f"bereit:  {path.relative_to(ROOT_DIR)}")
+        for path in busy:
+            print(f"in Arbeit (Ruhe < {ruhe:g}s): {path.relative_to(ROOT_DIR)}")
+        if not ready and not busy:
+            print("Nichts zu bauen.")
+        return
+    watch.lower_priority()
+    stop = {"flag": False}
+
+    def _stop(*_args) -> None:
+        stop["flag"] = True
+
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+    print(f"build-watch laeuft (Ruhe {ruhe:g}s, Pause {pause:g}s). Beenden mit Strg+C.", flush=True)
+    while not stop["flag"]:
+        status, _source = watcher.step()
+        if einmal and status in {"nichts", "ausgesetzt"}:
+            break
+        wait = pause if status in {"gebaut", "fehler"} else intervall
+        for _ in range(int(wait * 4) or 1):
+            if stop["flag"]:
+                break
+            time.sleep(0.25)
+    print("build-watch beendet.")
 
 
 @task(name="layout-pruefen", optional=["source"])

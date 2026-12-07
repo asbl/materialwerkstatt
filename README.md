@@ -149,6 +149,7 @@ inv kurse.sync-h5p-dev --h5p-dev-dir=<pfad>/h5p-dev
 ```sh
 inv -l                                  # alle verfuegbaren Tasks anzeigen
 inv build --source <pfad.zur.datei.qmd>  # einzelnes Dokument nach PDF bauen
+inv build-watch                           # geaenderte, schon gebaute Dokumente im Hintergrund neu bauen (--trocken zeigt nur an)
 inv preview --source <pfad.qmd>         # Live-Vorschau im Browser
 inv material-ui                         # Web-App unter http://127.0.0.1:8765
 inv plugin-list                         # Material-UI-Plugins mit Status anzeigen
