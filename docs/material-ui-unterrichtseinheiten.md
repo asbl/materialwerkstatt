@@ -223,6 +223,22 @@ werden nicht überschrieben. Neu angelegte Einheiten ohne Termin bleiben bis zum
 Neuladen sichtbar, damit direkt Materialien ergänzt werden können. Danach sind sie
 wie andere undatierte Einheiten über die Bearbeitungsoption erreichbar.
 
+Über **Vorhandenes übernehmen…** kannst du beim Anlegen frühere Lerneinheiten,
+einzelne Unterrichtsmaterialien und erschlossene Original-PDFs auswählen. Die Suche
+startet in Fach und Klasse der neuen Einheit. **Alle Fächer** und **Alle Klassen**
+erweitern sie. Nach **Auswahl übernehmen** bleibt die Auswahl im Entwurf und
+wird mit **Lerneinheit anlegen** gespeichert.
+
+Bei ausgewählten Einheiten werden ihre Beschreibung, Tags und verfügbaren Materialien
+übernommen. Die neue Einheit führt eigene Einsatzdaten. Das Popup zeigt, wie viele
+Dateien die Auswahl umfasst.
+
+Voreingestellt ist **Als Kopie**: Arbeitsblätter, Lösungen und Notizen landen samt ihrer
+Bilder im Ordner der neuen Einheit und lassen sich ändern, ohne das Original zu
+berühren. Gleichnamige Dateien erhalten eine Nummer. Mit **Verlinken** bleiben die
+Dateien am Originalpfad; Änderungen sind dann überall sichtbar. Original-PDFs aus der
+Wissensbasis werden immer verlinkt.
+
 Bei einer **Klausur** erscheinen schon beim Anlegen und später auf der
 aufgeklappten Karte bis zu drei frühere Klausuren. Thematisch passende Arbeiten
 stehen zuerst. **Alle alten Klausuren** öffnet die Liste für diese Einheit.

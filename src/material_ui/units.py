@@ -5,6 +5,7 @@ from io import StringIO
 from pathlib import Path
 import re
 import os
+import shutil
 import threading
 
 from ruamel.yaml import YAML
@@ -17,6 +18,7 @@ from material_ui.assets import parse_tags, sanitize_stem
 from material_ui.metadata import read_metadata, solution_filename
 from material_ui.storage import revision, RevisionConflict
 from material_core.filesystem import atomic_write_text
+from material_ui.unit_copy import local_references, plan_copies
 
 FILENAME = 'einheit.yaml'
 UNIT_TYPES = ('unterrichtsstunde', 'klausur')
@@ -28,7 +30,6 @@ UNIT_TYPES = ('unterrichtsstunde', 'klausur')
 PRESENTATION_KIND = re.compile(r'pr(?:ae|ä)sentation|folie|slide|^deck$', re.IGNORECASE)
 PRESENTATION_STEM = re.compile(r'(?:^|[ _-])slides?$', re.IGNORECASE)
 IGNORED_DIR_NAMES = {'build', 'node_modules', 'assets', 'images', 'libraries', 'kurse', 'h5p', 'ressourcen'}
-
 EXAM_NAME = re.compile(
     r'(?:klausur(?:en)?|klassenarbeit(?:en)?|mathearbeit(?:en)?|lernerfolgskontrolle(?:n)?|'
     r'lernkontrolle(?:n)?|vergleichsarbeit(?:en)?|pruefung(?:en)?)(?![^\W\d_])'
@@ -37,6 +38,9 @@ LEGACY_EXAM_NAME = re.compile(r'(?:^|[\W_])(?:arbeit|probe|test)(?=$|[\W_\d])')
 EXAM_PREPARATION = re.compile(
     r'(?:^|[\W_])(?:ab[\W_]|(?:training|vorbereitung|selbstdiagnose|nachcheck|uebungen?)(?=$|[\W_]))'
 )
+
+
+ASCII_SOLUTION_NAME = re.compile(r'(?:^|[-_ ])losung(?:en)?(?=$|[-_ ])', re.I)
 
 
 def _normalize_thema(value):
@@ -49,11 +53,16 @@ def is_exam_name(value, *, legacy_context=False):
     return bool(marked and not EXAM_PREPARATION.search(value))
 
 
+def is_solution_file(path):
+    """Auch die Schreibweise ohne Umlaut („…-losungen“) aus dem Altbestand."""
+    return solution_filename(path) or bool(ASCII_SOLUTION_NAME.search(path.stem))
+
+
 def exam_pdf_candidate(name, *, declared_unit=False):
     if name.startswith('.') or not name.lower().endswith('.pdf'):
         return False
     path = Path(name)
-    if solution_filename(path):
+    if is_solution_file(path):
         return False
     if declared_unit:
         return not EXAM_PREPARATION.search(DocumentService.normalize_label(path.stem))
@@ -126,13 +135,16 @@ class UnitService:
 
     def linked_material_path(self, folder, name):
         if not isinstance(name, str) or not name or Path(name).is_absolute():
-            raise InvalidInput('Bitte einen relativen Arbeitsblattpfad angeben.')
+            raise InvalidInput('Bitte einen relativen Materialpfad angeben.')
         path = self.config.safe_visible_path(str(folder / name))
-        worksheet = path.is_relative_to(self.config.root / 'unterricht') and path.suffix == '.qmd' and not path.name.endswith('-old.qmd')
-        pdf = path.is_relative_to(self.config.root / 'wissen') and path.suffix.lower() == '.pdf'
-        if (not (worksheet or pdf) or path.is_relative_to(folder) or os.path.relpath(path, folder) != name):
+        if not self.is_linkable_material(path) or path.is_relative_to(folder) or os.path.relpath(path, folder) != name:
             raise InvalidInput('Verknüpftes Material muss aus einem anderen Unterrichtsordner oder der Wissensbasis stammen.')
         return path
+
+    def is_linkable_material(self, path):
+        if path.is_relative_to(self.config.root / 'unterricht'):
+            return path.suffix in ('.qmd', '.md') and not path.name.endswith('-old.qmd')
+        return path.is_relative_to(self.config.root / 'wissen') and path.suffix.lower() == '.pdf'
 
     def validate(self, data, folder):
         if not isinstance(data, dict):
@@ -192,7 +204,7 @@ class UnitService:
                 raise InvalidInput(str(error)) from error
         linked = data.get('verlinkte_materialien', [])
         if not isinstance(linked, list):
-            raise InvalidInput('verlinkte_materialien muss eine Liste von Arbeitsblattpfaden sein.')
+            raise InvalidInput('verlinkte_materialien muss eine Liste von Materialpfaden sein.')
         for name in linked:
             self.linked_material_path(folder, name)
         if 'verlinkte_materialien' in data:
@@ -296,7 +308,8 @@ class UnitService:
         declared_kind = meta.get('declaredKind', '')
         tags = meta.get('tags', [])
         inferred_exam = is_exam_name(meta['kind'])
-        exam = (path.suffix == '.qmd' and not meta['solution'] and (
+        solution = meta['solution'] or is_solution_file(path)
+        exam = (path.suffix == '.qmd' and not solution and (
             is_exam_name(declared_kind) or any(is_exam_name(tag) for tag in tags)
             or (not declared_kind and (meta['kind'] == 'Material' or inferred_exam)
                 and is_exam_name(f"{path.stem} {meta['title']}", legacy_context=inferred_exam))
@@ -305,11 +318,22 @@ class UnitService:
             'path': os.path.relpath(path, folder),
             'title': meta['title'],
             'kind': meta['kind'],
-            'solution': meta['solution'],
+            'solution': solution,
             'loesung': meta.get('loesung', ''),
             'tags': tags,
             **({'exam': True} if exam else {}),
         }
+
+    def linked_material_entries(self, folder, names):
+        entries = []
+        for name in names:
+            path = self.linked_material_path(folder, name)
+            entry = self.material_entry(folder, path) if path.is_file() else None
+            entries.append({
+                **(entry or {'path': name, 'title': path.stem, 'kind': 'Material', 'missing': True}),
+                'sourcePath': self.config.relative(path),
+            })
+        return entries
 
     def completion_materials(self, folder, sources=None):
         """Arbeitsblaetter und Praesentationen der Einheit; Loesungen zaehlen nicht mit."""
@@ -431,13 +455,7 @@ class UnitService:
                 unit, tracked = self._read(self.folder(folder.relative_to(self.config.root).as_posix()), candidates)
                 # A parent sequence includes child units too. Each child keeps its own summary.
                 entries = [entry for entry in (self.material_entry(folder, path) for path in sorted(candidates)) if entry]
-                for name in unit['data'].get('verlinkte_materialien', []):
-                    path = self.linked_material_path(folder, name)
-                    entry = self.material_entry(folder, path) if path.is_file() else None
-                    entries.append({
-                        **(entry or {'path': name, 'title': path.stem, 'kind': 'Arbeitsblatt', 'missing': True}),
-                        'sourcePath': self.config.relative(path),
-                    })
+                entries.extend(self.linked_material_entries(folder, unit['data'].get('verlinkte_materialien', [])))
                 pdfs = [self.material_entry(folder, path) for path in sorted(exam_pdfs_by_folder.get(folder, []))]
                 exam_pdfs = [pdf for pdf in pdfs if pdf.get('exam')]
                 if unit['data'].get('typ') == 'klausur' and not any(entry.get('exam') for entry in entries) and not exam_pdfs:
@@ -479,9 +497,9 @@ class UnitService:
                 return target / path.relative_to(source) if is_folder else target
             return path
 
-        if source.is_relative_to(base):
-            candidates = {parent for parent in [source.parent, *source.parent.parents] if parent.is_relative_to(base)}
-            # Linked worksheets and diagnostics can refer to other unit folders.
+        if source.is_relative_to(base) or self.is_linkable_material(source):
+            candidates = {parent for parent in source.parents if parent.is_relative_to(base)}
+            # Linked materials and diagnostics can refer to other folders.
             from material_core.lernstand import manifests
             for manifest in manifests(self.config.root):
                 if is_folder and manifest.parent.is_relative_to(source):
@@ -523,8 +541,8 @@ class UnitService:
                 linked = data.get('verlinkte_materialien', [])
                 if linked:
                     destinations = [moved_path((folder / name).resolve()) for name in linked]
-                    if any(path.suffix != '.qmd' or path.name.endswith('-old.qmd') for path in destinations):
-                        raise InvalidInput('Verknüpfte Arbeitsblätter müssen sichtbare QMD-Dateien bleiben.')
+                    if any(not self.is_linkable_material(path) for path in destinations):
+                        raise InvalidInput('Verknüpfte Dateien müssen als Material verfügbar bleiben.')
                     updated = list(dict.fromkeys(os.path.relpath(path, new_folder) for path in destinations
                                                  if not path.is_relative_to(new_folder)))
                     if updated != linked:
@@ -590,46 +608,12 @@ class UnitService:
 
     def check_material_move(self, source):
         """Refuse moves whose document-local resources would change meaning."""
-        from urllib.parse import urlsplit
-        text = source.read_text(encoding='utf-8')
-        references = []
-        patterns = (
-            r'!?\[[^\]]*\]\(\s*(<[^>]+>|[^\s)]+)',
-            r'(?m)^\s*\[[^\]]+\]:\s*(<[^>]+>|\S+)',
-            r'\{\{<\s*include\s+([^>]+?)\s*>}}',
-            r'\\(?:includegraphics|input|include)(?:\[[^\]]*\])?\{([^}]+)\}',
-            r'(?:\b(?:image|read|csv|json|yaml|bibliography)\s*\(|#(?:include|import)\s+)[\s]*["\']([^"\']+)',
-            r'\b(?:src|href)\s*=\s*["\']([^"\']+)',
-        )
-        for pattern in patterns:
-            references.extend(re.findall(pattern, text))
-        # Catch local files in named Typst arguments and less common metadata keys.
-        for value in re.findall(r'["\']([^"\'\n]+)["\']', text):
-            candidate = source.parent / value
-            if not urlsplit(value).scheme and (candidate.is_file() or ('/' in value and candidate.is_dir())):
-                references.append(value)
-        def metadata_paths(value):
-            if isinstance(value, dict):
-                for key, item in value.items():
-                    if key in {'resources', 'bibliography', 'csl', 'css', 'include-in-header', 'include-before-body', 'include-after-body'}:
-                        references.extend(item if isinstance(item, list) else [item])
-                    elif key in {'template', 'template-partials', 'filters'}:
-                        for path in item if isinstance(item, list) else [item]:
-                            if isinstance(path, str) and (source.parent / path).exists():
-                                references.append(path)
-                    else:
-                        metadata_paths(item)
-        metadata_paths(read_metadata(text))
-        for value in references:
-            if not isinstance(value, str):
-                continue
-            value = value.strip().strip('<>"\'')
-            if value and not value.startswith(('/', '#')) and not urlsplit(value).scheme:
-                raise InvalidInput(
-                    f'Dieses Material verwendet relative Ressourcen oder Links ({value}). '
-                    'Verschieben wurde abgebrochen, damit diese Verweise gültig bleiben. '
-                    'Bitte zuerst die Ressourcen und Verweise für den Zielordner anpassen.'
-                )
+        for value in local_references(source, source.read_text(encoding='utf-8')):
+            raise InvalidInput(
+                f'Dieses Material verwendet relative Ressourcen oder Links ({value}). '
+                'Verschieben wurde abgebrochen, damit diese Verweise gültig bleiben. '
+                'Bitte zuerst die Ressourcen und Verweise für den Zielordner anpassen.'
+            )
 
     def rename_material(self, source, target):
         """Move a file and keep its references in sync, including rollback."""
@@ -761,13 +745,12 @@ class UnitService:
             not isinstance(payload.get(key), str) or not payload[key].strip()
             for key in ('path', 'material', 'revision')
         ):
-            raise InvalidInput('Einheit, Arbeitsblatt und Revision müssen angegeben werden.')
+            raise InvalidInput('Einheit, Material und Revision müssen angegeben werden.')
         with self.documents.repository.lock:
             folder = self.folder(payload['path'])
             path = self.config.safe_visible_path(payload['material'])
-            if (not path.is_relative_to(self.config.root / 'unterricht')
-                    or path.suffix != '.qmd' or path.name.endswith('-old.qmd')):
-                raise InvalidInput('Bitte ein Arbeitsblatt aus dem Unterrichtsordner auswählen.')
+            if not self.is_linkable_material(path):
+                raise InvalidInput('Bitte Material aus dem Unterricht oder der Wissensbasis auswählen.')
             name = os.path.relpath(path, folder)
             current = self.read(folder)
             if current['revision'] != payload['revision']:
@@ -777,10 +760,10 @@ class UnitService:
                 if name not in linked:
                     return current
                 if any(use.get('material') == name for use in current['data'].get('einsatz', [])):
-                    raise InvalidInput('Bitte zuerst die Einsätze dieses Arbeitsblatts in der Einheit entfernen.')
+                    raise InvalidInput('Bitte zuerst die Einsätze dieses Materials in der Einheit entfernen.')
                 linked = [item for item in linked if item != name]
             else:
-                entry = self.material_entry(folder, path) if path.is_file() else None
+                entry = self.material_entry(folder, path) if path.is_file() and path.suffix == '.qmd' else None
                 if (not entry or entry['solution']
                         or not (re.search(r'arbeitsblatt|aufgabenblatt|^mini[ _-]?ab$', entry['kind'], re.I)
                                 or re.match(r'^ab(?:$|[_-])', path.stem, re.I))):
@@ -795,6 +778,45 @@ class UnitService:
             else:
                 data.pop('verlinkte_materialien', None)
             return self.save(payload['path'], data, current['revision'])
+
+    def reusable_material(self, path):
+        if (not self.is_linkable_material(path) or not path.is_file()
+                or (path.suffix == '.md' and not self.documents.is_material_source(path))):
+            raise InvalidInput(f'Material kann nicht übernommen werden: {self.config.relative(path)}')
+        return path
+
+    def reuse_for_new_unit(self, folder, payload):
+        selected_units = payload.get('quell_einheiten', [])
+        selected_materials = payload.get('quell_materialien', [])
+        mode = payload.get('quell_modus', 'verlinken')
+        if mode not in ('verlinken', 'kopieren'):
+            raise InvalidInput('Bitte „Kopieren“ oder „Verlinken“ wählen.')
+        for paths in (selected_units, selected_materials):
+            if not isinstance(paths, list) or any(not isinstance(path, str) or not path.strip() for path in paths):
+                raise InvalidInput('Bitte gültige Pfade zur Übernahme angeben.')
+        descriptions, tags, names = [], [], []
+        if selected_units:
+            units = {unit['path']: unit for unit in self._build_overview()['units']}
+            for path in dict.fromkeys(selected_units):
+                unit = units.get(path)
+                if unit is None:
+                    raise InvalidInput(f'Lerneinheit kann nicht übernommen werden: {path}')
+                data = unit['data']
+                if data['kurzbeschreibung'].strip():
+                    descriptions.append(data['kurzbeschreibung'])
+                tags.extend(data.get('tags', []))
+                names.extend(entry.get('sourcePath') or f"{path}/{entry['path']}"
+                             for entry in unit['materialEntries'] if not entry.get('missing'))
+        names.extend(selected_materials)
+        paths = [self.reusable_material(self.config.safe_visible_path(name)) for name in dict.fromkeys(names)]
+        # Original-PDFs bleiben auch beim Kopieren Verweise: sie werden nicht bearbeitet.
+        copies = [path for path in dict.fromkeys(paths) if mode == 'kopieren' and path.suffix.lower() != '.pdf']
+        paths = [path for path in paths if path not in copies]
+        return plan_copies(self.config, copies, folder), {
+            'kurzbeschreibung': '\n\n'.join(dict.fromkeys(descriptions)),
+            **({'tags': list(dict.fromkeys(tags))} if tags else {}),
+            **({'verlinkte_materialien': list(dict.fromkeys(os.path.relpath(path, folder) for path in paths))} if paths else {}),
+        }
 
     def delete_theme(self, payload):
         """Thema der Fach/Klasse-Teilmenge loeschen.
@@ -948,24 +970,31 @@ class UnitService:
                 'typ': payload.get('typ', 'unterrichtsstunde'),
                 'kurzbeschreibung': '', 'datumsneutral': payload.get('datumsneutral', False),
                 'einsatz': [{'datum': payload['datum'], **({'lerngruppe': payload['lerngruppe']} if payload.get('lerngruppe') else {})}] if payload.get('datum') else []}
-        self.validate(data, folder)
-        stream = StringIO()
-        YAML().dump(data, stream)
         with self.documents.repository.lock:
+            copies, reused = self.reuse_for_new_unit(folder, payload)
+            data.update(reused)
+            self.validate(data, folder)
+            entries = self.linked_material_entries(folder, data.get('verlinkte_materialien', []))
+            stream = StringIO()
+            YAML().dump(data, stream)
             folder.mkdir(parents=True, exist_ok=False)
             try:
+                for target, content in copies.items():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
                 atomic_write_text(folder / FILENAME, stream.getvalue(), overwrite=False)
             except BaseException:
-                try:
-                    folder.rmdir()
-                except OSError:
-                    pass
+                # Der Ordner wurde eben erst angelegt und enthält nur unsere Dateien.
+                shutil.rmtree(folder, ignore_errors=True)
                 raise
         self.invalidate_overview_cache()
-        # The folder was just created and contains no materials. Avoid scanning
-        # the entire source index to determine its (empty) worksheet list.
-        unit = self.read(folder, [])
-        unit.update(materials=[], materialEntries=[])
+        sources = sorted(target for target in copies if target.parent == folder
+                         and target.suffix in ('.qmd', '.md'))
+        if sources:
+            self.documents.invalidate_qmd_cache()
+        unit = self.read(folder, sources)
+        entries = [entry for entry in (self.material_entry(folder, path) for path in sources) if entry] + entries
+        unit.update(materials=[entry['path'] for entry in entries], materialEntries=entries)
         return unit
 
     def save(self, value, data, expected):
