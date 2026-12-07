@@ -20,8 +20,13 @@ from .text import clean_page, fix_ligatures
 EMPTY_PAGE_CHARS = 30
 OCR_THRESHOLD = 0.5
 CHUNK_CHARS = 3000
-TEXT_FORMATS = {"pdf", "docx", "pptx", "xlsx", "odf", "epub", "html", "text", "image"}
+TEXT_FORMATS = {"pdf", "doc", "docx", "pptx", "xlsx", "odf", "epub", "html", "text", "image"}
 OCR_FORMATS = {"pdf", "image"}
+DOC_TEXT_TOOLS = (
+    ("antiword", "-w", "0", "-m", "UTF-8.txt"),
+    ("catdoc", "-w", "-s", "cp1252", "-d", "utf-8"),
+)
+DOC_TIMEOUT = 60
 OCR_TIMEOUT = 240
 OCR_DEFAULT_LANGUAGE = "deu"
 OCR_LANGUAGES = {"deu", "eng"}
@@ -125,11 +130,42 @@ def _html_paragraphs(raw: bytes) -> list[str]:
     return [line.strip() for line in "".join(parser.parts).split("\n") if line.strip()]
 
 
+def _doc_paragraphs(path: Path) -> list[str]:
+    """Text of a Word-97 file. antiword and catdoc cover different files, the longer text wins."""
+    best = ""
+    ran = False
+    failures: list[str] = []
+    for command in DOC_TEXT_TOOLS:
+        try:
+            result = subprocess.run(
+                [command[0], *command[1:], str(path)],
+                capture_output=True,
+                timeout=DOC_TIMEOUT,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        ran = True
+        if result.returncode != 0:
+            failures.append(f"{command[0]} Exitcode {result.returncode}")
+            continue
+        text = result.stdout.decode("utf-8", "replace")
+        if len(text.strip()) > len(best.strip()):
+            best = text
+    if not ran:
+        raise RuntimeError("kein .doc-Extraktor gefunden: antiword oder catdoc installieren")
+    if not best.strip() and failures:
+        raise RuntimeError("Text aus .doc nicht lesbar (" + ", ".join(failures) + ")")
+    return best.splitlines()
+
+
 def _read_paragraphs(path: Path, fmt: str) -> list[str]:
     if fmt == "text":
         return path.read_text(encoding="utf-8", errors="replace").splitlines()
     if fmt == "html":
         return _html_paragraphs(path.read_bytes())
+    if fmt == "doc":
+        return _doc_paragraphs(path)
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         if fmt == "docx":

@@ -4,7 +4,9 @@ import json
 import os
 import re
 import subprocess
+import sys
 import textwrap
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +25,8 @@ from .text import slugify
 
 ARTEFAKT_DIR = ROOT / "build" / "scratch" / "wissen-autoerschliessen"
 STANDARD_LLM = os.environ.get("WISSEN_AUTO_LLM", "claude")
+# Tasks mit demselben Interpreter aufrufen: ein `invoke` im PATH fehlt, wenn das Werkzeug als `python -m invoke` laeuft.
+INVOKE_ARGS = (sys.executable, "-m", "invoke")
 
 
 @dataclass
@@ -276,8 +280,18 @@ def _run_llm(prompt: str, *, budget_usd: float | None = None) -> str:
     # Prompt via stdin, nicht als argv-Element: lange Quellenpakete (OCR-Text + Kartenliste)
     # überschreiten sonst in manchen Umgebungen das effektive ARG_MAX (trotz großzügigem
     # Limit, weil vererbte Umgebungsvariablen das Budget schon ausschöpfen können).
-    result = subprocess.run(cmd, cwd=ROOT, input=prompt, check=True, text=True, capture_output=True)
-    return result.stdout
+    for versuch in (1, 2):
+        try:
+            result = subprocess.run(cmd, cwd=ROOT, input=prompt, check=True, text=True, capture_output=True)
+            return result.stdout
+        except subprocess.CalledProcessError as error:
+            # Ein einzelner Ausfall (Netz, Überlast) soll den Lauf nicht beenden: einmal wiederholen.
+            # Nutzungslimit und falsche Aufrufe heilen nicht von selbst: sofort aufgeben.
+            meldung = f"{error.stderr or ''}{error.stdout or ''}".lower()
+            if versuch == 2 or error.returncode == 2 or any(w in meldung for w in ("usage limit", "limit reached", "unknown option")):
+                raise
+            time.sleep(20)
+    raise RuntimeError("LLM-Aufruf ohne Ergebnis")
 
 
 def _dump_frontmatter(meta: dict[str, Any]) -> str:
@@ -413,7 +427,9 @@ def _render_check(paths: list[Path]) -> str:
     """Quarto-Sichttest für neue Aufgaben-Karten (.qmd); informativ, blockiert den Lauf nicht (wie bei Vorlagen)."""
     lines = []
     for path in [path for path in paths if path.suffix == ".qmd"]:
-        result = subprocess.run(["invoke", "build", "--source", str(_rel(path))], cwd=ROOT, text=True, capture_output=True)
+        result = subprocess.run(
+            [*INVOKE_ARGS, "build", "--source", str(_rel(path))], cwd=ROOT, text=True, capture_output=True
+        )
         status = "ok" if result.returncode == 0 else "FEHLER"
         lines.append(f"Sichttest {_rel(path)}: {status}")
         if result.returncode != 0:
@@ -422,9 +438,9 @@ def _render_check(paths: list[Path]) -> str:
 
 
 def _run_check_build(fach: Fach, *, build: bool) -> tuple[int, str]:
-    commands = [["invoke", "wissen-pflegen", "--fach", fach.name]]
+    commands = [[*INVOKE_ARGS, "wissen-pflegen", "--fach", fach.name]]
     if build:
-        commands.append(["invoke", "wissen-build", "--fach", fach.name])
+        commands.append([*INVOKE_ARGS, "wissen-build", "--fach", fach.name])
     combined = []
     code = 0
     for command in commands:
@@ -458,6 +474,7 @@ def run(
     run_dir = ARTEFAKT_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
     log(f"Artefakte: {_rel(run_dir)}")
+    übersprungen: list[str] = []
     for index, package in enumerate(packages, start=1):
         source_id = package.doc["id"]
         prompt = _prompt(package, max_cards=max_cards)
@@ -467,14 +484,23 @@ def run(
         log(f"[{index}/{len(packages)}] {source_id}: Prompt mit Seiten {page_list} -> {_rel(prompt_path)}")
         if not llm:
             continue
-        raw = _run_llm(prompt, budget_usd=budget_usd)
+        try:
+            raw = _run_llm(prompt, budget_usd=budget_usd)
+        except subprocess.CalledProcessError as error:
+            # CLI-Ausfall (z. B. aufgebrauchtes Nutzungslimit): Paket überspringen statt den Lauf beenden.
+            log(f"  LLM-Aufruf fehlgeschlagen ({error}); Paket übersprungen")
+            übersprungen.append(source_id)
+            continue
         response_path = run_dir / f"{index:02d}-{source_id}.response.json"
         response_path.write_text(raw, encoding="utf-8")
         log(f"  LLM-Antwort: {_rel(response_path)}")
         try:
             result = json.loads(_strip_json(raw))
         except json.JSONDecodeError as error:
-            raise SystemExit(f"LLM-Antwort ist kein JSON ({response_path}): {error}") from error
+            # Eine kaputte Antwort ist nicht reparierbar: Paket überspringen, Lauf nicht abbrechen.
+            log(f"  keine verwertbare JSON-Antwort ({error}); Paket übersprungen, Antwort liegt in {_rel(response_path)}")
+            übersprungen.append(source_id)
+            continue
         if not apply:
             log("  nicht angewendet (ohne --apply)")
             continue
@@ -492,3 +518,6 @@ def run(
             render_path = run_dir / f"{index:02d}-{source_id}.render.txt"
             render_path.write_text(render_output, encoding="utf-8")
             log(render_output.strip())
+    if übersprungen:
+        raise SystemExit(f"{len(übersprungen)} von {len(packages)} Paketen übersprungen (LLM-Fehler oder keine JSON-Antwort): "
+                         + ", ".join(übersprungen))

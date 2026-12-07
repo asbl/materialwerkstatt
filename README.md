@@ -472,11 +472,12 @@ src/
 ## Wissensbasis (Fachdidaktik)
 
 Jeder Ordner `ressourcen/quellen/<fach>/` (z. B. `ressourcen/quellen/mathematik/`) wird rekursiv und formatoffen erfasst
-(PDF, DOCX, PPTX, ODF, EPUB, HTML, Text, Bilder per OCR). Dazu kommen Webquellen: `invoke wissen-web <url>` legt
+(PDF, DOC, DOCX, PPTX, ODF, EPUB, HTML, Text, Bilder per OCR). Dazu kommen Webquellen: `invoke wissen-web <url>` legt
 eine Seite als Lesekopie in `ressourcen/quellen/<fach>/web/<host>/` ab (siehe unten). Die Dateien in `ressourcen/quellen/<fach>/` bleiben
 die einzige Quelle; alles Abgeleitete liegt in `wissen/<fach>/` und lässt sich jederzeit neu erzeugen. Neue Dateien
 oder Ordner werden beim nächsten Update automatisch aufgenommen, ein neuer Ordner `ressourcen/quellen/informatik/` legt ein
-neues Fach an.
+neues Fach an. `DOC` (Word 97–2003) liest `wissen-update` über `antiword` oder `catdoc`; eines von beiden muss installiert
+sein, sonst bleibt der Textstatus des Formats `fehler`.
 
 ```sh
 invoke wissen-update                 # scannen, Text extrahieren, Suchindex aktualisieren
