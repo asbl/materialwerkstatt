@@ -1692,9 +1692,9 @@ def test_exam_archive_ranks_topics_and_opens_older_exams(tmp_path):
             card = page.locator(f'[data-unit-path="{current}"]')
             expand_unit(card)
             archive = card.locator('.unit-exam-archive')
-            assert archive.get_by_role('link').count() == 0
             show_all = archive.get_by_role('button', name='Alte Klausuren (4)')
-            assert show_all.is_visible()
+            show_all.wait_for(state='visible')
+            assert archive.get_by_role('link').count() == 0
             page.evaluate("document.documentElement.dataset.theme = 'dark'")
             show_all.click()
             dialog = page.get_by_role('dialog', name='Alte Klausuren')
