@@ -239,9 +239,9 @@ berühren. Gleichnamige Dateien erhalten eine Nummer. Mit **Verlinken** bleiben 
 Dateien am Originalpfad; Änderungen sind dann überall sichtbar. Original-PDFs aus der
 Wissensbasis werden immer verlinkt.
 
-Bei einer **Klausur** erscheinen schon beim Anlegen und später auf der
-aufgeklappten Karte bis zu drei frühere Klausuren. Thematisch passende Arbeiten
-stehen zuerst. **Alle alten Klausuren** öffnet die Liste für diese Einheit.
+Bei einer **Klausur** erscheint schon beim Anlegen und später auf der
+aufgeklappten Karte der Button **Alte Klausuren**. Er öffnet die Liste für diese
+Einheit; thematisch passende Arbeiten stehen zuerst.
 Über **Alte Klausuren** in der Leiste der Unterrichtseinheiten lässt sich das
 Archiv auch direkt öffnen. Die Suche gewichtet Titel und Thema. Die Liste
 lässt sich nach Fach und Klasse filtern und nach dem letzten Einsatz sortieren.
