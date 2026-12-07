@@ -296,14 +296,17 @@ class DocumentService:
         except (ValueError, UnicodeError):
             metadata = {}
         note = DocumentService._note_from_metadata(path, metadata)
-        kind = "Notiz" if note else DocumentService.header_text(metadata, "kind") or DocumentService.infer_kind(list(path.parts), path.name)
+        declared_kind = self.header_text(metadata, "kind")
+        kind = "Notiz" if note else declared_kind or DocumentService.infer_kind(list(path.parts), path.name)
         if path.suffix == ".qmd" and solution_filename(path):
             kind = "Lösung"
         meta = {
             "title": DocumentService.title_from_metadata(metadata) or path.stem.replace("_", " ").replace("-", " "),
             "kind": kind,
+            "declaredKind": declared_kind,
             "solution": solution_filename(path) or kind == "Lösung" or "Lösung" in parse_tags(metadata.get("tags")),
             "loesung": self.header_text(metadata, "loesung"),
+            "tags": parse_tags(metadata.get("tags")),
         }
         if fingerprint(path) == stamp:
             with self.entry_lock:

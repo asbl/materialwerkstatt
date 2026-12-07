@@ -223,6 +223,21 @@ werden nicht überschrieben. Neu angelegte Einheiten ohne Termin bleiben bis zum
 Neuladen sichtbar, damit direkt Materialien ergänzt werden können. Danach sind sie
 wie andere undatierte Einheiten über die Bearbeitungsoption erreichbar.
 
+Bei einer **Klausur** erscheinen schon beim Anlegen und später auf der
+aufgeklappten Karte bis zu drei frühere Klausuren. Thematisch passende Arbeiten
+stehen zuerst. **Alle alten Klausuren** öffnet die Liste für diese Einheit.
+Über **Alte Klausuren** in der Leiste der Unterrichtseinheiten lässt sich das
+Archiv auch direkt öffnen. Die Suche gewichtet Titel und Thema. Die Liste
+lässt sich nach Fach und Klasse filtern und nach dem letzten Einsatz sortieren.
+Beim erneuten Öffnen werden Suche, Filter, Sortierung und Scrollposition pro
+Einheit wiederhergestellt.
+
+Arbeiten ohne erfassten Einsatz bleiben mit dem Zusatz **Ohne Datum** sichtbar.
+Rein geplante Arbeiten erscheinen in der Terminplanung. Vorhandene Lösungen
+sind direkt verlinkt. Das Archiv zeigt auch Original-PDFs mit einer
+Klausurbezeichnung im Dateinamen oder ein einzelnes PDF in einer als Klausur
+gekennzeichneten Einheit ohne andere Klausurdatei.
+
 **Neues AB** innerhalb einer Einheit öffnet den vorhandenen Materialdialog mit
 vorbelegtem Typ Arbeitsblatt, Fach, Klasse, Thema und festem Zielordner. Titel,
 Vorlage und Mini-Format können dort gewählt werden. Die Datei wird direkt im
