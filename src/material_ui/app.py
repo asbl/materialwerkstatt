@@ -151,7 +151,11 @@ def warm_index(runtime) -> None:
         services = runtime.services
         if services is not None:
             qmds_payload(runtime.config, services.documents)
-            services.search.warm_documents(runtime.closing)
+            try:
+                if not runtime.closing.is_set():
+                    services.units.overview()
+            finally:
+                services.search.warm_documents(runtime.closing)
     except Exception:
         import traceback
         traceback.print_exc()
