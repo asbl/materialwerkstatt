@@ -2905,3 +2905,131 @@ def test_load_errors_are_alert_and_stay_visible(unit_app):
         # Statusmeldungen bleiben beim Scrollen im Sichtbereich.
         assert page.locator('[data-status]').evaluate('el => getComputedStyle(el).position') == 'sticky'
         browser.close()
+
+
+def test_overview_cache_follows_file_state_instead_of_ttl(tmp_path):
+    """Kein Neuaufbau nach fester TTL, aber sofort bei externer Frontmatter-Aenderung."""
+    import os
+    folder = tmp_path / 'unterricht/mathematik/klasse-05/arithmetik/multiplikation'
+    folder.mkdir(parents=True)
+    source = folder / 'ab_bibi.qmd'
+    source.write_text('---\ntitle: Alt\n---\n', encoding='utf-8')
+    docs = SimpleNamespace(repository=SimpleNamespace(lock=threading.RLock()), qmd_sources=lambda: [source])
+    service = UnitService(AppConfig(tmp_path, qmd_cache_ttl=0.0), docs)
+
+    first = service.overview()
+    assert service.overview() is first  # TTL 0 erzwingt keinen Neuaufbau mehr
+    source.write_text('---\ntitle: Neu\n---\n', encoding='utf-8')
+    info = source.stat()
+    os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+    second = service.overview()
+    assert second is not first
+    assert second['units'][0]['materialEntries'][0]['title'] == 'Neu'
+
+
+def test_overview_sees_new_linked_material(tmp_path):
+    folder = tmp_path / 'unterricht/mathematik/klasse-05/arithmetik/multiplikation'
+    other = tmp_path / 'unterricht/mathematik/klasse-05/arithmetik/division'
+    folder.mkdir(parents=True)
+    other.mkdir(parents=True)
+    docs = SimpleNamespace(repository=SimpleNamespace(lock=threading.RLock()), qmd_sources=lambda: [])
+    service = UnitService(AppConfig(tmp_path), docs)
+    (folder / FILENAME).write_text('titel: M\nthema: A\nkurzbeschreibung: ""\n'
+                                   'verlinkte_materialien: [../division/ab.qmd]\n', encoding='utf-8')
+    entry = service.overview()['units'][0]['materialEntries'][0]
+    assert entry.get('missing') is True
+    (other / 'ab.qmd').write_text('---\ntitle: Teilen\n---\n', encoding='utf-8')
+    entry = service.overview()['units'][0]['materialEntries'][0]
+    assert entry['title'] == 'Teilen' and not entry.get('missing')
+
+
+def test_overview_build_during_invalidation_is_not_cached(units):
+    service, _folder = units
+    build = service._build_overview
+
+    def invalidating_build(*args, **kwargs):
+        result = build(*args, **kwargs)
+        service.invalidate_overview_cache()  # z. B. paralleles Speichern einer Einheit
+        return result
+
+    service._build_overview = invalidating_build
+    service.overview()
+    assert service._overview is None
+
+
+def test_ttl_cache_counts_from_end_of_slow_build(monkeypatch):
+    from material_ui import caching
+
+    now = 100.0
+    monkeypatch.setattr(caching.time, 'monotonic', lambda: now)
+    cache = caching.TTLCache(15)
+
+    def slow():
+        nonlocal now
+        now += 20
+        return 'first'
+
+    assert cache.get(slow) == 'first'
+    assert cache.get(lambda: 'second') == 'first'
+    now += 16
+    assert cache.get(lambda: 'second') == 'second'
+
+
+def test_overview_detects_link_created_during_build(units, monkeypatch):
+    service, folder = units
+    target = folder.parent / 'teilen.qmd'
+    (folder / FILENAME).write_text(
+        'titel: M\nthema: A\nkurzbeschreibung: ""\nverlinkte_materialien: [../teilen.qmd]\n',
+        encoding='utf-8',
+    )
+    build = service._build_overview
+
+    def change_link(*args):
+        result = build(*args)
+        target.write_text('---\ntitle: Teilen\n---\n', encoding='utf-8')
+        monkeypatch.setattr(service, '_build_overview', build)
+        return result
+
+    monkeypatch.setattr(service, '_build_overview', change_link)
+    first, = [entry for entry in service.overview()['units'][0]['materialEntries'] if entry.get('sourcePath')]
+    assert first['missing']
+    second, = [entry for entry in service.overview()['units'][0]['materialEntries'] if entry.get('sourcePath')]
+    assert second['title'] == 'Teilen'
+    assert not second.get('missing')
+
+
+def test_catalog_metadata_reads_only_the_file_head(tmp_path):
+    from material_ui.catalog import SourceCatalog, HEAD_LIMIT
+    catalog = SourceCatalog(AppConfig(tmp_path))
+    short = tmp_path / 'kurz.qmd'
+    short.write_text('---\ntitle: Kopf\n---\n' + 'x' * (4 * HEAD_LIMIT), encoding='utf-8')
+    assert catalog.metadata(short)['title'] == 'Kopf'
+    assert short not in catalog.texts
+    # Frontmatter laenger als der Kopf: weiterhin vollstaendig gelesen.
+    long = tmp_path / 'lang.qmd'
+    long.write_text('---\nnotes: "' + 'y' * HEAD_LIMIT + '"\ntitle: Lang\n---\nText\n', encoding='utf-8')
+    assert catalog.metadata(long)['title'] == 'Lang'
+    # Kopfgrenze direkt hinter "---" einer Zeile "---x: 1": kein Schlussstrich.
+    cut = tmp_path / 'schnitt.qmd'
+    prefix = '---\ntitle: Schnitt\nnotes: "'
+    filler = 'z' * (HEAD_LIMIT - len(prefix) - len('"\n---'))
+    cut.write_text(prefix + filler + '"\n---x: 1\nmore: 1\n---\nText\n', encoding='utf-8')
+    assert catalog.metadata(cut).get('more') == 1
+    # Ungueltiges UTF-8 im Kopf: Lesefehler kommt wie bisher beim Aufrufer an.
+    broken = tmp_path / 'kaputt.qmd'
+    broken.write_bytes(b'---\ntitle: \xff\n---\n')
+    with pytest.raises(UnicodeError):
+        catalog.metadata(broken)
+
+    legacy = tmp_path / 'legacy.qmd'
+    legacy.write_bytes(b'---\rtitle: Alter Zeilenumbruch\r---\r' + b'x' * HEAD_LIMIT)
+    assert catalog.metadata(legacy)['title'] == 'Alter Zeilenumbruch'
+    assert legacy not in catalog.texts
+
+
+def test_overview_reports_invalid_manifest_encoding(units):
+    service, folder = units
+    (folder / FILENAME).write_bytes(b'titel: \xff')
+    result = service.overview()
+    assert result['units'] == []
+    assert 'einheit.yaml' in result['errors'][0]

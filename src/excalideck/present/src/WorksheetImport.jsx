@@ -302,7 +302,9 @@ export default function WorksheetImport({ owner, insert, close }) {
     }
     if (drag.current?.id !== event.pointerId) return;
     const [sx, sy] = drag.current.start, [a, b] = point(event);
-    setCrop([Math.min(sx, a), Math.min(sy, b), Math.max(sx, a), Math.max(sy, b)]);
+    const rect = [Math.min(sx, a), Math.min(sy, b), Math.max(sx, a), Math.max(sy, b)];
+    drag.current.rect = rect;
+    setCrop(rect);
   }
   function onPointerEnd(event) {
     if (pointers.current.delete(event.pointerId)) {
@@ -310,9 +312,10 @@ export default function WorksheetImport({ owner, insert, close }) {
     }
     if (panner.current?.id === event.pointerId) panner.current = null;
     if (drag.current?.id === event.pointerId) {
-      const start = drag.current.start;
+      const { start, rect } = drag.current;
       drag.current = null;
-      const next = crop && crop[2] - crop[0] > .005 && crop[3] - crop[1] > .005 ? crop : null;
+      // Pointer-Up kann vor dem React-Render des letzten Pointer-Move eintreffen.
+      const next = rect && rect[2] - rect[0] > .005 && rect[3] - rect[1] > .005 ? rect : null;
       setCrop(next);
       if (next) {
         collectTasks(next);
