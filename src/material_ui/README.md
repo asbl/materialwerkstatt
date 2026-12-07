@@ -418,7 +418,8 @@ entfernen. Rechtsklick auf ein Thema (auch im Pfad) öffnet die Tag-Verwaltung.
 ## Plugins
 
 Ein Plugin ist ein Ordner mit `plugin.json` (ID `[a-z0-9-]+`, identisch zum Ordnernamen,
-`name`, `version`, `minAppApi`, `capabilities` aus `network-outbound`/`repo-read`/`state-write`,
+`name`, `version`, `minAppApi`, `capabilities` aus `network-outbound`/`personal-data`/`repo-read`/`state-write`
+(`personal-data` kennzeichnet Plugins, die personenbezogene Daten verarbeiten und selbst ablegen),
 optional `pythonEntry` als Funktionsname in `__init__.py`, `jsEntry`, `styles`, `icons`,
 `defaultEnabled`, `systemRequirements`) plus Python- und Frontenddateien.
 `"defaultEnabled": false` laesst auch ein eingebautes Plugin erst nach `inv plugin-enable` laufen.
