@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installer fuer Material-UI und Werkzeuge (Linux). Legt Quellen und virtuelle Umgebung unter
-# ~/.local/share/material-ui an; Systemprogramme (Quarto, TeX, Typst, ...) kommen vom System.
+# ~/.local/share/material-ui an; Systemprogramme (Pandoc, TeX, Typst, ...) kommen vom System.
 #
 #   ./install.sh                    installieren oder aktualisieren
 #   ./install.sh --nur-pruefen      nur System-Check, nichts veraendern

@@ -15,7 +15,7 @@ TEMPLATES = ROOT / "src/quarto/templates"
 
 def render_filter(source, target):
     return subprocess.run(
-        ["quarto", "pandoc", "--from", "markdown", "--to", target,
+        ["pandoc", "--from", "markdown", "--to", target,
          "--lua-filter", str(FILTER)],
         input=source, text=True, capture_output=True, timeout=30,
     )
@@ -66,7 +66,7 @@ def _write_project(tmp_path, format_block):
     return source
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.skipif(shutil.which("pdflatex") is None, reason="pdflatex fehlt")
 def test_mini_ab_pdf_renders_content_twice_on_one_page(tmp_path):
     (tmp_path / "_quarto.yml").write_text(
@@ -92,7 +92,7 @@ def test_mini_ab_pdf_renders_content_twice_on_one_page(tmp_path):
         assert text.count("g(10) =") == 2
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.skipif(shutil.which("typst") is None, reason="Typst fehlt")
 @pytest.mark.parametrize("template_name", ["exam-template.typst", "worksheet-mini.typst"])
 def test_mini_ab_typst_renders_content_twice_on_one_page(tmp_path, template_name):

@@ -1,6 +1,7 @@
 # Klausur- und Arbeitsblatt-Syntax
 
-Markdown ist die Autorensprache. Quarto rendert die `.qmd`-Quellen nach LaTeX/PDF;
+Markdown ist die Autorensprache. Pandoc bereitet die `.qmd`-Quellen auf und setzt sie
+nach LaTeX beziehungsweise Typst, daraus entsteht das PDF;
 `src/quarto/filters/exam.lua` uebersetzt semantische Markdown-Divs wie `aufgabe`, `teil`
 und `kasten` in LaTeX-Kommandos aus `src/quarto/templates/exam-header.tex`. Die
 LaTeX-Grundstruktur liegt in `src/quarto/templates/latex-template.tex`.
@@ -119,7 +120,7 @@ Weitere Marker:
   `breite="38"` (Prozent) pro Spalte, Rest wird gleichmäßig verteilt. Jede
   Spalte darf mehrere Absätze/Blöcke enthalten (auch verschachtelte `.box`
   oder Bilder). Für reine Aufzählungen mit festen Spalten eignet sich
-  stattdessen Quartos eingebautes `::: {layout-ncol="3"} a) ... b) ... :::`
+  stattdessen eingebautes `::: {layout-ncol="3"} a) ... b) ... :::`
   (fließt Listenpunkte gleichmäßig in N Spalten, kein eigener Shortcut nötig).
 - `[Versionen]`, `[Version]`, `[Version]`, `[/Versionen]`
 - `[Mini-AB] ... [/Mini-AB]` rendert den Inhalt zweimal auf eine A4-Seite,

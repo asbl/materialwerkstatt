@@ -33,7 +33,7 @@ def test_bundled_faces_have_licenses_checksums_and_german_glyphs():
     assert cartoon["family"] == "Material Cartoon"
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.parametrize("template,title_face,exercise_face", [
     ("worksheet-retro.typst", "MaterialPixelifySans-Bold", "MaterialOutfit-SemiBold"),
     ("worksheet-informatik.typst", "MaterialSpaceGrotesk-Bold", "MaterialSpaceGrotesk-SemiBold"),

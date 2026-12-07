@@ -30,7 +30,7 @@ EXAMPLES = [item for item in catalogue() if 'folie' in item['tags'] or
             re.match(r'\[(Modell |Skizze |Einheitskreis |Koordinatensystem |Infobox|Warnbox|Tippbox|Rot )', item['code'])]
 
 
-@pytest.mark.skipif(not shutil.which('quarto') or not shutil.which('typst'), reason='Quarto/Typst fehlt')
+@pytest.mark.skipif(not shutil.which('pandoc') or not shutil.which('typst'), reason='Pandoc/Typst fehlt')
 @pytest.mark.parametrize('item', EXAMPLES, ids=lambda item: item['id'])
 def test_catalogue_shortcuts_build_in_slides(tmp_path, item):
     code = item['code'].replace('{{', '').replace('}}', '')
@@ -74,7 +74,7 @@ def test_spacing_survives_printable_export(tmp_path):
     assert '[abstand 10mm]' in render_printable_qmd(outline, base_dir=tmp_path)
 
 
-@pytest.mark.skipif(not shutil.which('quarto') or not shutil.which('typst'), reason='Quarto/Typst fehlt')
+@pytest.mark.skipif(not shutil.which('pandoc') or not shutil.which('typst'), reason='Pandoc/Typst fehlt')
 def test_integer_exponents_deck_has_models_and_no_literal_markdown(tmp_path):
     source = ROOT / 'unterricht/mathematik/klasse-10/potenzen/03 Ganzzahlige Exponenten/slide.qmd'
     if not source.exists():

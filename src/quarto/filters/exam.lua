@@ -29,7 +29,7 @@ local function has_class(el, class)
 end
 
 local function target_format()
-  if FORMAT:match("latex") or FORMAT:match("pdf") then
+  if FORMAT:match("latex") or FORMAT:match("pdf") or FORMAT == "beamer" then
     return "latex"
   end
   return "typst"
@@ -3197,6 +3197,7 @@ local function process_div(el)
 
     if TARGET == "latex" then
       local cell_width = string.format("%.4f", 1 / cols - 0.02 * (cols - 1))
+      local opening = "\\begin{minipage}[t]{" .. cell_width .. "\\linewidth}\\centering"
       table.insert(blocks, raw("\\begin{center}%"))
       for i, img in ipairs(images) do
         local col_in_row = (i - 1) % cols
@@ -3205,7 +3206,9 @@ local function process_div(el)
         end
         local label = abbildungen_label(i, mode)
         img.caption = (label ~= nil) and { pandoc.Str(label) } or {}
-        table.insert(blocks, raw("\\begin{minipage}[t]{" .. cell_width .. "\\linewidth}\\centering"))
+        if col_in_row == 0 then
+          table.insert(blocks, raw(opening))
+        end
         table.insert(blocks, pandoc.Plain({ img }))
         local cell = ""
         if label ~= nil then
@@ -3213,7 +3216,8 @@ local function process_div(el)
         end
         cell = cell .. "\\end{minipage}"
         if col_in_row < cols - 1 and i < count then
-          cell = cell .. "\\hfill"
+          -- Eine Leerzeile zwischen den Minipages würde den Absatz beenden.
+          cell = cell .. "\\hfill" .. opening
         end
         table.insert(blocks, raw(cell))
       end

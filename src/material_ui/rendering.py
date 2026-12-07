@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import threading
 from collections import OrderedDict
@@ -96,7 +97,9 @@ class RenderService:
         self.closed = False
 
     def command(self, source: Path) -> list[str]:
-        return [self.config.quarto, "render", self.config.relative(source)]
+        if os.environ.get("MATERIAL_RENDERER") == "quarto":
+            return [self.config.quarto, "render", self.config.relative(source)]
+        return [os.environ.get("PANDOC", "pandoc"), self.config.relative(source)]
 
     def _activate(self, source: Path, identifier: str) -> None:
         self.jobs.retain(identifier, self.latest_id)

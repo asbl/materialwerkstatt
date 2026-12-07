@@ -8,11 +8,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 FILTER = ROOT / 'src/quarto/filters/exam.lua'
 NS = {'s': 'http://www.w3.org/2000/svg'}
-pytestmark = pytest.mark.skipif(shutil.which('quarto') is None, reason='Quarto fehlt')
+pytestmark = pytest.mark.skipif(shutil.which('pandoc') is None, reason='Pandoc fehlt')
 
 
 def render(source, tmp_path, target="typst"):
-    return subprocess.run(['quarto', 'pandoc', '-f', 'markdown', '-t', target,
+    return subprocess.run(['pandoc', '-f', 'markdown', '-t', target,
                            '--lua-filter', str(FILTER), '--extract-media', str(tmp_path)],
                           input=source, text=True, capture_output=True, timeout=30)
 
@@ -209,7 +209,7 @@ function Str(el)
 end
 ''')
     result = subprocess.run(
-        ['quarto', 'pandoc', '-f', 'markdown', '-t', 'plain', '--lua-filter', str(FILTER)],
+        ['pandoc', '-f', 'markdown', '-t', 'plain', '--lua-filter', str(FILTER)],
         input='TOKEN', text=True, capture_output=True, timeout=30,
         env={**os.environ, 'MATERIAL_TEMPLATE_FILTER_DIR': str(frozen)},
     )
@@ -220,7 +220,7 @@ end
 def test_project_filter_does_not_silently_ignore_missing_frozen_filter(tmp_path):
     import os
     result = subprocess.run(
-        ['quarto', 'pandoc', '-f', 'markdown', '-t', 'plain', '--lua-filter', str(FILTER)],
+        ['pandoc', '-f', 'markdown', '-t', 'plain', '--lua-filter', str(FILTER)],
         input='TOKEN', text=True, capture_output=True, timeout=30,
         env={**os.environ, 'MATERIAL_TEMPLATE_FILTER_DIR': str(tmp_path / 'missing')},
     )

@@ -7,12 +7,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 FILTER = ROOT / 'src/quarto/filters/exam.lua'
-pytestmark = pytest.mark.skipif(shutil.which('quarto') is None, reason='Quarto fehlt')
+pytestmark = pytest.mark.skipif(shutil.which('pandoc') is None, reason='Pandoc fehlt')
 
 
 def render(source, media, target='typst'):
     return subprocess.run(
-        ['quarto', 'pandoc', '-f', 'markdown', '-t', target,
+        ['pandoc', '-f', 'markdown', '-t', target,
          '--lua-filter', str(FILTER), '--extract-media', str(media)],
         input=source, capture_output=True, text=True, timeout=30,
     )

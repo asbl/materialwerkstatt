@@ -11,7 +11,7 @@ license=('MIT' 'OFL-1.1')
 depends=(
   'python' 'python-flask' 'python-markdown-it-py' 'python-invoke' 'python-playwright' 'python-yaml'
   'python-ruamel-yaml' 'python-pymupdf' 'python-numpy' 'python-httpx' 'python-mcp' 'python-fonttools'
-  'quarto' 'typst' 'texlive-basic' 'texlive-latex' 'texlive-latexrecommended' 'texlive-latexextra'
+  'pandoc-cli' 'typst' 'texlive-basic' 'texlive-latex' 'texlive-latexrecommended' 'texlive-latexextra'
   'texlive-fontsrecommended' 'texlive-luatex' 'texlive-pictures' 'texlive-langgerman'
   'librsvg' 'poppler' 'git' 'noto-fonts'
 )
@@ -19,7 +19,6 @@ makedepends=('nodejs' 'npm')
 optdepends=(
   'chromium: eigenes App-Fenster und Browserexporte'
   'libreoffice-fresh: DOCX-Import (Plugin office)'
-  'pandoc-cli: DOCX-Import (Plugin office)'
   'tesseract: OCR in der Wissensbasis (Plugin ocr)'
   'tesseract-data-deu: deutsche OCR-Daten (Plugin ocr)'
   'tesseract-data-eng: englische OCR-Daten (Plugin ocr)'

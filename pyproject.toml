@@ -74,7 +74,7 @@ include = ["course_sync*", "material_ui*", "wissensbasis*", "material_core*", "e
 [tool.setuptools.package-data]
 "course_sync.classes" = ["templates/*.html"]
 "material_ui" = ["templates/*.html", "static/*", "plugins/*/plugin.json", "plugins/*/assets/*"]
-"material_core" = ["*.json"]
+"material_core" = ["*.json", "*.lua"]
 
 
 [tool.pytest.ini_options]

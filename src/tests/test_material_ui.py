@@ -1924,6 +1924,7 @@ def test_document_issues_reports_clean_document(material_root):
 
 
 def test_render_worker_records_success_and_relocates_artifacts(material_root, monkeypatch):
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = write_qmd(material_root / "unterricht" / "mathematik" / "klasse-05" / "blatt.qmd")
     calls = []
 
@@ -1951,6 +1952,7 @@ def test_render_worker_records_success_and_relocates_artifacts(material_root, mo
 
 
 def test_repeated_render_replaces_build_artifacts(material_root, monkeypatch):
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = write_qmd(material_root / "unterricht" / "blatt.qmd")
     generation = 0
 

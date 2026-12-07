@@ -6,12 +6,12 @@ import pytest
 
 
 FILTER = Path(__file__).resolve().parents[2] / "src/quarto/filters/exam.lua"
-pytestmark = pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
 
 def render(marker, target):
     return subprocess.run(
-        ["quarto", "pandoc", "--from", "markdown", "--to", target,
+        ["pandoc", "--from", "markdown", "--to", target,
          "--lua-filter", str(FILTER)],
         input=marker, text=True, capture_output=True, timeout=30,
     )

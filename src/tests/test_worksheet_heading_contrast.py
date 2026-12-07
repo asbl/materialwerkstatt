@@ -42,7 +42,7 @@ def heading_color(pdf_path):
     pytest.fail("Überschrift nicht im PDF gefunden")
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.skipif(shutil.which("typst") is None, reason="Typst fehlt")
 @pytest.mark.parametrize("template,expected", [
     ("worksheet-foerdermaterial.typst", 0x1E1B3A),

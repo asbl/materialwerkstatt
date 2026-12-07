@@ -16,7 +16,7 @@ from material_ui.documents import WORKSHEET_DESIGNS
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.skipif(shutil.which('quarto') is None, reason='Quarto fehlt')
+@pytest.mark.skipif(shutil.which('pandoc') is None, reason='Pandoc fehlt')
 @pytest.mark.parametrize('filename', ['slide-template.typst', 'slide-retro.typst', 'slide-foerdermaterial.typst'])
 def test_standalone_slides_include_dependencies_and_keep_sections_together(tmp_path, filename):
     source = tmp_path / 'slide.qmd'
@@ -34,7 +34,7 @@ def test_standalone_slides_include_dependencies_and_keep_sections_together(tmp_p
         assert all(abs(page.rect.width / page.rect.height - 16 / 9) < .01 for page in pdf)
 
 
-@pytest.mark.skipif(shutil.which('quarto') is None, reason='Quarto fehlt')
+@pytest.mark.skipif(shutil.which('pandoc') is None, reason='Pandoc fehlt')
 @pytest.mark.parametrize('design', WORKSHEET_DESIGNS, ids=lambda design: design['id'])
 def test_all_worksheet_designs_render_without_project_configuration(tmp_path, design):
     source = tmp_path / 'ab.qmd'
@@ -50,7 +50,7 @@ def test_all_worksheet_designs_render_without_project_configuration(tmp_path, de
         assert '[Infobox' not in text
 
 
-@pytest.mark.skipif(shutil.which('quarto') is None, reason='Quarto fehlt')
+@pytest.mark.skipif(shutil.which('pandoc') is None, reason='Pandoc fehlt')
 @pytest.mark.parametrize('filename', ['slide-template.typst', 'slide-retro.typst', 'slide-foerdermaterial.typst'])
 @pytest.mark.parametrize('body', [
     '# Mein Titel\n\nUntertitel aus Markdown\n\n## Einstieg\n\nEine Frage\n',

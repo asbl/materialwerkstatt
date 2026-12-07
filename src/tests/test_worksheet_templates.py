@@ -21,7 +21,7 @@ def private_names(pattern: str) -> list[str]:
                   and is_private(find_template(name)))
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.parametrize("template", [
     *(f"worksheet-{design['id']}.typst" for design in WORKSHEET_DESIGNS),
     "selbstdiagnose-template.typst", "exam-template.typst", "math-test-template.typst", "nachpruefung-template.typst",
@@ -109,7 +109,7 @@ BOX_TEMPLATES = [
 ]
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.parametrize("template", BOX_TEMPLATES)
 def test_box_templates_render_infobox(tmp_path, template):
     for source in [path for path in all_template_files() if path.suffix == ".typst"]:
@@ -135,7 +135,7 @@ def test_box_templates_render_infobox(tmp_path, template):
         assert "Text im Kasten" in text
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.parametrize("template,diagnosis", [
     ("worksheet-mini.typst", False),
     *((name, False) for name in private_names(r"worksheet-mini-[\w-]+\.typst")),
@@ -178,7 +178,7 @@ def test_mini_layout_preserves_font_and_prints_clean_cut_and_answer_areas(tmp_pa
         assert not [item for item in drawings if item not in cut and item["rect"].y0 < middle + 2 and item["rect"].y1 > middle - 2]
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.parametrize("template,diagnosis", [
     ("worksheet-mini.typst", False),
     *((name, False) for name in private_names(r"worksheet-mini-[\w-]+\.typst")),

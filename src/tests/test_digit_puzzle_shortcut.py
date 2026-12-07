@@ -11,12 +11,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 FILTER = ROOT / 'src/quarto/filters/exam.lua'
 NS = {'svg': 'http://www.w3.org/2000/svg'}
-pytestmark = pytest.mark.skipif(shutil.which('quarto') is None, reason='Quarto fehlt')
+pytestmark = pytest.mark.skipif(shutil.which('pandoc') is None, reason='Pandoc fehlt')
 
 
 def render(marker: str, media: Path, target: str = 'typst'):
     return subprocess.run(
-        ['quarto', 'pandoc', '--from', 'markdown', '--to', target,
+        ['pandoc', '--from', 'markdown', '--to', target,
          '--lua-filter', str(FILTER), '--extract-media', str(media)],
         input=marker, text=True, capture_output=True, timeout=30,
     )

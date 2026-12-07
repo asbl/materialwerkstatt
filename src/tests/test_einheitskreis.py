@@ -11,13 +11,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 FILTER = ROOT / "src/quarto/filters/exam.lua"
 SVG = {"svg": "http://www.w3.org/2000/svg"}
-pytestmark = pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
 
 def render(source: str, target: str, media: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
-            "quarto", "pandoc", "--from", "markdown", "--to", target,
+            "pandoc", "--from", "markdown", "--to", target,
             "--lua-filter", str(FILTER), "--extract-media", str(media),
         ],
         input=source,
@@ -65,9 +65,10 @@ def test_multiple_diagrams_are_embedded_in_labelled_grid(tmp_path):
 
 @pytest.mark.skipif(shutil.which("rsvg-convert") is None, reason="rsvg-convert fehlt")
 def test_latex_grid_uses_extracted_pdf(tmp_path):
-    result = render("::: {.abbildungen .list-abc}\n[Einheitskreis 120]\n:::\n", "latex", tmp_path)
+    source = "::: {.abbildungen .list-abc}\n[Einheitskreis 120]\n\n[Einheitskreis 90]\n:::\n"
+    result = render(source, "latex", tmp_path)
     assert result.returncode == 0, result.stderr
-    assert "\\begin{minipage}" in result.stdout
+    assert "\\end{minipage}\\hfill\\begin{minipage}" in result.stdout
     assert "\\includesvg" not in result.stdout
     image = next(tmp_path.glob("*.pdf"))
     assert str(image) in result.stdout

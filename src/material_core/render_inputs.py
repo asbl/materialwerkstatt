@@ -13,6 +13,17 @@ from ruamel.yaml.error import YAMLError
 INDEX_FIELDS = frozenset({'tags', 'subject', 'grade', 'kind', 'deck'})
 
 
+def resolve_render_path(root: Path, base: Path, value: str) -> Path:
+    """Löst eine Renderdatei vom Ort ihrer Deklaration bis zum Projektordner auf."""
+    for directory in (base, *base.parents):
+        if not directory.is_relative_to(root):
+            break
+        path = directory / value
+        if path.is_file():
+            return path.resolve()
+    return (base / value).resolve()
+
+
 def render_content(text: str, source: Path | None = None) -> str:
     metadata = dict(read_metadata(text))
     parts = split_frontmatter(text)

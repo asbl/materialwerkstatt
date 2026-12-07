@@ -145,6 +145,7 @@ def test_history_obeys_byte_limit(tmp_path):
 def test_failed_render_preserves_last_good_pdf(client, tmp_path, monkeypatch, failure):
     from material_ui.builds import BuildService
 
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = tmp_path / "blatt.qmd"
     (tmp_path / "pdf").mkdir()
     previous = write_pdf(tmp_path / "pdf" / "blatt.pdf", "Letztes gutes PDF")
@@ -222,6 +223,7 @@ def test_document_index_survives_deleted_file(client, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("output", ["missing", "empty", "unchanged", "multiple_old"])
 def test_render_rejects_missing_stale_or_unmatched_pdf(client, tmp_path, monkeypatch, output):
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = tmp_path / "blatt.qmd"
     pdf = source.with_suffix(".pdf")
     if output in {"unchanged", "multiple_old"}:
@@ -248,6 +250,7 @@ def test_render_rejects_missing_stale_or_unmatched_pdf(client, tmp_path, monkeyp
 @pytest.mark.parametrize("first_fails", [False, True])
 def test_render_changes_coalesce_into_latest_snapshot(client, tmp_path, monkeypatch, explicitly_queued, first_fails):
     service = material_app.services().render
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = tmp_path / "blatt.qmd"
     submitted = []
     snapshots = []

@@ -14,9 +14,10 @@ from collections import OrderedDict
 import pymupdf
 from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import unquote
 
-from material_core.filesystem import atomic_write_text, text_revision
-from material_core.render_inputs import render_content
+from material_core.filesystem import atomic_copy_file, atomic_write_text, text_revision
+from material_core.render_inputs import render_content, resolve_render_path
 from quarto_render_guard import managed_render_environment
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
@@ -47,6 +48,7 @@ ARTIFACT_SUFFIXES = {
     ".toc",
     ".typ",
 }
+_PDF_VALIDATION_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ class BuildResult:
     command: list[str]
     stdout: str
     returncode: int | None
+    html_path: Path | None = None
 
 
 class BuildFailure(ValueError):
@@ -89,15 +92,15 @@ RENDER_TIMEOUT = float(os.environ.get("MATERIAL_RENDER_TIMEOUT", "300"))
 
 
 @contextmanager
-def render_lock(root: Path, timeout: float = RENDER_LOCK_TIMEOUT):
+def render_lock(root: Path, timeout: float = RENDER_LOCK_TIMEOUT, *, shared: bool = False):
     """Prozessuebergreifende Serialisierung von Quarto-Rendern.
 
     Quartos Projektkontext scannt das gesamte Repo; zwei parallel laufende
     Renderkopien (z. B. inv build und Material-UI) bringen einander mit
     NotFound-Fehlern aus dem Takt (siehe _concurrent_render_race). Das Lock
-    im zentralen Build-Ordner serialisiert die Renderphasen ueber alle
-    BuildService-Nutzer. Laeuft es nach `timeout` Sekunden nicht frei, wird
-    ohne Lock weitergebaut; die Retry-Logik bleibt Rueckfallebene.
+    im zentralen Build-Ordner koordiniert alle BuildService-Nutzer.
+    Ein Quarto-Build wartet auf direkten LaTeX-Builds; zwei direkte
+    LaTeX-Builds dürfen die gemeinsame Sperre teilen.
     """
     try:
         import fcntl
@@ -108,24 +111,64 @@ def render_lock(root: Path, timeout: float = RENDER_LOCK_TIMEOUT):
     try:
         lock_dir.mkdir(parents=True, exist_ok=True)
         handle = (lock_dir / ".render.lock").open("w")
-    except OSError:
-        yield
-        return
+    except OSError as error:
+        raise ValueError(f"Render-Sperrdatei konnte nicht geöffnet werden: {error}") from error
     acquired = False
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
             try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+                fcntl.flock(handle.fileno(), mode | fcntl.LOCK_NB)
                 acquired = True
                 break
-            except OSError:
+            except BlockingIOError:
                 time.sleep(0.2)
+        if not acquired:
+            raise ValueError("Render wartet zu lange auf einen laufenden Build.")
         yield
     finally:
         if acquired:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
+
+
+@contextmanager
+def latex_render_slot(root: Path, source: Path, destination: Path):
+    """Zwei LaTeX-Builds je Arbeitsbereich, mit exklusiver Quell- und Zielablage."""
+    try:
+        import fcntl
+    except ImportError:
+        with render_lock(root):
+            yield
+        return
+    from contextlib import ExitStack
+
+    directory = root / OUTPUT_ROOT / ".render-locks"
+    directory.mkdir(parents=True, exist_ok=True)
+    identities = (f"source:{source.with_suffix('')}", f"pdf:{destination.resolve()}")
+    locks = [directory / hashlib.sha256(key.encode("utf-8")).hexdigest() for key in identities]
+    deadline = time.monotonic() + RENDER_LOCK_TIMEOUT
+    with ExitStack() as stack:
+        for path in sorted(locks):
+            _acquire_render_slot([path], deadline, stack, fcntl)
+        _acquire_render_slot([directory / "slot-1", directory / "slot-2"], deadline, stack, fcntl)
+        stack.enter_context(render_lock(root, shared=True))
+        yield
+
+
+def _acquire_render_slot(paths, deadline, stack, fcntl):
+    handles = [stack.enter_context(path.open("a")) for path in paths]
+    while True:
+        for handle in handles:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                continue
+        if time.monotonic() >= deadline:
+            raise ValueError("Render wartet zu lange auf einen freien LaTeX-Buildplatz.")
+        time.sleep(0.1)
 
 
 class BuildService:
@@ -292,6 +335,19 @@ class BuildService:
         dependencies = set()
         visited = set()
         support = template_roots.SUPPORT
+        renderer = os.environ.get("MATERIAL_RENDERER", "pandoc")
+        digest.update(renderer.encode("utf-8"))
+        if renderer in {"auto", "pandoc"}:
+            for variable, default in (("PANDOC", "pandoc"), ("TYPST", "typst"), ("PDFLATEX", "pdflatex"),
+                                      ("LUALATEX", "lualatex"), ("XELATEX", "xelatex"),
+                                      ("", "rsvg-convert")):
+                executable = shutil.which(os.environ.get(variable, default))
+                if executable:
+                    stat = Path(executable).stat()
+                    digest.update(repr((executable, stat.st_mtime_ns, stat.st_size)).encode("utf-8"))
+            dependencies.update(Path(__file__).with_name(name)
+                                for name in ("pandoc_latex.py", "pandoc_typst.py", "latex_assets.lua",
+                                             "html_links.lua", "pagebreak.lua", "typst_headings.lua", "typst_layout.lua"))
         dependencies.update((support / "filters").glob("*.lua"))
         dependencies.add(support / "fonts/static-manifest.json")
         dependencies.update((support / "fonts/static").rglob("*.ttf"))
@@ -309,7 +365,12 @@ class BuildService:
                     add(sibling(path, name))
 
         def references(content, base):
-            for pattern in (r"!\[[^\]]*\]\(([^)]+)\)", r"\{\{<\s*include\s+([^>]+?)\s*>}}", r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}"):
+            for pattern in (
+                r"!\[[^\]]*\]\(([^)]+)\)",
+                r"\{\{<\s*include\s+([^>]+?)\s*>}}",
+                r"\\(?:includegraphics|includepdf|input|include)(?:\[[^\]]*\])?\{([^}]+)\}",
+                r'#(?:import|include|image|read|csv|json)\s*\(?\s*"([^"]+)"',
+            ):
                 for value in re.findall(pattern, content):
                     value = value.strip().strip('"')
                     if value.startswith("<") and ">" in value:
@@ -317,7 +378,11 @@ class BuildService:
                     else:
                         value = re.split(r"\s+[\"']", value)[0]
                     if not re.match(r"(?:[a-z]+:|#)", value):
-                        add(base / value.split("#", 1)[0].split("?", 1)[0])
+                        path = base / unquote(value.split("#", 1)[0].split("?", 1)[0])
+                        add(path)
+                        if not path.suffix:
+                            for suffix in (".pdf", ".png", ".jpg", ".tex", ".svg"):
+                                add(path.with_suffix(suffix))
 
         path_keys = {"template", "template-partials", "filters", "include-in-header", "include-before-body", "include-after-body", "bibliography", "csl", "css"}
         builtin_dirs = {
@@ -326,7 +391,7 @@ class BuildService:
             "include-after-body": support / "templates", "filters": support / "filters",
         }
         def resolve_path(key, value, base):
-            candidate = base / value
+            candidate = resolve_render_path(self.root.resolve(), base, value)
             if candidate.is_file():
                 return candidate
             builtin_dir = builtin_dirs.get(key)
@@ -374,12 +439,26 @@ class BuildService:
             pdf = self.find_pdf(source, text=text)
             if not pdf or not isinstance(state, dict):
                 return False
+            if not self.html_is_current(source, stamp=state):
+                return False
             stat = pdf.stat()
             return (state.get("pdf") == str(pdf.relative_to(self.root))
                     and state.get("mtime_ns") == stat.st_mtime_ns and state.get("size") == stat.st_size
                     and state.get("signature") == self.render_signature(source, text if text is not None else source.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             return None
+
+    def html_is_current(self, source: Path, *, stamp=None) -> bool:
+        try:
+            if stamp is None:
+                stamp = json.loads(self.render_stamp(source).read_text())
+            expected = stamp.get("html") if isinstance(stamp, dict) else None
+            if expected is None:
+                return True
+            stat = (self.build_dir(source) / f"{source.stem}.html").stat()
+            return expected == [stat.st_mtime_ns, stat.st_size]
+        except (OSError, ValueError):
+            return False
 
     def build_document(self, source: Path, *, quarto: str | None = None, snapshot: dict[str, str] | None = None,
                        before_publish=None, publish_lock=None, asset_builder=None, error_summary=None,
@@ -396,36 +475,74 @@ class BuildService:
             snapshot = snapshot if snapshot is not None else {"text": source.read_text(encoding="utf-8")}
             source_revision = snapshot.get("revision") or text_revision(snapshot["text"])
             input_signature = self.render_signature(source, snapshot["text"])
-            (asset_builder or self.build_tikz_assets)(source.parent)
+            renderer = os.environ.get("MATERIAL_RENDERER", "pandoc")
+            if renderer not in {"auto", "pandoc", "quarto"}:
+                raise ValueError("MATERIAL_RENDERER muss auto, pandoc oder quarto sein.")
+            render_text = self.render_text(source, snapshot["text"])
+            direct = None
+            if renderer != "quarto":
+                from material_core.pandoc_latex import render_html, render_latex, resolve_pandoc
+                from material_core.pandoc_typst import render_typst
+
+                direct = resolve_pandoc(self.root.resolve(), source, render_text)
+                if direct is None:
+                    raise ValueError("Ausgabeformat oder Quarto-spezifische Funktionen werden im direkten Pandoc-Build nicht unterstützt.")
             existing = {path for path in self.artifact_candidates(source) if path.exists()}
             artifacts = []
-            with render_lock(self.root), tempfile.TemporaryDirectory(dir=source.parent, prefix=".material-render-") as temporary:
+            destination = self.pdf_dir(source) / self.configured_output_file(source).name
+            html_path = self.build_dir(source) / f"{source.stem}.html" if direct is not None and direct.html is not None else None
+            lock = latex_render_slot(self.root, source, destination) if direct is not None else render_lock(self.root)
+            with lock, tempfile.TemporaryDirectory(dir=source.parent, prefix=".material-render-") as temporary:
+                (asset_builder or self.build_tikz_assets)(source.parent)
                 staging = Path(temporary)
                 filename = f"material-ui-render-{staging.name.removeprefix('.material-render-')}.pdf"
                 snapshot_source = source.parent / Path(filename).with_suffix(".qmd")
+                staged_html = staging / "document.html"
                 command = [executable, "render", str(snapshot_source), "--output", filename]
                 try:
-                    atomic_write_text(snapshot_source, self.render_text(source, snapshot["text"]), overwrite=False)
-                    for _attempt in range(3):
-                        try:
+                    environment = self.render_environment(snapshot["text"])
+                    if direct is not None:
+                        command = [os.environ.get("PANDOC", "pandoc"), f"--to={direct.writer}"]
+                        work = staging / direct.writer
+                        snapshot_source = work / source.with_suffix(".qmd").name
+                        if direct.writer == "typst":
+                            temporary_source = source.parent / f".material-render-{staging.name.removeprefix('.material-render-')}.typ"
+                            try:
+                                result = render_typst(direct, self.root, source, work, temporary_source,
+                                                      self.run_process, environment, RENDER_TIMEOUT)
+                            finally:
+                                temporary_source.unlink(missing_ok=True)
+                        else:
+                            result = render_latex(direct, source, work, self.run_process, environment, RENDER_TIMEOUT)
+                        command = result.args
+                    else:
+                        atomic_write_text(snapshot_source, render_text, overwrite=False)
+                        for _attempt in range(3):
                             result = self.run_process(
                                 command, cwd=source.parent, text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=RENDER_TIMEOUT, check=False,
-                                env=self.render_environment(snapshot["text"]),
+                                env=environment,
                             )
-                        except subprocess.TimeoutExpired as error:
-                            raise ValueError(
-                                f"Render hat nach {int(RENDER_TIMEOUT)} s nicht geantwortet"
-                                " – vermutlich ist der Rechner durch andere Builds ausgelastet."
-                                " Bitte den Render erneut starten."
-                            ) from error
-                        output = result.stdout or ""
-                        returncode = result.returncode
-                        if returncode == 0 or not _concurrent_render_race(output, snapshot_source):
-                            break
+                            if result.returncode == 0 or not _concurrent_render_race(result.stdout or "", snapshot_source):
+                                break
+                    output = result.stdout or ""
+                    returncode = result.returncode
                     rendered = snapshot_source.with_suffix(".pdf")
                     if rendered.is_file():
                         rendered.replace(staging / filename)
+                    if returncode == 0 and html_path is not None:
+                        html_result = render_html(direct, source, staged_html, html_path, destination, self.run_process,
+                                                  environment, RENDER_TIMEOUT)
+                        output += "\n" + (html_result.stdout or "")
+                        returncode = html_result.returncode
+                        if returncode:
+                            command = html_result.args
+                except subprocess.TimeoutExpired as error:
+                    raise ValueError(
+                        f"Render hat nach {int(RENDER_TIMEOUT)} s nicht geantwortet"
+                        " – vermutlich ist der Rechner durch andere Builds ausgelastet."
+                        " Bitte den Render erneut starten."
+                    ) from error
                 finally:
                     snapshot_source.unlink(missing_ok=True)
                     artifacts.extend(self.collect_snapshot_artifacts(snapshot_source, source))
@@ -438,26 +555,34 @@ class BuildService:
                 if not staged_pdf.is_file() or not staged_pdf.stat().st_size:
                     raise ValueError("Render hat kein neues, nicht leeres PDF erzeugt.")
                 self.validate_pdf(staged_pdf)
+                if html_path is not None and (not staged_html.is_file() or not staged_html.stat().st_size):
+                    raise ValueError("Render hat keine HTML-Ausgabe erzeugt.")
 
                 def verify_revision():
                     if not allow_source_changes and text_revision(source.read_text(encoding="utf-8")) != source_revision:
                         raise ValueError("Die Quelldatei wurde während des Renderns geändert.")
+                    if self.configured_output_file(source).name != destination.name:
+                        raise ValueError("Das PDF-Ziel wurde während des Renderns geändert.")
                     if before_publish is not None:
                         before_publish()
 
-                destination = self.pdf_dir(source) / self.configured_output_file(source).name
-                self.record_artifacts(source, [*artifacts, destination])
+                self.record_artifacts(source, [*artifacts, destination, *([html_path] if html_path else [])])
                 with publish_lock if publish_lock is not None else nullcontext():
-                    pdf_path = self.publish_pdf(staged_pdf, source, verify_revision)
-            if input_signature == self.render_signature(source, snapshot["text"]):
-                stat = pdf_path.stat()
-                atomic_write_text(self.render_stamp(source), json.dumps({
-                    "signature": input_signature, "pdf": str(pdf_path.relative_to(self.root)),
-                    "mtime_ns": stat.st_mtime_ns, "size": stat.st_size,
-                }))
-            else:
-                self.render_stamp(source).unlink(missing_ok=True)
-            return BuildResult(pdf_path, source_revision, command, output, returncode)
+                    pdf_path = self.publish_pdf(staged_pdf, destination, verify_revision,
+                                                html=(staged_html, html_path) if html_path else None)
+                if input_signature == self.render_signature(source, snapshot["text"]):
+                    stat = pdf_path.stat()
+                    stamp = {
+                        "signature": input_signature, "pdf": str(pdf_path.relative_to(self.root)),
+                        "mtime_ns": stat.st_mtime_ns, "size": stat.st_size,
+                    }
+                    if html_path is not None:
+                        stat = html_path.stat()
+                        stamp["html"] = [stat.st_mtime_ns, stat.st_size]
+                    atomic_write_text(self.render_stamp(source), json.dumps(stamp))
+                else:
+                    self.render_stamp(source).unlink(missing_ok=True)
+            return BuildResult(pdf_path, source_revision, command, output, returncode, html_path)
         except Exception as error:
             message = str(error) if isinstance(error, ValueError) else f"{type(error).__name__}: {error}"
             raise BuildFailure(message, BuildResult(None, source_revision, command, output, returncode)) from error
@@ -473,7 +598,8 @@ class BuildService:
 
     def validate_pdf(self, source: Path) -> None:
         try:
-            with pymupdf.open(source) as document:
+            # PyMuPDF-Operationen aus parallelen Build-Jobs laufen nacheinander.
+            with _PDF_VALIDATION_LOCK, pymupdf.open(source) as document:
                 if not document.is_pdf or document.needs_pass or document.page_count < 1:
                     raise ValueError("PDF enthält keine lesbaren Seiten.")
                 for page_number in range(document.page_count):
@@ -481,8 +607,7 @@ class BuildService:
         except (RuntimeError, OSError) as error:
             raise ValueError(f"Ungültige PDF-Ausgabe: {error}") from error
 
-    def publish_pdf(self, source: Path, document: Path, before_replace) -> Path:
-        destination = self.pdf_dir(document) / self.configured_output_file(document).name
+    def publish_pdf(self, source: Path, destination: Path, before_replace, *, html=None) -> Path:
         if not destination.resolve().is_relative_to(self.root.resolve()):
             raise ValueError("PDF-Ziel liegt ausserhalb des Projekts.")
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -495,7 +620,24 @@ class BuildService:
                 handle.flush()
                 os.fsync(handle.fileno())
             before_replace()
-            temporary.replace(destination)
+            if html is None:
+                temporary.replace(destination)
+            else:
+                staged_html, html_path = html
+                if not html_path.resolve().is_relative_to(self.root.resolve()):
+                    raise ValueError("HTML-Ziel liegt ausserhalb des Projekts.")
+                previous = staged_html.with_name("previous.html")
+                if html_path.is_file():
+                    shutil.copy2(html_path, previous)
+                atomic_copy_file(staged_html, html_path)
+                try:
+                    temporary.replace(destination)
+                except OSError:
+                    if previous.is_file():
+                        atomic_copy_file(previous, html_path)
+                    else:
+                        html_path.unlink(missing_ok=True)
+                    raise
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -554,12 +696,14 @@ class BuildService:
                     timeout=90,
                     check=True,
                 )
+                staged_svg = tmp_path / "asset.svg"
                 self.run_process(
-                    [pdftocairo, "-svg", str(tmp_path / f"{source.stem}.pdf"), str(output)],
+                    [pdftocairo, "-svg", str(tmp_path / f"{source.stem}.pdf"), str(staged_svg)],
                     cwd=self.root,
                     timeout=30,
                     check=True,
                 )
+                atomic_copy_file(staged_svg, output)
 
     def configured_output_file(self, source: Path, text: str | None = None, *, metadata=None) -> Path:
         filename = output_filename(source.read_text(encoding="utf-8") if text is None else text,

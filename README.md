@@ -1,9 +1,9 @@
 # Teaching Materials Quarto
 
 Markdown ist hier die Autorensprache: Unterrichtsmaterial liegt als `.qmd` vor und wird
-per Quarto nach LaTeX/PDF gerendert. Das Repository buendelt vier Werkzeuge:
+mit Pandoc aufbereitet und nach Typst oder LaTeX gesetzt. Das Repository buendelt vier Werkzeuge:
 
-- **Quarto-Build**: Klausuren, Arbeitsblaetter und Decks bauen (`src/quarto/`, Filter
+- **Pandoc- und Typst-Build**: Klausuren, Arbeitsblaetter und Decks bauen (`src/quarto/`, Filter
   `exam.lua`, Templates in `src/quarto/templates/`).
 - **Material-UI**: lokale Web-App zum Bearbeiten und Rendern von QMDs mit Vorschau.
   Das externe [Blog-Plugin](docs/blog.md) bearbeitet Markdown-Beiträge offline
@@ -16,12 +16,13 @@ per Quarto nach LaTeX/PDF gerendert. Das Repository buendelt vier Werkzeuge:
 ## Voraussetzungen
 
 - Python 3.12 oder neuer
-- Quarto
-- LaTeX mit `pdflatex`
+- Pandoc (QMD aufbereiten)
+- Typst (Arbeitsblaetter und Folien aus Typst-Vorlagen)
+- LaTeX mit `pdflatex` und `lualatex` (Klausuren und Decks aus LaTeX-Vorlagen)
 - `rsvg-convert` (Einheitskreis-/Skizzen-PDFs) und `pdftocairo` (TikZ-SVG-Assets)
 - optional: Playwright-Browser (Moodle-Uploads), Chromium/Chrome (Material-UI als Desktop-App)
-- nur mit dem jeweiligen Plugin (siehe [Optionale Plugins](#optionale-plugins)): LibreOffice und
-  Pandoc (`office`), Tesseract und Ghostscript (`ocr`)
+- nur mit dem jeweiligen Plugin (siehe [Optionale Plugins](#optionale-plugins)): LibreOffice
+  (`office`), Tesseract und Ghostscript (`ocr`)
 - Node.js und npm zum Bauen der Präsentationsansicht bei Installation aus einem Git-Klon
 
 `inv doctor` prueft all das und zeigt fuer Fehlendes konkrete Installationshinweise.
@@ -31,7 +32,7 @@ per Quarto nach LaTeX/PDF gerendert. Das Repository buendelt vier Werkzeuge:
 **Schnell (Linux):** `./install.sh` prueft zuerst das System, klont/aktualisiert die Quellen
 nach `~/.local/share/material-ui`, legt eine virtuelle Umgebung an, fuehrt `inv setup` aus und
 installiert den Starter `material-ui`. Die Präsentationsansicht wird bei Installation und
-Aktualisierung automatisch gebaut. Systemprogramme (Quarto, TeX, Typst, Chromium, ...)
+Aktualisierung automatisch gebaut. Systemprogramme (Pandoc, TeX, Typst, Chromium, ...)
 bleiben beim System:
 
 ```sh
@@ -43,8 +44,8 @@ python3 src/material_core/systemcheck.py --befehl   # nur den Installationsbefeh
 Der Check (`src/material_core/systemcheck.py`, auch als `inv doctor`) erkennt den Paketmanager
 (pacman, apt, dnf, zypper), meldet je Stufe (Basis, Build-Werkzeuge, empfohlen, aktivierte Plugins,
 optional, Entwicklung) was
-vorhanden ist und nennt die passenden Pakete, bei Quarto und Typst auch Fremdquellen (AUR,
-Release-Download). Mit `--json` und `--pakete` ist er fuer Paketbauer maschinenlesbar.
+vorhanden ist und nennt die passenden Pakete, bei Typst auch Fremdquellen (Release-Download).
+Mit `--json` und `--pakete` ist er fuer Paketbauer maschinenlesbar.
 
 ### Updates
 
@@ -185,11 +186,32 @@ inv build --source unterricht/informatik/klasse-11/klausuren/klausur-e2-25-26/kl
 inv build --source unterricht/informatik/klasse-11/klausuren/klausur-e2-25-26/klausur-e2-loesung.qmd
 ```
 
-Quarto erzeugt die Build-Dateien zuerst im jeweiligen Materialordner. Nach
-einem erfolgreichen Build verschiebt `src/project_tasks.py` alle Ausgaben in
-den zentralen, ignorierten Build-Ordner auf Repo-Ebene: PDFs nach
-`build/pdf/<quellpfad>/`, LaTeX- und sonstige Build-Artefakte (`.tex`, `.log`,
-`.aux`, alte `.typ` usw.) nach `build/artefakte/<quellpfad>/`. Der Site-Export
+Pandoc bereitet QMDs auf. Das im Dokument gewählte Format bestimmt den
+PDF-Satz. `format: typst` verwendet Typst und die vorhandene Typst-Vorlage.
+`format: pdf` und `format: beamer` verwenden TeX. Für SVG-Dateien in
+LaTeX-Ausgaben wird `rsvg-convert` benötigt.
+
+```sh
+inv build --jobs=2 --template-update=keep
+inv preview --source pfad/zum/material.qmd
+```
+
+Der direkte Build ist Standard in Invoke und Material-UI. Die Vorschau
+öffnet das PDF im Standardbetrachter und baut bei Änderungen neu.
+`MATERIAL_RENDERER=quarto` ist für Vergleichsläufe verfügbar. Die Material-UI
+liest diese Einstellung auch aus der `.env` des Arbeitsbereichs.
+
+Bei Quellen mit unterstütztem `format.html` zusätzlich zu `format.pdf`
+entsteht auch HTML unter `build/artefakte/<quellpfad>/<name>.html`.
+Bilder sind darin eingebettet. Fertige PDFs lassen sich auf Seitenzahl,
+Seitenmaße, Text und Rasterbild vergleichen.
+
+```sh
+inv pdf-layout-vergleichen /pfad/zur/referenz.pdf /pfad/zum/kandidaten.pdf
+```
+
+Der Build schreibt PDFs nach `build/pdf/<quellpfad>/` und weitere
+Artefakte nach `build/artefakte/<quellpfad>/`. Der Site-Export
 der Kurse liegt unter `build/site/`. Der ganze Ordner `build/` wird weder
 committet noch synchronisiert und laesst sich jederzeit loeschen --
 `inv build-status` zeigt Groessen und groesste PDFs, `inv build-prune`
@@ -204,21 +226,16 @@ Wissensbasis unter `wissen/` verschoben (Arbeitsblaetter nach
 `wissen/<fach>/curriculum/`). Grossdateien und nicht regenerierbare
 Endprodukte (z. B. Felix-Druckbuendel, Rechenbausteine-Hefte) liegen im
 ignorierten `archiv/`-Ordner im Repo-Root.
-Direkte `quarto render`- und `quarto preview`-Aufrufe werden durch einen
-`pre-render`-Hook in `_quarto.yml` abgewiesen. Build, Material-UI und
-Onlyoffice-Import geben ihre Render-Subprozesse gezielt frei. Fuer die Vorschau
-`inv preview --source <pfad.qmd>` verwenden; deren Artefakte werden beim Beenden
-umsortiert. Die Sperre schuetzt vor versehentlichen Aufrufen innerhalb dieses
-Quarto-Projekts, nicht vor absichtlichem Umgehen der Projektkonfiguration. Mit
-`inv check-output-layout` lassen sich versehentlich neben Unterrichts-QMDs
-abgelegte PDFs finden, auch wenn Git sie ignoriert. Fremdmaterial ohne
-zugehoerige QMD wird dabei nicht beanstandet.
+Mit `inv check-output-layout` lassen sich versehentlich neben
+Unterrichts-QMDs abgelegte PDFs finden. Fremdmaterial ohne zugehörige
+QMD wird dabei nicht beanstandet.
 Einzelne Arbeitsblaetter, Klausuren, Klassenarbeiten und Nachpruefungen liegen
 jeweils nach Dokumenttyp in einem eigenen Unterordner zusammen mit ihren Assets.
 
-Die Render-Muster in `_quarto.yml` beginnen mit `/unterricht/`. Der fuehrende
-Slash verankert sie an der Quarto-Projektwurzel, damit Quarto beim Rendern
-keine Kurs-Builds oder Site-Exporte durchsucht.
+`_quarto.yml` enthält die gemeinsamen Einstellungen für die bestehenden
+QMDs. Die Render-Muster legen fest, welche Quellen `inv build` ohne
+explizite Dateiauswahl baut. In Unterordnern ergänzt `_metadata.yml` die
+Einstellungen.
 
 Fördermaterial online (PDFs in die Ordnerstruktur der Online-Plattform kopieren):
 
@@ -334,7 +351,7 @@ inv material-ui
 ```
 
 Die Webapp oeffnet `http://127.0.0.1:8765` und verbindet Clipboard-/Drag-and-drop-Import
-mit QMD-Bearbeitung und Quarto-Render-Vorschau. Beim Auswaehlen einer `.qmd` wird
+mit QMD-Bearbeitung und PDF-Vorschau. Beim Auswaehlen einer `.qmd` wird
 automatisch das zugehoerige vorhandene PDF gesucht (zentral unter `build/pdf/`,
 direkter Ausgabeort, `build/`) und angezeigt. Fehlt das PDF oder ist es aelter als die QMD, wird es bei
 aktiviertem Auto-Render auch direkt nach dem Oeffnen erzeugt. Ohne Auto-Render weist
@@ -372,7 +389,7 @@ Werkzeugrepos: `inv oss-pruefen` (und einmalig `inv oss-hook` für den pre-commi
 ## Zeichnungen
 
 TikZ-Zeichnungen in `assets/*.tex` werden vor `inv build` automatisch als SVG
-kompiliert. Die SVGs werden anschliessend wie normale Bildassets in Quarto
+kompiliert. Die SVGs werden anschliessend wie normale Bildassets im PDF-Build
 eingebunden.
 
 Regeln fuer TikZ-Zeichnungen:

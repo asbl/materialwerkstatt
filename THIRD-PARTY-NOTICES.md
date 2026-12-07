@@ -51,6 +51,6 @@ weiterverteilt, muss die AGPL-Pflichten von PyMuPDF selbst pruefen.
 
 ## Laufzeitwerkzeuge (nicht mitgeliefert)
 
-Quarto, LaTeX, Typst, rsvg-convert und poppler (pdftocairo) werden vom System gestellt und
-unterliegen ihren eigenen Lizenzen. Die H5P-Libraries werden nicht versioniert, sondern bei
+Pandoc, Quarto, LaTeX, Typst, rsvg-convert und poppler (pdftocairo) werden vom System gestellt und
+unterliegen ihren eigenen Lizenzen. Quarto ist nur für Vergleichsrendering noetig. Die H5P-Libraries werden nicht versioniert, sondern bei
 Bedarf aus den jeweiligen Releases geladen (`inv kurse.update-h5p-libraries`).

@@ -28,6 +28,14 @@ def test_render_lock_legt_sperrdatei_an_und_ist_wiederverwendbar(tmp_path):
         pass
 
 
+def test_quarto_cannot_bypass_active_latex_lock(tmp_path):
+    pytest.importorskip("fcntl")
+    with builds.render_lock(tmp_path, shared=True):
+        with pytest.raises(ValueError, match="laufenden Build"):
+            with builds.render_lock(tmp_path, timeout=0.01):
+                pytest.fail("Quarto darf während eines direkten Builds nicht starten")
+
+
 @pytest.mark.parametrize("failure", ["exit", "invalid", "changed", "manifest"])
 def test_cli_build_keeps_previous_pdf_on_failure(tmp_path, monkeypatch, failure):
     source = tmp_path / "blatt.qmd"
@@ -63,7 +71,8 @@ def test_cli_build_keeps_previous_pdf_on_failure(tmp_path, monkeypatch, failure)
     assert not list(tmp_path.glob(".material-render-*"))
 
 
-def test_shared_build_keeps_source_and_configured_output(tmp_path):
+def test_quarto_build_keeps_source_and_configured_output(tmp_path, monkeypatch):
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = tmp_path / "blatt.qmd"
     text = '---\noutput-file: druck.pdf\n---\n# Inhalt\n'
     source.write_text(text)
@@ -82,7 +91,8 @@ def test_shared_build_keeps_source_and_configured_output(tmp_path):
     assert not (tmp_path / "druck.pdf").exists()
 
 
-def test_concurrent_render_copy_race_is_retried(tmp_path):
+def test_concurrent_render_copy_race_is_retried(tmp_path, monkeypatch):
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = tmp_path / "blatt.qmd"
     source.write_text("# Inhalt\n")
     calls = []
@@ -109,7 +119,8 @@ def test_concurrent_render_copy_race_is_retried(tmp_path):
     assert len(calls) == 2
 
 
-def test_render_failure_on_own_copy_is_not_retried(tmp_path):
+def test_render_failure_on_own_copy_is_not_retried(tmp_path, monkeypatch):
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = tmp_path / "blatt.qmd"
     source.write_text("# Inhalt\n")
     calls = []
@@ -175,9 +186,12 @@ def test_asset_build_skips_tex_fragments_and_libraries(tmp_path):
         if "-output-directory" in command:
             output = Path(command[command.index("-output-directory") + 1])
             (output / "diagram.pdf").write_bytes(b"PDF")
+        else:
+            Path(command[-1]).write_text("<svg/>")
         return subprocess.CompletedProcess(command, 0, stdout="")
 
     BuildService(tmp_path, compile_asset).build_tikz_assets(tmp_path)
+    assert (assets / "diagram.svg").read_text() == "<svg/>"
     assert len(calls) == 2
     assert calls[0][-1] == "diagram.tex"
 

@@ -63,12 +63,19 @@ TOOLS: list[dict] = [
     },
     {
         "key": "quarto",
-        "level": "bauen",
+        "level": "optional",
         "binaries": [os.environ.get("QUARTO", "quarto")],
-        "purpose": "Markdown/QMD zu PDF rendern",
+        "purpose": "Vergleichsrendering mit MATERIAL_RENDERER=quarto",
         "packages": {},
         "aur": ["quarto-cli-bin"],
         "hint": "https://quarto.org/docs/get-started/ (Arch: AUR quarto-cli-bin)",
+    },
+    {
+        "key": "pandoc",
+        "level": "bauen",
+        "binaries": [os.environ.get("PANDOC", "pandoc")],
+        "purpose": "QMD für Typst und LaTeX aufbereiten, HTML und Excalideck-Modelle erzeugen",
+        "packages": {**{manager: ["pandoc"] for manager in MANAGERS}, "pacman": ["pandoc-cli"]},
     },
     {
         "key": "pdflatex",
@@ -98,8 +105,8 @@ TOOLS: list[dict] = [
     },
     {
         "key": "typst",
-        "level": "empfohlen",
-        "binaries": ["typst"],
+        "level": "bauen",
+        "binaries": [os.environ.get("TYPST", "typst")],
         "purpose": "Typst-Vorlagen (Arbeitsblaetter, Folien)",
         "packages": {"pacman": ["typst"], "dnf": ["typst"], "zypper": ["typst"]},
         "hint": "https://github.com/typst/typst/releases (Debian/Ubuntu: Release-Binary oder cargo install typst-cli)",
@@ -107,7 +114,7 @@ TOOLS: list[dict] = [
     {
         "key": "lualatex",
         "level": "empfohlen",
-        "binaries": ["lualatex"],
+        "binaries": [os.environ.get("LUALATEX", "lualatex")],
         "purpose": "LuaLaTeX-Vorlagen mit eigenen Schriften",
         "packages": {
             "pacman": ["texlive-luatex"],

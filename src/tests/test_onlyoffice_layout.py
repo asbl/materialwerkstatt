@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from material_core.builds import BuildService
 from onlyoffice_layout import ImageCatalog, layout_draft
 
 
@@ -88,13 +89,12 @@ def test_layout_resolves_original_via_source_pdf_reference(imported_draft, monke
     assert "assets/beispiel/media/weiss.png" in text
 
 
-@pytest.mark.skipif(not shutil.which("quarto") or not shutil.which("lualatex"), reason="Quarto/LuaLaTeX fehlt")
+@pytest.mark.skipif(not shutil.which("pandoc") or not shutil.which("pdflatex"), reason="Pandoc/LaTeX fehlt")
 def test_render_preserves_pages_native_text_and_visible_layout(imported_draft):
     source, original_path = imported_draft
     source.write_text(layout_draft(source), encoding="utf-8")
-    result = subprocess.run(["quarto", "render", str(source)], capture_output=True, text=True, timeout=90)
-    assert result.returncode == 0, result.stdout + result.stderr
-    with pymupdf.open(original_path) as original, pymupdf.open(source.with_suffix(".pdf")) as rendered:
+    pdf = BuildService(source.parent, subprocess.run).build_document(source).pdf_path
+    with pymupdf.open(original_path) as original, pymupdf.open(pdf) as rendered:
         assert len(rendered) == len(original) == 2
         for before, after in zip(original, rendered, strict=True):
             assert tuple(after.rect) == pytest.approx(tuple(before.rect), abs=0.01)

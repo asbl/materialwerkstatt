@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+
+from material_core.builds import BuildService, RENDER_TIMEOUT
+from material_core.filesystem import atomic_copy_file, atomic_write_text
+from material_core.pandoc_latex import render_latex, resolve_latex
 
 from .config import ROOT, Fach
 from .notes import STATUS_VALUES, Note, as_list, load_templates, parse_pages, sections
@@ -236,7 +240,6 @@ def _catalogue(fach: Fach, templates: list[Note], sprache: Sprache | None, outpu
 def build(fach: Fach, render: bool = True, log=print) -> tuple[list[Note], list[str]]:
     """Write build/vorlagen-katalog.qmd with every template's examples and (optionally) render it to PDF."""
     output_dir = fach.vorlagen / BUILD_DIR
-    shutil.rmtree(output_dir, ignore_errors=True)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     problems: list[str] = []
@@ -247,14 +250,27 @@ def build(fach: Fach, render: bool = True, log=print) -> tuple[list[Note], list[
             continue
         built.append(template)
     catalogue = output_dir / CATALOGUE
-    catalogue.write_text(_catalogue(fach, built, load_language(fach), output_dir), encoding="utf-8")
+    text = _catalogue(fach, built, load_language(fach), output_dir)
+    atomic_write_text(catalogue, text)
     if render and built:
-        if shutil.which("quarto") is None:
-            problems.append("quarto nicht gefunden, Katalog nur als .qmd geschrieben")
-        else:
-            log(f"[{fach.name}] rendere {catalogue.relative_to(ROOT)} …")
-            result = subprocess.run(["quarto", "render", str(catalogue)], cwd=ROOT, capture_output=True, text=True)
-            if result.returncode != 0:
-                tail = "\n".join((result.stderr or result.stdout).strip().splitlines()[-8:])
-                problems.append(f"quarto render fehlgeschlagen:\n{tail}")
+        log(f"[{fach.name}] rendere {catalogue.relative_to(ROOT)} …")
+        try:
+            _render_catalogue(catalogue, text)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            problems.append(f"Vorlagen-Katalog konnte nicht gerendert werden.\n{error}")
     return built, problems
+
+
+def _render_catalogue(catalogue: Path, text: str) -> None:
+    inputs = resolve_latex(ROOT, catalogue, text)
+    if inputs is None:
+        raise ValueError("Die Einstellungen des Katalogs benötigen eine unterstützte LaTeX-Ausgabe.")
+    service = BuildService(ROOT, subprocess.run)
+    with tempfile.TemporaryDirectory(dir=catalogue.parent, prefix=".katalog-") as directory:
+        work = Path(directory) / "latex"
+        result = render_latex(inputs, catalogue, work, subprocess.run, service.render_environment(text), RENDER_TIMEOUT)
+        if result.returncode:
+            raise ValueError("\n".join(result.stdout.strip().splitlines()[-8:]))
+        pdf = work / catalogue.with_suffix(".pdf").name
+        service.validate_pdf(pdf)
+        atomic_copy_file(pdf, catalogue.with_suffix(".pdf"))
