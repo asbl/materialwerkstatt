@@ -1499,6 +1499,160 @@ def test_linked_worksheet_can_be_planned_in_two_units_and_follows_renames(tmp_pa
         app.extensions['material_runtime'].close()
 
 
+def test_new_unit_reuses_existing_unit_and_original_pdf(tmp_path):
+    from datetime import datetime, timezone
+    import json
+    import pymupdf
+    from material_ui.app import create_app
+    from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
+
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    old_folder = tmp_path / 'unterricht/mathematik/klasse-05/division/alte-einheit'
+    sheet = old_folder / 'ab_teilen.qmd'
+    solution = old_folder / 'ab_teilen-loesung.qmd'
+    write_qmd(sheet, '---\ntitle: Teilen mit Rest\n---\n')
+    write_qmd(solution, '---\ntitle: Lösung zum Teilen\n---\n')
+    original = 'titel: Alte Einheit\nthema: Division\nkurzbeschreibung: Einstieg mit Plättchen.\ntags: [division]\neinsatz: [{datum: "2025-11-06"}]\n'
+    (old_folder / FILENAME).write_text(original)
+
+    pdf = tmp_path / 'wissen/arbeitsblatt/mathematik/klasse-06/arithmetik/uebungen.pdf'
+    pdf.parent.mkdir(parents=True)
+    with pymupdf.open() as document:
+        document.new_page().insert_text((24, 40), 'Dividieren mit Rest')
+        document.save(pdf)
+    pdf_path = pdf.relative_to(tmp_path).as_posix()
+    (tmp_path / 'wissen/_pdf-erschliessung.json').write_text(json.dumps({
+        'eintraege': {'original': {'pfad': pdf.relative_to(tmp_path / 'wissen').as_posix()}},
+    }))
+
+    app = create_app(config=AppConfig(tmp_path))
+    try:
+        with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_default_timeout(10000)
+            page.clock.set_fixed_time(datetime(2026, 12, 7, 12, tzinfo=timezone.utc))
+            page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+            page.goto(url, wait_until='networkidle')
+            page.locator('#viewButton-units').click()
+            page.locator('[data-show-undated]').check()
+            page.get_by_role('button', name='Klasse 5', exact=True).click()
+            open_unit_menu(page, '[data-add-menu]')
+            page.locator('[data-new-unit]').click()
+            form = page.locator('.unit-create-form')
+            form.locator('[name=thema]').select_option('Division')
+            form.get_by_label('Titel der Lerneinheit').fill('Dividieren')
+            form.get_by_label('Erstes Datum').fill('2026-12-07')
+            form.get_by_role('button', name='Vorhandenes übernehmen').click()
+            picker = page.get_by_role('dialog', name='Vorhandenes übernehmen')
+            picker.get_by_role('checkbox', name='Alte Einheit').check()
+            picker.get_by_role('checkbox', name='Teilen mit Rest').check()
+            assert 'zusammen 2 Dateien' in picker.locator('[data-selection-count]').inner_text()
+            picker.get_by_role('radio', name='Verlinken', exact=False).check()
+            picker.locator('[data-grade]').select_option('klasse-06')
+            picker.get_by_label('Suche').fill('Dividieren')
+            picker.get_by_role('checkbox', name='uebungen').check()
+            picker.get_by_role('button', name='Auswahl übernehmen').click()
+            form.get_by_role('button', name='Vorhandenes übernehmen').click()
+            picker.get_by_role('button', name='Auswahl leeren').click()
+            page.keyboard.press('Escape')
+            picker.wait_for(state='hidden')
+            page.reload(wait_until='networkidle')
+            assert form.locator('[data-reuse-summary]').inner_text() == '1 Einheit · 2 einzelne Materialien · verlinkt'
+            form.get_by_role('button', name='Lerneinheit anlegen').click()
+            card = page.locator('.unit-card').filter(has_text='Dividieren')
+            card.get_by_role('link', name='Arbeitsblatt: Teilen mit Rest').wait_for()
+            assert card.get_by_role('link', name='Original-PDF: uebungen').get_attribute('href').startswith('/api/pdf?path=')
+            browser.close()
+
+        client = app.test_client()
+        created = next(unit for unit in client.get('/api/units').json['units'] if unit['data']['titel'] == 'Dividieren')
+        data = created['data']
+        assert data['kurzbeschreibung'] == 'Einstieg mit Plättchen.'
+        assert data['tags'] == ['division']
+        assert data['einsatz'] == [{'datum': '2026-12-07'}]
+        assert [entry['sourcePath'] for entry in created['materialEntries']] == [
+            solution.relative_to(tmp_path).as_posix(), sheet.relative_to(tmp_path).as_posix(), pdf_path,
+        ]
+        assert (old_folder / FILENAME).read_text() == original
+        assert (tmp_path / created['path'] / FILENAME).is_file()
+    finally:
+        app.extensions['material_runtime'].close()
+
+
+def test_solutions_without_umlaut_are_not_exams(units):
+    service, folder = units
+    for name in ('klassenarbeit.qmd', 'klassenarbeit-losungen.qmd', 'losungen.qmd'):
+        (folder / name).write_text('---\nkind: Klausur\n---\n')
+    entries = {name: service.material_entry(folder, folder / name)
+               for name in ('klassenarbeit.qmd', 'klassenarbeit-losungen.qmd', 'losungen.qmd')}
+    assert entries['klassenarbeit.qmd']['exam']
+    for name in ('klassenarbeit-losungen.qmd', 'losungen.qmd'):
+        assert entries[name]['solution']
+        assert 'exam' not in entries[name]
+
+
+def test_new_unit_copies_materials_with_their_resources(tmp_path):
+    from material_ui.app import create_app
+
+    base = tmp_path / 'unterricht/mathematik/klasse-05'
+    scan = tmp_path / 'wissen/teilen.pdf'
+    scan.parent.mkdir(parents=True)
+    scan.write_bytes(b'%PDF-1.4')
+    sheets = {}
+    for name, picture in (('erste', b'<svg>1</svg>'), ('zweite', b'<svg>2</svg>')):
+        folder = base / 'division' / name
+        (folder / 'assets').mkdir(parents=True)
+        (folder / 'assets/bild.svg').write_bytes(picture)
+        sheet = folder / 'ab_teilen.qmd'
+        sheet.write_text('---\ntitle: Teilen\nformat:\n  pdf:\n    output-file: ab_teilen.pdf\n---\n'
+                         '![](assets/bild.svg)\n\\includepdf{../../../../../wissen/teilen.pdf}\n')
+        (folder / 'ab_teilen-loesung.qmd').write_text('---\ntitle: Lösung\n---\n![](assets/bild.svg)\n')
+        sheets[name] = sheet
+    before = {path: path.read_bytes() for path in base.rglob('*') if path.is_file()}
+
+    app = create_app(config=AppConfig(tmp_path))
+    try:
+        service = app.extensions['material_runtime'].services.units
+        created = service.create({
+            'fach': 'mathematik', 'klasse': '5', 'thema': 'Division', 'titel': 'Neu', 'quell_modus': 'kopieren',
+            'quell_materialien': [path.relative_to(tmp_path).as_posix() for path in
+                                  [*sorted(base.rglob('*.qmd')), scan]],
+        })
+    finally:
+        app.extensions['material_runtime'].close()
+
+    folder = tmp_path / created['path']
+    assert sorted(path.name for path in folder.glob('*.qmd')) == [
+        'ab_teilen-2-loesung.qmd', 'ab_teilen-2.qmd', 'ab_teilen-loesung.qmd', 'ab_teilen.qmd']
+    for name in ('ab_teilen', 'ab_teilen-2'):
+        text = (folder / f'{name}.qmd').read_text()
+        assert f'output-file: {name}.pdf' in text
+        link = text.split('includepdf{')[1].split('}')[0]
+        assert (folder / link).resolve() == scan
+        picture = text.split('![](')[1].split(')')[0]
+        assert (folder / picture).is_file()
+    assert {path.read_bytes() for path in folder.rglob('*.svg')} == {b'<svg>1</svg>', b'<svg>2</svg>'}
+    assert created['data']['verlinkte_materialien'] == ['../../../../../wissen/teilen.pdf']
+    assert len(created['materialEntries']) == 5
+    assert {path: path.read_bytes() for path in before} == before
+
+
+@pytest.mark.parametrize('selection', [
+    {'quell_modus': 'verschieben'},
+    {'quell_einheiten': ['unterricht/mathematik/klasse-05/fehlend']},
+    {'quell_materialien': ['wissen/fehlend.pdf']},
+    {'quell_materialien': ['../fremd.pdf']},
+])
+def test_create_unit_with_missing_or_unsafe_source_leaves_no_folder(units, selection):
+    service, _ = units
+    payload = {'fach': 'mathematik', 'klasse': '5', 'thema': 'Division', 'titel': 'Dividieren'}
+    with pytest.raises(InvalidInput):
+        service.create({**payload, **selection})
+    assert not (service.config.root / 'unterricht/mathematik/klasse-05/division').exists()
+
+
 def test_exam_archive_ranks_topics_and_opens_older_exams(tmp_path):
     from material_ui.app import create_app
     from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
@@ -1532,6 +1686,9 @@ def test_exam_archive_ranks_topics_and_opens_older_exams(tmp_path):
             page.locator('#viewButton-units').click()
             page.locator('[data-show-undated]').check()
             page.get_by_role('button', name='Klasse 5', exact=True).click()
+            # Ein Ordner mit Arbeit und anderem Material wird nicht als Klausur markiert.
+            assert page.locator(f'[data-unit-path="{prefix}/klasse-05/geometrie"] .unit-type').count() == 0
+            assert page.locator(f'[data-unit-path="{prefix}/klasse-05/leistungsnachweise"] .unit-type').count() == 1
             card = page.locator(f'[data-unit-path="{current}"]')
             expand_unit(card)
             archive = card.locator('.unit-exam-archive')

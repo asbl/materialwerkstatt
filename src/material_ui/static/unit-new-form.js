@@ -1,6 +1,7 @@
 import { unitTypeSelect } from './unit-data.js';
-import { renderExamArchive } from './unit-exam-archive.js';
 import { escapeHtml as esc } from './ui-utils.js';
+import { openUnitReusePicker } from './unit-reuse-picker.js';
+import { renderExamArchive } from './unit-exam-archive.js';
 
 // Formular „Neue Lerneinheit“ in der Einheitenansicht.
 // Eigenständiges Modul: Entwurf (getDraft/setDraft), Einheitenliste und alle Folgen des Anlegens
@@ -22,9 +23,13 @@ export function createUnitNewForm({ api, getSection, getUnits, getDraft, setDraf
       <p class="muted" data-theme-scope></p>
       <label>Titel der Lerneinheit<input name="titel" required value="${esc(draft.titel)}"></label>
       <details data-create-context><summary>Weitere Angaben</summary><div class="grid"><label>Fach<input name="fach" required value="${esc(draft.fach)}"></label><label>Klasse<input name="klasse" required inputmode="numeric" value="${esc(draft.klasse)}"></label></div></details>
+      <section class="unit-exam-archive" data-exam-archive hidden></section>
       <label>Erstes Datum (optional)<input type="date" name="datum" value="${esc(draft.datum)}"></label>
       <label class="unit-toggle"><input type="checkbox" name="datumsneutral" ${draft.datumsneutral ? 'checked' : ''}> Datumsneutral / wiederkehrend</label>
-      <section class="unit-exam-archive" data-exam-archive hidden></section>
+      <div class="unit-reuse-field">
+        <button type="button" data-reuse aria-haspopup="dialog">Vorhandenes übernehmen…</button>
+        <small data-reuse-summary aria-live="polite"></small>
+      </div>
       <button type="submit" ${creatingUnit ? 'disabled' : ''}>Lerneinheit anlegen</button><button type="button" data-cancel-new-unit>Abbrechen</button><p role="status"></p>`;
     const NEW_THEME = '__new__';
     const themeSelect = form.elements['thema'];
@@ -86,7 +91,7 @@ export function createUnitNewForm({ api, getSection, getUnits, getDraft, setDraf
         thema: currentThemeValue() });
     };
     function readForm() {
-      return { lerngruppe: getDraft().lerngruppe || '', thema: currentThemeValue(),
+      return { ...getDraft(), lerngruppe: getDraft().lerngruppe || '', thema: currentThemeValue(),
         ...Object.fromEntries(['titel', 'fach', 'klasse', 'datum', 'typ'].map(key => [key, form.elements[key].value.trim()]).concat([['datumsneutral', form.elements.datumsneutral.checked]])) };
     }
     const examArchive = form.querySelector('[data-exam-archive]');
@@ -99,6 +104,24 @@ export function createUnitNewForm({ api, getSection, getUnits, getDraft, setDraf
       form.elements[name].addEventListener('change', updateExams);
     }
     updateExams();
+    function renderReuseSummary() {
+      const { quell_einheiten = [], quell_materialien = [], quell_modus } = getDraft();
+      const summary = getSection().querySelector('[data-reuse-summary]');
+      if (summary) summary.textContent = [
+        quell_einheiten.length && `${quell_einheiten.length} ${quell_einheiten.length === 1 ? 'Einheit' : 'Einheiten'}`,
+        quell_materialien.length && `${quell_materialien.length} ${quell_materialien.length === 1 ? 'einzelnes Material' : 'einzelne Materialien'}`,
+        (quell_einheiten.length || quell_materialien.length) && (quell_modus === 'verlinken' ? 'verlinkt' : 'als Kopie'),
+      ].filter(Boolean).join(' · ');
+    }
+    form.querySelector('[data-reuse]').onclick = () => {
+      if (creatingUnit) return;
+      openUnitReusePicker({ api, units: getUnits(), draft: readForm(), onApply: selection => {
+        if (!getDraft()) return;
+        setDraft({ ...getDraft(), ...selection });
+        persistWorkspace();
+        renderReuseSummary();
+      } });
+    };
     form.addEventListener('input', () => { setDraft(readForm()); persistWorkspace(); });
     form.addEventListener('change', () => { setDraft(readForm()); persistWorkspace(); });
     form.querySelector('[data-cancel-new-unit]').onclick = () => {
@@ -111,15 +134,17 @@ export function createUnitNewForm({ api, getSection, getUnits, getDraft, setDraf
       const submitted = readForm();
       setDraft(submitted);
       creatingUnit = true; form.querySelector('[type=submit]').disabled = true;
-      form.querySelector('[role=status]').textContent = 'Lerneinheit wird angelegt…';
+      const status = form.querySelector('p[role=status]');
+      status.textContent = 'Lerneinheit wird angelegt…';
       try {
         const created = await api('/api/units/new', { method: 'POST', body: JSON.stringify(submitted) });
         setDraft(null);
         onCreated(created);
-      } catch (error) { form.querySelector('[role=status]').textContent = error.message; }
+      } catch (error) { status.textContent = error.message; }
       finally { creatingUnit = false; form.querySelector('[type=submit]').disabled = false; }
     };
     container.append(form);
+    renderReuseSummary();
     watchDetails(form.querySelector('[data-create-context]'), 'create-context');
     form.addEventListener('invalid', event => { const details = event.target.closest('[data-create-context]'); if (details) details.open = true; }, true);
   }
