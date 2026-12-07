@@ -53,7 +53,30 @@ export function register(ctx) {
           li.append(button);
           return li;
         }));
-        if (!kurse.length) list.innerHTML = '<li class="muted">Keine Kurse vorhanden.</li>';
+        if (!kurse.length) {
+          list.innerHTML = '<li class="muted">Kursliste wird geladen …</li>';
+          const loading = list.firstElementChild;
+          (deps.api || ctx.api)("/api/kurse/sync-overview").then((data) => {
+            if (list.firstElementChild !== loading) return;
+            if (!/^https:\/\//.test(data.sourceBaseUrl || "") || !data.courses.length) {
+              loading.textContent = "Keine Kurse vorhanden.";
+              return;
+            }
+            section.querySelector(".kurse-header .muted").textContent = "Kursquellen auf dem Kursserver";
+            list.replaceChildren(...data.courses.map((course) => {
+              const li = document.createElement("li");
+              const link = document.createElement("a");
+              link.href = `${data.sourceBaseUrl}?course=${encodeURIComponent(course.slug)}`;
+              link.textContent = course.title;
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+              li.append(link);
+              return li;
+            }));
+          }).catch((error) => {
+            if (list.firstElementChild === loading) loading.textContent = error.message;
+          });
+        }
       };
       render();
       section._renderKurse = render;

@@ -37,6 +37,18 @@
     inset: 10px;
   }
 
+  /* Auf schmalen Fenstern werden zentrierte kleine Dialoge breit. Ohne diese
+     Regel ueberschreibt `.modal-panel { inset: 10px }` nur die Position,
+     waehrend translateX(-50%) den Dialog halb aus dem Bild schiebt. */
+  .small-modal,
+  #templateModal .modal-panel,
+  #newDocModal .modal-panel {
+    inset: 10px;
+    width: auto;
+    max-height: none;
+    transform: none;
+  }
+
   .app-header {
     height: auto;
   }
@@ -133,7 +145,10 @@
     max-height: 45vh;
   }
 
-  .modal-panel {
+  .modal-panel,
+  .small-modal,
+  #templateModal .modal-panel,
+  #newDocModal .modal-panel {
     inset: 4px;
   }
 

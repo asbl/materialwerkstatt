@@ -182,7 +182,8 @@ def build_arg_parser(default_port: int) -> argparse.ArgumentParser:
         "--storage-state",
         help="Playwright-Login-Statusdatei. Standard: unterricht/kurse/<kurs>/.moodle-storage-state.json.",
     )
-    upload_parser.add_argument("--headless", action="store_true", help="Browser ohne sichtbares Fenster starten.")
+    upload_parser.add_argument("--headless", action="store_true", help="Standard: Browser ohne sichtbares Fenster (Fokus bleibt unberuehrt).")
+    upload_parser.add_argument("--headed", action="store_true", help="Browser MIT sichtbarem Fenster starten (z.B. fuer interaktiven Login).")
     upload_parser.add_argument(
         "--timeout",
         type=int,
@@ -219,7 +220,8 @@ def build_arg_parser(default_port: int) -> argparse.ArgumentParser:
         "--storage-state",
         help="Playwright-Login-Statusdatei. Standard: unterricht/kurse/<kurs>/.moodle-storage-state.json.",
     )
-    upload_course_parser.add_argument("--headless", action="store_true", help="Browser ohne sichtbares Fenster starten.")
+    upload_course_parser.add_argument("--headless", action="store_true", help="Standard: Browser ohne sichtbares Fenster (Fokus bleibt unberuehrt).")
+    upload_course_parser.add_argument("--headed", action="store_true", help="Browser MIT sichtbarem Fenster starten (z.B. fuer interaktiven Login).")
     upload_course_parser.add_argument(
         "--timeout",
         type=int,
@@ -263,7 +265,8 @@ def build_arg_parser(default_port: int) -> argparse.ArgumentParser:
         "--storage-state",
         help="Playwright-Login-Statusdatei. Standard: unterricht/kurse/<kurs>/.moodle-storage-state.json.",
     )
-    verify_parser.add_argument("--headless", action="store_true", help="Browser ohne sichtbares Fenster starten.")
+    verify_parser.add_argument("--headless", action="store_true", help="Standard: Browser ohne sichtbares Fenster (Fokus bleibt unberuehrt).")
+    verify_parser.add_argument("--headed", action="store_true", help="Browser MIT sichtbarem Fenster starten (z.B. fuer interaktiven Login).")
     verify_parser.add_argument("--timeout", type=int, default=30_000, help="Playwright-Timeout in Millisekunden.")
 
     verify_parser.add_argument("--missing-ids-only", action="store_true", help="Nur fehlende IDs eines benannten Ziels suchen und inhaltlich pruefen.")
@@ -278,7 +281,8 @@ def build_arg_parser(default_port: int) -> argparse.ArgumentParser:
     publish_parser.add_argument("--username", help="Moodle-Login. Faellt sonst auf MOODLE_USERNAME zurueck.")
     publish_parser.add_argument("--password", help="Moodle-Passwort. Faellt sonst auf MOODLE_PASSWORD zurueck.")
     publish_parser.add_argument("--storage-state", help="Playwright-Login-Statusdatei.")
-    publish_parser.add_argument("--headless", action="store_true", help="Browser ohne sichtbares Fenster starten.")
+    publish_parser.add_argument("--headless", action="store_true", help="Standard: Browser ohne sichtbares Fenster (Fokus bleibt unberuehrt).")
+    publish_parser.add_argument("--headed", action="store_true", help="Browser MIT sichtbarem Fenster starten (z.B. fuer interaktiven Login).")
     publish_parser.add_argument("--timeout", type=int, default=30_000, help="Playwright-Timeout in Millisekunden.")
     publish_parser.add_argument(
         "--prune-extra-sections",

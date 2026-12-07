@@ -217,18 +217,18 @@ def test_catalog_parses_once_for_navigation_search_and_later_outputs(application
     import material_core.metadata as metadata_module
     source = tmp_path / "a.qmd"
     source.write_text('---\ntitle: Blatt\noutput-file: custom.pdf\ndeck: build/custom.excalidraw\n---\nWurzel\n')
-    parser, fast_parser, calls = metadata_module.yaml_parser, metadata_module.fast_yaml_parser, []
+    parser, fast_parser, calls = metadata_module.yaml_parser, metadata_module._load_fast, []
 
     def counted_parser():
         calls.append("roundtrip")
         return parser()
 
-    def counted_fast_parser():
+    def counted_fast_parser(header):
         calls.append("fast")
-        return fast_parser()
+        return fast_parser(header)
 
     monkeypatch.setattr(metadata_module, "yaml_parser", counted_parser)
-    monkeypatch.setattr(metadata_module, "fast_yaml_parser", counted_fast_parser)
+    monkeypatch.setattr(metadata_module, "_load_fast", counted_fast_parser)
     services = application.extensions["material_runtime"].services
     assert services.search.search("wurzel")[0]["title"] == "Blatt"
     assert services.documents.qmd_entries_cached()[0]["pdf"] is None

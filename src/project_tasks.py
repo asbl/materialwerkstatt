@@ -434,9 +434,14 @@ def _load_build_manifest() -> dict:
 
 
 def _store_build_manifest(manifest: dict) -> None:
+    from material_core.build_watch import manifest_lock
     path = _build_manifest_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    with manifest_lock(ROOT_DIR):
+        # Mit dem Stand auf der Platte zusammenfuehren: parallele Laeufe (build-watch, UI)
+        # sollen sich nicht gegenseitig Eintraege wegschreiben.
+        merged = {**_load_build_manifest(), **manifest}
+        atomic_write_text(path, json.dumps(merged, indent=2, sort_keys=True))
 
 
 def _manifest_eintrag_setzen(manifest: dict, source_path: Path, revision: str, pdf_path: Path | None) -> None:
@@ -779,6 +784,71 @@ def build(_ctx, source: str | None = None, alles: bool = False, template_update:
         _store_build_manifest(manifest)
 
 
+@task(
+    name="build-watch",
+    help={
+        "ruhe": "Sekunden ohne Aenderung, bevor eine Quelle gebaut wird (Standard 20)",
+        "pause": "Pause nach jedem Bau in Sekunden (Standard 10)",
+        "intervall": "Sekunden zwischen den Pruefungen (Standard 15)",
+        "max_last": "Load je CPU, ueber der nichts gebaut wird (Standard 0.8)",
+        "einmal": "Nur einen Durchlauf (alle bereiten Dokumente) machen und beenden",
+        "trocken": "Nur anzeigen, was gebaut wuerde",
+    },
+)
+def build_watch(_ctx, ruhe: float = 20.0, pause: float = 10.0, intervall: float = 15.0,
+                max_last: float = 0.8, einmal: bool = False, trocken: bool = False) -> None:
+    """Geaenderte, schon gebaute Arbeitsblaetter im Hintergrund neu bauen (niedrige Prioritaet, entprellt)."""
+    from material_core import build_watch as watch
+
+    service = BuildService(ROOT_DIR, _run)
+    patterns = _render_patterns()
+
+    def sources() -> list[Path]:
+        return [path for path in watch.iter_sources(ROOT_DIR) if _is_configured_qmd_source(path, patterns)]
+
+    def build_one(source: Path) -> None:
+        started = time.monotonic()
+        try:
+            result = service.build_document(source, quarto=QUARTO)
+        except BuildFailure as error:
+            raise ValueError(str(error)) from error
+        with watch.manifest_lock(ROOT_DIR):
+            manifest = _load_build_manifest()          # frisch lesen: andere Laeufe schreiben mit
+            _manifest_eintrag_setzen(manifest, source, result.source_revision, result.pdf_path)
+            _store_build_manifest(manifest)
+        print(f"+ {source.relative_to(ROOT_DIR)} ({time.monotonic() - started:.0f}s)", flush=True)
+
+    watcher = watch.Watcher(ROOT_DIR, service, sources, build_one, ruhe=ruhe, pause=pause, max_last=max_last)
+    if trocken:
+        ready, busy = watcher.stale()
+        for path in ready:
+            print(f"bereit:  {path.relative_to(ROOT_DIR)}")
+        for path in busy:
+            print(f"in Arbeit (Ruhe < {ruhe:g}s): {path.relative_to(ROOT_DIR)}")
+        if not ready and not busy:
+            print("Nichts zu bauen.")
+        return
+    watch.lower_priority()
+    stop = {"flag": False}
+
+    def _stop(*_args) -> None:
+        stop["flag"] = True
+
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+    print(f"build-watch laeuft (Ruhe {ruhe:g}s, Pause {pause:g}s). Beenden mit Strg+C.", flush=True)
+    while not stop["flag"]:
+        status, _source = watcher.step()
+        if einmal and status in {"nichts", "ausgesetzt"}:
+            break
+        wait = pause if status in {"gebaut", "fehler"} else intervall
+        for _ in range(int(wait * 4) or 1):
+            if stop["flag"]:
+                break
+            time.sleep(0.25)
+    print("build-watch beendet.")
+
+
 @task(name="layout-pruefen", optional=["source"])
 def layout_pruefen(_ctx, source: str | None = None) -> None:
     """Gebaute PDFs gegen die Original-PDFs der Erschliessung pruefen (Seitenzahl, -format, Bildplatzierung)."""
@@ -840,7 +910,7 @@ def material_index(_ctx) -> None:
     ohne_text = sum(dokument["ohne_text"] for dokument in index["dokumente"].values())
     print(
         f"Index gebaut: {len(index['dokumente'])} PDF(s) aus wissen/_pdf-erschliessung.json, "
-        f"{ohne_text} Seite(n) ohne Text (Scan? OCR mit inv wissen-ocr noetig)."
+        f"{ohne_text} Seite(n) ohne Text (Scan? OCR mit inv erschliessung-ocr noetig)."
     )
 
 
@@ -1971,6 +2041,42 @@ def test_inhalte(_ctx, kurs: str = "") -> None:
         raise SystemExit("Inhaltstests fehlgeschlagen.")
 
 
+SHORTCUT_TEST = CODE_DIR / "src" / "tests" / "test_no_raw_latex_shortcuts.py"
+
+
+def _shortcut_environment() -> dict[str, str]:
+    """Umgebung fuer den Shortcut-Test im Inhaltsordner (Code aus dem Programmverzeichnis)."""
+    paths = [str(SRC_DIR), str(CODE_DIR / "src" / "tests"), os.environ.get("PYTHONPATH", "")]
+    return {
+        **os.environ,
+        workspace.ENV: str(ROOT_DIR),
+        "PYTHONPATH": os.pathsep.join(path for path in paths if path),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+    }
+
+
+@task(name="check-shortcuts", help={
+    "basislinie": "Basislinie auf den aktuellen Stand schreiben (nach bewusster Umstellung)",
+})
+def check_shortcuts(_ctx, basislinie: bool = False) -> None:
+    """Rohes LaTeX in den Inhalten melden, das ein Markdown-Shortcut ersetzt."""
+    if not (ROOT_DIR / "unterricht").is_dir():
+        raise SystemExit(f"Kein Inhaltsordner: {ROOT_DIR} enthaelt kein unterricht/.")
+    if basislinie:
+        _run([_project_python(), str(SHORTCUT_TEST), "--update-baseline"],
+             cwd=ROOT_DIR, env=_shortcut_environment())
+        return
+    result = _run(
+        [_project_python(), "-m", "pytest", str(SHORTCUT_TEST), "-q", "-c", os.devnull,
+         f"--rootdir={ROOT_DIR}", "--import-mode=importlib", "-p", "no:cacheprovider",
+         f"--basetemp={ROOT_DIR / 'build' / '.pytest-basetemp'}"],
+        cwd=ROOT_DIR, env=_shortcut_environment(), check=False,
+    )
+    if result.returncode:
+        raise SystemExit("Rohes LaTeX statt Shortcut gefunden (siehe Hinweis oben). "
+                         "Nach bewusster Umstellung: inv check-shortcuts --basislinie")
+
+
 _PLAIN_TAG = re.compile(r"^[A-Za-z0-9ÄÖÜäöüß][A-Za-z0-9ÄÖÜäöüß ._-]*$")
 
 
@@ -2184,3 +2290,64 @@ def plugin_update(_ctx, plugin_id: str = "all", no_refresh: bool = False) -> Non
     for action in result["actions"]:
         print(f"{action['action']:>9}  {action['id']} {action['version']}  {action.get('name') or ''}")
     print("Updates wirken nach einem Neustart der Material-UI.")
+
+
+# Bestaende, die in keinem Repo liegen: Scans und Originaldateien ohne History.
+SICHERUNGS_ORDNER = ("ressourcen", "archiv")
+
+
+@task(
+    name="sichern",
+    positional=["ziel"],
+    optional=["trocken", "gleiche_platte"],
+    help={
+        "ziel": "Zielordner auf einem zweiten Medium (USB-Platte, NAS-Mount)",
+        "trocken": "Nur anzeigen, was gesichert wuerde",
+        "gleiche_platte": "Sicherung auf dieselbe Platte zulassen (schuetzt vor Loeschen, nicht vor Plattenausfall)",
+    },
+)
+def sichern(_ctx, ziel: str, trocken: bool = False, gleiche_platte: bool = False) -> None:
+    """Unversionierte Bestaende sichern: ressourcen/ und archiv/ liegen in keinem Repo.
+
+    Legt einen Schnappschuss <ziel>/material-<datum>/ an und verlinkt unveraenderte
+    Dateien per --link-dest mit dem letzten Stand; jede weitere Sicherung kostet
+    damit nur den Zuwachs. Ein Ziel auf derselben Platte wird abgelehnt, weil es
+    gegen einen Plattenausfall nichts hilft.
+    """
+    quelle = ROOT_DIR
+    ziel_pfad = Path(ziel).expanduser()
+    if not ziel_pfad.is_dir():
+        raise SystemExit(f"Ziel fehlt oder ist kein Ordner: {ziel_pfad}")
+    zu_sichern = [quelle / name for name in SICHERUNGS_ORDNER if (quelle / name).is_dir()]
+    if not zu_sichern:
+        raise SystemExit(f"Keiner der Ordner {', '.join(SICHERUNGS_ORDNER)} liegt unter {quelle}.")
+    if not gleiche_platte and ziel_pfad.stat().st_dev == quelle.stat().st_dev:
+        raise SystemExit(
+            "Das Ziel liegt auf derselben Platte wie die Quelle und schuetzt nicht vor einem "
+            "Plattenausfall. Zweites Medium anbinden oder --gleiche-platte setzen."
+        )
+
+    marke = time.strftime("%Y-%m-%d")
+    schnappschuss = ziel_pfad / f"material-{marke}"
+    nummer = 2
+    while schnappschuss.exists():
+        schnappschuss = ziel_pfad / f"material-{marke}-{nummer}"
+        nummer += 1
+    letzter = ziel_pfad / "aktuell"
+    befehl = ["rsync", "--archive", "--delete", "--human-readable", "--stats"]
+    if letzter.is_dir():
+        befehl.append(f"--link-dest={letzter.resolve()}")
+    if trocken:
+        befehl.append("--dry-run")
+        print(f"Trockenlauf nach {schnappschuss}:")
+        for ordner in zu_sichern:
+            _run([*befehl, str(ordner), str(schnappschuss / ordner.name)])
+        return
+    schnappschuss.mkdir(parents=True, exist_ok=True)
+    for ordner in zu_sichern:
+        print(f"Sichere {ordner.name} nach {schnappschuss / ordner.name}")
+        _run([*befehl, str(ordner), str(schnappschuss / ordner.name)])
+    if letzter.is_symlink() or letzter.exists():
+        letzter.unlink()
+    letzter.symlink_to(schnappschuss.name)
+    print(f"Fertig. Letzter Stand: {letzter} -> {schnappschuss.name}")

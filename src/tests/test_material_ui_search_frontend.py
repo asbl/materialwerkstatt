@@ -29,12 +29,14 @@ const state = {qmds: [
   {path:'b.qmd',title:'Wurzel B',subject:'info',area:'unterricht',kind:'Arbeitsblatt',pdf:null,mtime:2}
 ], qmdPath:'',activeFilter:'alle', activeResult:0,facetFilters:{subject:'',grade:'',kind:'',tag:'',pdf:'',sort:'title'}};
 const container = {innerHTML:'',setAttribute(){},removeAttribute(){},querySelectorAll(){return []}};
-const input = {value:'wurzel'};
+const input = {value:'wurzel',attributes:{},setAttribute(k,v){this.attributes[k]=v},removeAttribute(k){delete this.attributes[k]}};
 const calls = [];
 const controller = createPickerController({uiIcon:name=>`<svg data-icon="${name}"></svg>`,state,fulltext,elements:{documentSearch:input,documentResults:container},escapeHtml:String,normalizeSearch:s=>s.toLowerCase(),selectDocument(){},api: (url, options) => new Promise(resolve=>calls.push({url,options,resolve}))});
 fulltext.results = [{path:'c.qmd',title:'A weiterer Treffer',subject:'mathe',area:'unterricht',kind:'Arbeitsblatt',pdf:'c.pdf',mtime:3,score:2,snippet:'wurzel',line:5}];
 controller.renderDocumentResults(true);
 assert.deepEqual(state.filteredQmds.map(x=>x.path), ['c.qmd','a.qmd','b.qmd']);
+// Der Combobox (das Eingabefeld) muss die aktive Option ansagen, nicht die Listbox.
+assert.equal(input.attributes['aria-activedescendant'], 'document-option-0');
 state.facetFilters.subject='mathe';
 state.facetFilters.pdf='with-pdf';
 controller.renderDocumentResults(true);
@@ -234,7 +236,7 @@ const fulltext = createFulltextState();
 const state = {qmds: [], qmdPath: '', activeFilter: 'alle', activeResult: 0,
   facetFilters: {subject:'',grade:'',kind:'',tag:'',pdf:'',sort:'relevance'}};
 const container = {innerHTML:'',setAttribute(){},removeAttribute(){},querySelectorAll(){return []}};
-const input = {value:'wurzel'};
+const input = {value:'wurzel',attributes:{},setAttribute(k,v){this.attributes[k]=v},removeAttribute(k){delete this.attributes[k]}};
 let timer;
 globalThis.setTimeout = handler => {timer=handler;return 1};
 globalThis.clearTimeout = ()=>{};

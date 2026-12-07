@@ -1,5 +1,6 @@
 import { escapeHtml as esc, normalizeSearch } from "./ui-utils.js";
 import { mergeUnitData, unitTypeSelect } from "./unit-data.js";
+import { useStatusLabel, useStatusOptions } from './unit-material-use.js';
 
 export function createUnitEditor({ api, drafts, saving, persistDrafts, groupSelect, labelDate,
   getSection, updateUnits, load, themeOptions, onDeleteTheme }) {
@@ -67,6 +68,7 @@ export function createUnitEditor({ api, drafts, saving, persistDrafts, groupSele
           const label = entry?.sourcePath ? `${entry.title} (verknüpft)` : material;
           return `<option value="${esc(material)}" ${material === use.material ? 'selected' : ''}>${esc(label)}</option>`;
         }).join('')}</select></label>
+        <label>Status<select name="status">${useStatusOptions(use.status)}</select></label>
         <label>Notiz<input name="notiz" value="${esc(use.notiz || '')}"></label><button type="button">Einsatz entfernen</button>`;
       row.querySelector('button').onclick = () => { row.remove(); remember(); };
       rows.append(row);
@@ -78,7 +80,12 @@ export function createUnitEditor({ api, drafts, saving, persistDrafts, groupSele
       data.tags = [...new Set(form.elements.tags.value.split(',').map(tag => tag.trim()).filter(Boolean))];
       data.fertig = form.elements.fertig.checked;
       data.datumsneutral = form.elements.datumsneutral.checked;
-      data.einsatz = [...rows.children].map(row => Object.fromEntries(['datum', 'lerngruppe', 'material', 'notiz'].map(key => [key, row.querySelector(`[name=${key}]`).value])));
+      data.einsatz = [...rows.children].map(row => {
+        const use = Object.fromEntries(['datum', 'lerngruppe', 'material', 'notiz'].map(key => [key, row.querySelector(`[name=${key}]`).value]));
+        const status = row.querySelector('[name=status]').value;
+        if (status) use.status = status;
+        return use;
+      });
       return data;
     }
     function remember() {
@@ -122,7 +129,7 @@ export function createUnitEditor({ api, drafts, saving, persistDrafts, groupSele
           if (key === 'einsatz' && Array.isArray(value)) {
             return value.length ? value.map(use => [
               use.datum ? labelDate(use.datum) : 'Ohne Datum',
-              use.lerngruppe, use.material || 'Gesamte Einheit', use.notiz,
+              use.lerngruppe, use.material || 'Gesamte Einheit', use.status && useStatusLabel(use), use.notiz,
             ].filter(Boolean).join(' · ')).join('\n') : 'Keine Einsätze';
           }
           if (typeof value === 'boolean') return value ? 'Ja' : 'Nein';

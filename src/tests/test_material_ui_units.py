@@ -377,6 +377,48 @@ def test_folder_operations_update_parent_references(unit_app, operation):
     assert service.read(parent / name)['missingMaterials'] == []
 
 
+def test_material_use_records_status_and_keeps_the_same_entry(unit_app):
+    from test_material_ui import LiveServer, free_port, sync_playwright
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    app, service, parent = unit_app
+    folder = parent / '01_einstieg'
+    unit = service.read(folder)
+    original = unit['data']['einsatz'][0]
+    original.update(status='geplant', notiz='Für den Einstieg')
+    service.save(unit['path'], unit['data'], unit['revision'])
+
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.goto(url, wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        open_unit_menu(page, '.unit-filters')
+        page.locator('[data-year]').select_option('2026/2027')
+        card = page.locator(f'[data-unit-path="{unit["path"]}"]')
+        expand_unit(card)
+        action = card.locator('.unit-material-use')
+        assert 'Geplant am' in action.inner_text()
+        action.click()
+        dialog = page.get_by_role('dialog', name='Test')
+        assert 'Für den Einstieg' in dialog.get_by_role('list').inner_text()
+        dialog.get_by_label('Datum').fill(original['datum'])
+        dialog.get_by_label('Status').select_option('verwendet')
+        dialog.get_by_role('button', name='Einsatz speichern').click()
+        action.get_by_text('Verwendet am', exact=False).wait_for()
+        assert service.read(folder)['data']['einsatz'] == [{**original, 'status': 'verwendet'}]
+        calendar = app.extensions['material_runtime'].plugins.contexts['kalender'].service
+        event = {'title': '05C MA', 'startDate': original['datum']}
+        calendar.link_units([event])
+        entry = next(entry for entry in event['units'] if entry['path'] == unit['path'])
+        assert entry['materialTitles'] == {'ab.qmd': 'Test'}
+        (folder / 'ab.qmd').write_text('---\ntitle: Neuer Titel\n---\nText\n')
+        calendar.link_units([event])
+        entry = next(entry for entry in event['units'] if entry['path'] == unit['path'])
+        assert entry['materialTitles'] == {'ab.qmd': 'Neuer Titel'}
+        browser.close()
+
+
 def test_folder_rename_rolls_back_if_reference_write_fails(unit_app, monkeypatch):
     import material_ui.units as module
     app, service, parent = unit_app

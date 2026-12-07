@@ -809,6 +809,7 @@ class KalenderService:
     def link_units(self, events):
         units = self.ctx.units.scheduled()
         defaults = self.group_defaults()
+        material_titles = {}
         def group_key(value):
             return re.sub(r'^0+(?=[1-9])', '', value.upper().replace(' ', ''))
         subjects = {'mathematik': 'MA', 'informatik': 'IN', 'deutsch': 'DE', 'englisch': 'EN'}
@@ -849,10 +850,17 @@ class KalenderService:
                         # mehrere Einsätze derselben Einheit am Tag werden gesammelt.
                         entry = next((item for item in linked if item['path'] == unit['path']), None)
                         if entry is None:
-                            linked.append({'path': unit['path'], 'title': unit['data']['titel'],
-                                           'materials': [use['material']] if use.get('material') else []})
-                        elif use.get('material') and use['material'] not in entry['materials']:
-                            entry['materials'].append(use['material'])
+                            entry = {'path': unit['path'], 'title': unit['data']['titel'], 'materials': []}
+                            linked.append(entry)
+                        material = use.get('material')
+                        if material and material not in entry['materials']:
+                            entry['materials'].append(material)
+                            key = (unit['path'], material)
+                            if key not in material_titles:
+                                material_titles[key] = self.ctx.units.scheduled_material_title(*key)
+                            title = material_titles[key]
+                            if title:
+                                entry.setdefault('materialTitles', {})[material] = title
             event['units'] = linked
 
     def events(self, start: str, end: str) -> dict[str, Any]:

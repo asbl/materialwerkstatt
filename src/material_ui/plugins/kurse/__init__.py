@@ -6,8 +6,17 @@ mehr. Kurs-Einträge speist das Plugin über ctx.index in /api/qmds ein.
 
 from __future__ import annotations
 
+from material_core import workspace
+
 
 def register(ctx) -> None:
+    remote_url, remote_token = workspace.course_server(ctx.config.root)
+    if remote_url:
+        from material_ui.plugins.kurse.remote import register_remote_routes
+
+        register_remote_routes(ctx, remote_url, remote_token)
+        return
+
     # Kanonische Imports, damit CLI/Host und Plugin dieselben Modulinstanzen nutzen.
     from material_ui.plugins.kurse.adapter import CourseAdapter
     from material_ui.plugins.kurse.service import CourseService

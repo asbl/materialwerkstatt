@@ -13,6 +13,12 @@ def main() -> None:
     from material_core import workspace
 
     try:
+        root = workspace.require()
+        if workspace.course_server(root)[0]:
+            raise workspace.WorkspaceError(
+                "Dieser Arbeitsbereich verwendet Serverkurse. "
+                "Bearbeiten und synchronisieren über Kurse und Kurs-Sync in der materialwerkstatt."
+            )
         workspace.activate()
     except workspace.WorkspaceError as error:
         raise SystemExit(str(error)) from None

@@ -4,14 +4,16 @@
   position: fixed;
   inset: 0;
   display: none;
-  z-index: 20;
+  /* Hoeher als das Vollbild-PDF (z-index 100): automatisch erscheinende Dialoge
+     duerfen nicht hinter der Vorschau landen und dort den Fokus festhalten. */
+  z-index: var(--z-dialog);
 }
 
 /* Die Präsentation läuft als Deck-Fenster: Andere Dialoge des Hauptfensters
    müssen ÜBER ihr erscheinen, niemals unsichtbar dahinter. Ein verdeckter
    Dialog würde den Fokus stehlen und Esc-Tasten gegen die Präsentation richten. */
 #deckModal {
-  z-index: 15;
+  z-index: calc(var(--z-dialog) - 5);
 }
 
 .modal.open {
@@ -31,14 +33,24 @@
   grid-template-rows: auto 1fr;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   border: 1px solid var(--border);
   background: var(--panel);
   box-shadow: var(--shadow-3);
 }
 
+/* Lange Formulare (z. B. Office-Import) scrollen im Dialog statt unter den
+   Viewport zu fallen. Der Hauptbereich traegt den Scroll, nicht der ganze
+   Dialog, damit der Kopf mit dem Schliessen-Knopf immer sichtbar bleibt. */
+.modal-panel > :last-child {
+  min-height: 0;
+  overflow: auto;
+}
+
 .small-modal {
   inset: 80px auto auto 50%;
   width: min(620px, calc(100vw - 28px));
+  max-height: calc(100dvh - 100px);
   min-height: 0;
   transform: translateX(-50%);
 }
@@ -430,15 +442,29 @@
   padding-right: 4px;
 }
 
+/* Die Ablageflaeche ist ein echter Button (Enter/Space). Die Button-Regeln des
+   Rahmens greifen hier nicht: keine Mindestbreite, keine Akzentfuellung. */
 .drop {
+  width: 100%;
+  min-width: 0;
   min-height: 110px;
   display: grid;
   place-items: center;
   gap: 4px;
+  padding: 12px;
   text-align: center;
   border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text);
   margin-bottom: 12px;
   cursor: pointer;
+}
+
+.drop:where(:hover:not(:disabled)),
+.drop:where(:active:not(:disabled)) {
+  background: transparent;
+  border-color: var(--border);
+  filter: none;
 }
 
 .drop.active {

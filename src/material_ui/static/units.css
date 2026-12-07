@@ -410,6 +410,8 @@
 .units-view .unit-material-extras .unit-material-notes { min-height: 0; padding: 3px 6px; margin: 0; }
 .units-view .unit-material-extras .icon { width: 13px; height: 13px; }
 .units-view .unit-material-row > .unit-toggle { margin: 0; font-size: .8rem; color: var(--muted); }
+.units-view .unit-material-use { margin: 0; padding: 3px 6px; font-size: .75rem; }
+.units-view .unit-material-use .icon { width: 13px; height: 13px; }
 .units-view .unit-actions { gap: 2px 8px; }
 .units-view .unit-actions > button:not(.unit-edit) { margin-left: auto; }
 .units-view .unit-actions > span { display: contents; }

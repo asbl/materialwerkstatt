@@ -166,6 +166,8 @@ class MdxCourseParser:
         identifier = str(attrs.get("identifier", "")).strip()
         if not identifier:
             raise ValueError("PythonQuestion benötigt ein identifier-Attribut.")
+        if identifier in {".", ".."} or any(char in identifier for char in "/\\"):
+            raise ValueError("Eine Aufgaben-ID muss ein einzelner Dateiname sein.")
 
         title = str(attrs.get("title", identifier))
         instructions = str(attrs.get("instructions", ""))
@@ -180,6 +182,14 @@ class MdxCourseParser:
         source_package_path = str(attrs.get("sourcePackagePath", attrs.get("source-package-path", ""))).strip()
         explicit_source_package_path = bool(source_package_path)
         h5p_subdir = str(attrs.get("h5pSubdir", attrs.get("h5p-subdir", h5p_subdir))).strip()
+        for relative in (h5p_metadata_path, h5p_content_path, source_package_path, h5p_subdir):
+            if relative and (
+                Path(relative).is_absolute()
+                or not (course_dir / relative).resolve().is_relative_to(course_dir.resolve())
+            ):
+                raise ValueError("Die referenzierte H5P-Datei muss im Kursverzeichnis liegen.")
+        if ".." in Path(h5p_subdir).parts:
+            raise ValueError("Das H5P-Ausgabeverzeichnis muss unter dem Build-Verzeichnis liegen.")
         grading_method = str(attrs.get("gradingMethod", attrs.get("grading-method", "please_choose")))
         due_date = str(attrs.get("dueDate", attrs.get("due-date", attrs.get("duedate", "")))).strip()
         packages = ensure_miniworlds_packages(self.split_csv(str(attrs.get("packages", ""))))
@@ -285,7 +295,7 @@ class MdxCourseParser:
                 raise ValueError("Chapter benötigt ein src-Attribut.")
 
             chapter_path = (course_dir / chapter_src).resolve()
-            if not chapter_path.is_file():
+            if not chapter_path.is_relative_to(course_dir.resolve()) or not chapter_path.is_file():
                 raise ValueError(f"Chapter-Datei '{chapter_src}' wurde nicht gefunden.")
 
             start = sum(len(chunk) for chunk in chunks)

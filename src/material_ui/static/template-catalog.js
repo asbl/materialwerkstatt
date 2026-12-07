@@ -1,12 +1,17 @@
 import { templateLayoutPreview } from "./template-preview.js";
 
-export function createTemplateCatalog({ state, elements, api, escapeHtml }) {
-  async function loadTemplates() {
-    const data = await api("/api/templates");
-    state.templates = [...(data.templates || []), ...(data.slideTemplates || [])];
-    state.slideTemplates = data.slideTemplates || [];
-    populateTemplateSelect(elements.templateSelect);
-    populateTemplateSelect(elements.newTemplate);
+export function createTemplateCatalog({ state, api, escapeHtml }) {
+  let loading = null;
+
+  function loadTemplates() {
+    loading ??= api("/api/templates", { timeout: 60000 }).then(data => {
+      state.templates = [...(data.templates || []), ...(data.slideTemplates || [])];
+      state.slideTemplates = data.slideTemplates || [];
+    }).catch(error => {
+      loading = null;
+      throw error;
+    });
+    return loading;
   }
 
   function populateTemplateSelect(select, templates = state.templates) {

@@ -272,7 +272,7 @@ const controller = createPickerController({
   state,
   fulltext,
   elements: {
-    documentSearch: { value: "alpha" },
+    documentSearch: { value: "alpha", setAttribute() {}, removeAttribute() {} },
     documentResults: results,
     filterChips: { innerHTML: "", querySelectorAll() { return []; } },
     subjectFilter: { value: "", innerHTML: "" },

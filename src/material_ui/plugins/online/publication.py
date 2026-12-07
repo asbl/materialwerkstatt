@@ -88,6 +88,42 @@ def einsatz_publishable(einsatz, unit_data, done_flags, today):
     return bool(unit_data.get("fertig", False))
 
 
+def einsatz_blocked_reason(einsatz, unit_data, done_flags, today):
+    """Offener Punkt eines vergangenen Einsatzes oder None, wenn er publizierbar ist.
+
+    Künftige und undatierte Einsätze sind kein offener Punkt: sie kommen später von selbst.
+    """
+    datum = str(einsatz.get("datum") or "")
+    if not DATE_RE.fullmatch(datum) or datum >= today:
+        return None
+    material = einsatz.get("material")
+    if material:
+        return None if done_flags.get(material, False) else "Material nicht abgehakt"
+    return None if unit_data.get("fertig", False) else "Einheit nicht abgehakt"
+
+
+def collect_blocked(entries, today, klasse=None):
+    """Vergangene Einsätze, die auf ein Häkchen warten — mit Grund, damit die Vorschau ihn nennt."""
+    out = []
+    for entry in entries:
+        unit = entry["unit"]
+        if klasse and unit.get("klasse") != klasse:
+            continue
+        data = unit.get("data") or {}
+        done = material_done_flags(data, entry.get("materials") or {})
+        for einsatz in data.get("einsatz") or []:
+            reason = einsatz_blocked_reason(einsatz, data, done, today)
+            if reason is None:
+                continue
+            out.append({
+                "einheit": unit["path"], "klasse": unit.get("klasse"), "titel": data.get("titel", ""),
+                "datum": str(einsatz.get("datum") or ""), "lerngruppe": einsatz.get("lerngruppe", ""),
+                "material": einsatz.get("material") or None, "grund": reason,
+            })
+    out.sort(key=lambda c: (c["datum"], c["einheit"]))
+    return out
+
+
 def collect_candidates(entries, today, klasse=None):
     """Publish-fähige Einsätze aus Einheiten.
 

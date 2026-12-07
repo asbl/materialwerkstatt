@@ -1246,7 +1246,7 @@ class MoodlePlaywrightUploader:
             raise RuntimeError(
                 "Moodle verlangt Login oder die gespeicherte Session ist nur als Gast angemeldet "
                 "(wahrscheinlich abgelaufener SSO-Storage-State oder falscher Storage-State). "
-                "Fuehre den Upload einmal ohne --headless aus oder setze Moodle-Zugangsdaten "
+                "Fuehre den Upload einmal mit --headed (inv: --no-headless) aus oder setze Moodle-Zugangsdaten "
                 "(MOODLE_USERNAME/MOODLE_PASSWORD, kursbezogene MOODLE_<KURS>_USERNAME/MOODLE_<KURS>_PASSWORD "
                 "oder --username/--password), damit Headless automatisch neu einloggen kann. "
                 f"Aktuelle URL: {self._current_page_url(page) or 'unbekannt'}"
@@ -1325,7 +1325,7 @@ class MoodlePlaywrightUploader:
 
         login_url = urljoin(self.course_url, "/login/index.php")
         print("Melde mit hinterlegten Moodle-Zugangsdaten an.", flush=True)
-        if page.locator('input[name="username"]').count() == 0:
+        if not self._has_visible_username_field(page):
             self._goto_login_resilient(page, login_url)
 
         if self._schulportal_hessen_login_page_is_open(page):
@@ -1333,8 +1333,10 @@ class MoodlePlaywrightUploader:
             self._finish_credential_login(page)
             return
 
+        moodle_form = page.locator("form:has(#loginbtn)")
+        login = moodle_form.first if moodle_form.count() else page
         username_input = self._first_visible_enabled_locator(
-            page,
+            login,
             [
                 'input[name="username"]',
                 'input[name="user"]',
@@ -1344,7 +1346,7 @@ class MoodlePlaywrightUploader:
                 'input[type="text"]',
             ],
         )
-        password_input = self._first_visible_enabled_locator(page, ['input[name="password"]', 'input[type="password"]'])
+        password_input = self._first_visible_enabled_locator(login, ['input[name="password"]', 'input[type="password"]'])
         if username_input is None or password_input is None:
             if self._external_login_page_is_open(page):
                 raise RuntimeError(
@@ -1358,7 +1360,7 @@ class MoodlePlaywrightUploader:
         username_input.fill(self.username or "")
         password_input.fill(self.password or "")
         submit = self._first_visible_enabled_locator(
-            page,
+            login,
             [
                 "#loginbtn",
                 'button[type="submit"]',
@@ -1372,7 +1374,7 @@ class MoodlePlaywrightUploader:
             self._click_first_by_text(page, ["Log in", "Login", "Einloggen", "Anmelden"])
         page.wait_for_load_state("domcontentloaded")
 
-        if page.locator('input[name="username"]').count() > 0:
+        if self._has_visible_username_field(page):
             raise RuntimeError("Moodle-Login mit den hinterlegten Zugangsdaten ist fehlgeschlagen.")
 
         self._finish_credential_login(page)
@@ -1601,7 +1603,7 @@ class MoodlePlaywrightUploader:
     def _looks_logged_in(self, page: Any) -> bool:
         if self._guest_or_enrol_page_is_open(page):
             return False
-        if page.locator('input[name="username"]').count() > 0:
+        if self._has_visible_username_field(page):
             return False
         if page.locator(".logininfo a[href*='login/index.php'], a[href*='login/index.php']").count() > 0:
             return False
@@ -1612,10 +1614,13 @@ class MoodlePlaywrightUploader:
 
     def _login_is_required(self, page: Any) -> bool:
         return (
-            page.locator('input[name="username"]').count() > 0
+            self._has_visible_username_field(page)
             or self._external_login_page_is_open(page)
             or self._guest_or_enrol_page_is_open(page)
         )
+
+    def _has_visible_username_field(self, page: Any) -> bool:
+        return self._first_visible_enabled_locator(page, ['input[name="username"]']) is not None
 
     def _guest_or_enrol_page_is_open(self, page: Any) -> bool:
         current_url = self._current_page_url(page)

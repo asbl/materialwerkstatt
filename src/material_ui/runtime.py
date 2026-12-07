@@ -66,6 +66,7 @@ class RuntimeState:
                     worker.join(timeout=max(0, deadline - time.monotonic()))
             if self.services is not None:
                 self.services.search.close()
+                self.services.documents.save_index()
 
 
 _runtime = ContextVar("material_runtime", default=None)

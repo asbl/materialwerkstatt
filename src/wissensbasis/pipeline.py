@@ -121,7 +121,11 @@ def report(fach: Fach, manifest: dict, changes: dict | None = None, counts: dict
         by_id = {doc["id"]: doc for doc in docs}
         lines.append(f"  Duplikate ({len(duplicates)}, werden nicht doppelt verarbeitet):")
         lines += [f"    {doc['pfad']} = {by_id[doc['duplikat_von']]['pfad']}" for doc in duplicates[:8]]
-    compression = Counter((doc.get("komprimierung") or {}).get("status", "offen") for doc in docs if doc["format"] == "pdf")
+    # Dubletten werden nie komprimiert; sie als "offen" zu zaehlen suggeriert Arbeit, die keine ist.
+    compression = Counter(
+        (doc.get("komprimierung") or {}).get("status", "offen")
+        for doc in docs if doc["format"] == "pdf" and not doc.get("duplikat_von")
+    )
     saved = sum(
         doc["komprimierung"]["vorher_bytes"] - doc["komprimierung"]["nachher_bytes"]
         for doc in docs if (doc.get("komprimierung") or {}).get("status") == "komprimiert"

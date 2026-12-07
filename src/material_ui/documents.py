@@ -12,6 +12,7 @@ from material_ui.caching import TTLCache
 from material_ui.material_changes import MaterialChange
 from material_ui.catalog import SourceCatalog, fingerprint
 from material_ui.errors import InvalidInput
+from material_ui.index_store import IndexStore
 from material_ui.metadata import read_metadata, split_frontmatter, template_value
 from material_ui.metadata import ensure_solution_metadata, solution_filename
 from material_ui.storage import atomic_write_text
@@ -202,8 +203,9 @@ class DocumentService:
         self.cache = TTLCache(config.qmd_cache_ttl)
         self.catalog = SourceCatalog(config)
         self.entry_lock = threading.RLock()
-        self.entry_cache = {}
-        self.meta_cache = {}
+        self.store = IndexStore(config)
+        self.entry_cache, self.meta_cache = self.store.load()
+        self.store_dirty = False
         self._sources_cache: tuple[list[Path], list[dict[str, str]]] | None = None
         self._sources_generation = -1
         self.invalidate_listeners = []
@@ -311,6 +313,7 @@ class DocumentService:
         if fingerprint(path) == stamp:
             with self.entry_lock:
                 self.meta_cache[path] = (stamp, dict(meta))
+                self.store_dirty = True
         return meta
 
 
@@ -325,18 +328,31 @@ class DocumentService:
             for path in list(self.entry_cache):
                 if path not in live and not path.is_file():
                     del self.entry_cache[path]
+                    self.store_dirty = True
             for path in list(self.meta_cache):
                 if path not in live and not path.is_file():
                     del self.meta_cache[path]
         root = self.config.root.resolve()
         for path in sources:
+            if self.config.is_local_course_path(path):
+                continue
             try:
                 if not path.resolve().is_relative_to(root):
                     raise ValueError("Datei verweist ausserhalb des Projekts.")
                 entries.append(self.qmd_entry(path))
             except (OSError, ValueError) as error:
                 warnings.append({"path": path.relative_to(self.config.root).as_posix(), "message": str(error)})
+        self.save_index()
         return {"entries": entries, "warnings": warnings}
+
+    def save_index(self) -> None:
+        """Neu gelesene Einträge für den nächsten Serverstart sichern."""
+        with self.entry_lock:
+            if not self.store_dirty:
+                return
+            self.store_dirty = False
+            entries, meta = dict(self.entry_cache), dict(self.meta_cache)
+        self.store.save(entries, meta)
 
 
     def qmd_entries_cached(self) -> list[dict[str, Any]]:
@@ -401,6 +417,7 @@ class DocumentService:
         if cacheable and fingerprint(path) == stamp:
             with self.entry_lock:
                 self.entry_cache[path] = (stamp, dict(entry), candidates, decks)
+                self.store_dirty = True
         return entry, candidates, decks
 
     @staticmethod

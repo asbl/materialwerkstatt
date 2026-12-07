@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 GUARD = Path("src/material_core/conventions_guard.py")
+SHORTCUT_TEST = Path("src/tests/test_no_raw_latex_shortcuts.py")
 PACKAGE = Path("/usr/share/material-ui")
 CHUNK = 500
 
@@ -55,6 +56,14 @@ def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
+def find_workspace(root):
+    """Inhaltsordner zum Repo: der Ordner mit unterricht/ und tasks.py oberhalb der Repo-Wurzel."""
+    for home in (root, *root.parents):
+        if (home / "unterricht").is_dir() and (home / "tasks.py").is_file():
+            return home
+    return None
+
+
 def main():
     names = [os.fsdecode(name) for name in
              git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").split(b"\0") if name]
@@ -71,6 +80,12 @@ def main():
     results = [subprocess.run([python, "-I", str(code / GUARD), "files", "--root", str(root),
                                *names[start:start + CHUNK]]).returncode
                for start in range(0, len(names), CHUNK)]
+    # Rohes LaTeX statt Shortcut: nur wenn dieser Commit Material anfasst, und
+    # gegen die Basislinie im Inhaltsordner (nicht pro Datei, weil die Zahl dort steht).
+    workspace = find_workspace(root)
+    if workspace and (code / SHORTCUT_TEST).is_file() and any(name.endswith(".qmd") for name in names):
+        results.append(subprocess.run([python, "-I", str(code / SHORTCUT_TEST), "--check"],
+                                      cwd=workspace).returncode)
     return 1 if any(results) else 0
 
 

@@ -50,6 +50,11 @@ _AI_AGENT_ENV_MARKERS = (
 )
 
 
+def _headless(args) -> bool:
+    """Standard ist headless; --headed (z. B. fuer interaktiven Login) schaltet das Fenster ein."""
+    return args.headless or not getattr(args, "headed", False)
+
+
 def _running_inside_ai_agent_shell() -> bool:
     return any(os.environ.get(name) for name in _AI_AGENT_ENV_MARKERS)
 
@@ -425,7 +430,7 @@ def run_cli_command(
                 args.username,
                 args.password,
                 storage_state,
-                args.headless,
+                _headless(args),
                 args.timeout,
                 args.target,
                 getattr(args, "verify_mbz_sync", False),
@@ -446,7 +451,7 @@ def run_cli_command(
                 args.username,
                 args.password,
                 storage_state,
-                args.headless,
+                _headless(args),
                 args.timeout,
                 args.target,
                 getattr(args, "verify_mbz_sync", False),
@@ -471,7 +476,7 @@ def run_cli_command(
                 args.username,
                 args.password,
                 storage_state,
-                args.headless,
+                _headless(args),
                 args.timeout,
                 args.target,
                 getattr(args, "missing_ids_only", False),
@@ -498,7 +503,7 @@ def run_cli_command(
                 args.username,
                 args.password,
                 storage_state,
-                args.headless,
+                _headless(args),
                 args.timeout,
                 args.target,
                 getattr(args, "verify_mbz_sync", False),
@@ -517,7 +522,7 @@ def run_cli_command(
                 args.username,
                 args.password,
                 storage_state,
-                args.headless,
+                _headless(args),
                 args.timeout,
                 args.target,
             )

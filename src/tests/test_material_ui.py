@@ -178,6 +178,68 @@ def test_desktop_status_identifies_repository(material_root):
     assert data["pid"] == os.getpid()
 
 
+def test_startup_screen_waits_for_initial_document(material_root):
+    if sync_playwright is None:
+        pytest.skip("Playwright ist nicht installiert")
+    write_qmd(material_root / "blatt.qmd")
+    with LiveServer(material_app.create_app(), free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+        template_requests = []
+        units_requests = []
+
+        def finish_template_request(route):
+            template_requests.append(route.request.url)
+            route.continue_()
+
+        def finish_document_request(route):
+            assert page.locator("#startupScreen").is_visible()
+            assert page.locator("#workspace").is_hidden()
+            route.continue_()
+
+        document_url = "**/api/document?path=blatt.qmd"
+        page.route("**/api/templates", finish_template_request)
+        page.route("**/api/units", lambda route: units_requests.append(route))
+        page.route(document_url, finish_document_request)
+        with page.expect_request(document_url):
+            page.goto(url, wait_until="domcontentloaded")
+        page.locator("#startupScreen").wait_for(state="detached")
+        assert page.locator("#workspace").is_visible()
+        assert "title: Testmaterial" in editor_text(page)
+        assert page.get_by_text("Unterrichtseinheiten werden geladen …").is_visible()
+        units_requests[0].continue_()
+        page.get_by_role("searchbox", name="Einheiten durchsuchen").wait_for(state="visible")
+        assert template_requests == []
+        page.locator("#newDoc").click()
+        page.locator("#newDocModal").wait_for(state="visible")
+        page.wait_for_function("document.querySelector('#newTemplate').value.endsWith('.typst')")
+        assert len(template_requests) == 1
+        browser.close()
+
+
+def test_startup_screen_can_retry_failed_module_load(material_root):
+    if sync_playwright is None:
+        pytest.skip("Playwright ist nicht installiert")
+    with LiveServer(material_app.create_app(), free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        module = "**/static/app.js?*"
+        page.route(module, lambda route: route.abort())
+        page.goto(url, wait_until="domcontentloaded")
+
+        retry = page.get_by_role("button", name="Erneut versuchen")
+        retry.wait_for(state="visible")
+        assert page.locator("#startupStatus").text_content() == "Materialwerkstatt konnte nicht gestartet werden."
+        assert page.locator("#startupProgress").is_hidden()
+        page.unroute(module)
+        retry.click()
+
+        page.locator("#startupScreen").wait_for(state="detached")
+        assert page.locator("#workspace").is_visible()
+        browser.close()
+
+
 def test_pdf_preview_resize_and_fullscreen(material_root):
     if sync_playwright is None:
         pytest.skip("Playwright ist nicht installiert")
@@ -704,7 +766,7 @@ def test_editor_template_loads_bundle_and_keeps_status_and_toggles():
         encoding="utf-8"
     )
 
-    assert '<div id="editorHost" class="editor-host" aria-label="QMD-Editor"></div>' in template
+    assert '<div id="editorHost" class="editor-host" role="region" aria-label="QMD-Editor" tabindex="-1"></div>' in template
     assert '<script src="{{ asset_url(\'editor.bundle.js\') }}"></script>' in template
     assert 'type="importmap"' in template
     assert 'id="editorStatus"' in template

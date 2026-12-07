@@ -98,6 +98,10 @@ class PluginUnits:
         service = self._unit_service()
         return service.scheduled_units() if service is not None else []
 
+    def scheduled_material_title(self, unit_path, material):
+        service = self._unit_service()
+        return service.scheduled_material_title(unit_path, material) if service is not None else ''
+
 
 class PluginWorkers:
     """Shutdown-Signal und verwalteter Workerstart statt vollständiger Runtime."""

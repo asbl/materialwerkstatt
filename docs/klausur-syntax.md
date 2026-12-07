@@ -21,6 +21,39 @@ Rohmaterial durchgereicht) -- solche Stellen muessen auf Pandoc-native Konstrukt
 (`:::`-Divs, Markdown-Listen/-Tabellen) umgestellt werden, damit ein Shortcut darin
 wirkt.
 
+### LaTeX-Befehl oder Shortcut?
+
+Auch die kurzen LaTeX-Befehle gehoeren nicht ins Material, sondern ihr Shortcut:
+
+| Statt | Shortcut | Anmerkung |
+|---|---|---|
+| `\vspace{2mm}`, `\vskip` | `[abstand 2mm]` | eigene Zeile mit Leerzeile davor und danach |
+| `\newpage`, `\clearpage`, `\pagebreak` | `[Seitenumbruch]` | braucht `exam-header.tex` im Dokument |
+| `\platz[2cm]`, `\blank[2cm]`, `\smallblank`, `\checkline` | `[Platz 2cm]`, `[Antwortlinie 2cm]`, `[Antwortlinie]` (füllend) | |
+| `\workbox{2cm}`, `\antwortkasten{2cm}` | `[Antwortkasten: 2cm]` | |
+| `\tasknum{1}` | Markdown-Nummerierung oder `**1)**` | kein eigener Shortcut |
+| `\lernbox`, `\hinweisbox`, `\beispielbox`, `\denkbox`, `\fehlerbox`, `\algobox`, `\loesungsbox` | `[Tippbox]`, `[Infobox]`, `[Warnbox]`, `[Lösung: ...]` | jeweils mit `[/Tippbox]` usw. geschlossen |
+| `\begin{tabular}`, `tabularx`, `longtable` | Markdown-Tabelle, `[Eingabetabelle]`, `[Rechengitter ...]` | |
+| `\importbild{…}{…}{…}{…}{pfad}`, `\importtext` | `![Beschreibung](pfad){width=…}` | Positionsmakros des PDF-Imports |
+| `\karte`, `\kv`, `\kr`, `\kartenzeile`, `\kreuz` | `[Karten …]` | |
+| `\begin{mathedeckblatt}{…}{…}` | `[Mathe-Deckblatt] … [/Mathe-Deckblatt]` | |
+| `\textbf{…}` | `**…**` | nur ausserhalb von LaTeX-Argumenten |
+
+Shortcuts wirken ausschliesslich auf Blockebene: nicht in `{}`-Argumenten eigener
+Makros und nicht in rohen `\begin{...}`-Umgebungen. Dort hilft nur der Umbau auf
+Pandoc-native Konstrukte. Steht der Befehl mitten im Absatz, braucht der Marker eine
+eigene Zeile mit Leerzeile davor und danach.
+
+Prüfen und Basislinie pflegen (im Inhaltsordner ausführen):
+
+```sh
+inv check-shortcuts               # meldet neue Fundstellen gegen die Basislinie
+inv check-shortcuts --basislinie  # nach bewusster Umstellung nachziehen
+```
+
+Der Git-pre-commit aus `inv konventionen-hook` ruft dieselbe Prüfung auf, sobald ein
+Commit `.qmd`-Dateien enthält.
+
 Klausuren koennen ohne Pandoc-`:::`-Bloecke geschrieben werden:
 
 ```markdown

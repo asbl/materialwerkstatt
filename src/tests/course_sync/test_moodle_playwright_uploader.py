@@ -1139,7 +1139,7 @@ Weiterer Text.
             def locator(self, selector: str):  # type: ignore[no-untyped-def]
                 if selector == 'input[name="username"]':
                     if self.logged_in:
-                        return EmptyLocator()
+                        return FakeLocator([Candidate(self, "hidden-user", visible=False)])
                     return FakeLocator([Candidate(self, "hidden-user", visible=False), Candidate(self, "visible-user")])
                 if selector == 'input[name="password"]':
                     if self.logged_in:

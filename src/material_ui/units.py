@@ -15,6 +15,7 @@ import time
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from material_ui.config import _within
 from material_ui.errors import InvalidInput
 from material_ui.catalog import fingerprint
 from material_ui.documents import DocumentService
@@ -26,6 +27,7 @@ from material_ui.unit_copy import local_references, plan_copies
 
 FILENAME = 'einheit.yaml'
 UNIT_TYPES = ('unterrichtsstunde', 'klausur')
+USE_STATUSES = ('geplant', 'verwendet')
 # Ordnernamen, die bei jedem Verzeichnisbaum-Scan unter unterricht/ keine Einheiten
 # enthalten koennen (u.a. die vendored H5P-Bibliotheken unter .../ressourcen/libraries/,
 # tausende Dateien), aber ohne diesen gemeinsamen Ausschluss in einzelnen os.walk-Aufrufen
@@ -272,6 +274,8 @@ class UnitService:
             for key in ('lerngruppe', 'notiz', 'material'):
                 if key in use and not isinstance(use[key], str):
                     raise InvalidInput(f'{key} muss Text sein.')
+            if 'status' in use and use['status'] not in USE_STATUSES:
+                raise InvalidInput('Einsatzstatus muss „geplant“ oder „verwendet“ sein.')
             if use.get('material') and use['material'] not in linked:
                 target = self.config.safe_visible_path(str(folder.relative_to(self.config.root) / use['material']))
                 if Path(use['material']).is_absolute() or not target.is_relative_to(folder):
@@ -409,14 +413,14 @@ class UnitService:
         if sources is None:
             candidates = []
             for path in self.documents.qmd_sources():
-                if not path.is_relative_to(folder) or not path.is_file() or not self.config.is_visible(path):
+                if not _within(path, folder) or not path.is_file() or not self.config.is_visible(path):
                     continue
                 if not self.config.safe_visible_path(str(path)).is_relative_to(folder):
                     continue
                 candidates.append(path)
         else:
             # Bereits sichtbare/gepruefte Pfade (z. B. aus dem Uebersichts-Index).
-            candidates = [path for path in sources if path.is_relative_to(folder)]
+            candidates = [path for path in sources if _within(path, folder)]
         result = {}
         for path in candidates:
             entry = entries[path] if entries is not None else self.material_entry(folder, path)
@@ -431,6 +435,18 @@ class UnitService:
     def scheduled_units(self):
         """Read dated summaries without indexing every material for calendar requests."""
         return self._stamped('scheduled', self._build_scheduled_units)
+
+    def scheduled_material_title(self, unit_path, material):
+        """Resolve the current title of a material referenced by a scheduled use."""
+        try:
+            folder = self.folder(unit_path)
+            path = self.config.safe_visible_path(str(folder / material))
+            if self.is_linkable_material(path):
+                entry = self.material_entry(folder, path)
+                return entry['title'] if entry else ''
+        except (InvalidInput, OSError):
+            pass
+        return ''
 
     def _build_scheduled_units(self):
         units = []
@@ -715,8 +731,8 @@ class UnitService:
         if grade and not re.fullmatch(r'klasse-\d{2}', grade):
             raise InvalidInput('Ungültige Klasse.')
         base = self.config.root / 'unterricht'
-        # Eine Quellenliste teilen statt pro Ordner erneut alle QMDs/Notizen zu pruefen.
-        sources = self.documents.qmd_sources() if self.documents is not None else None
+        # Quellen einmal je Ordner gruppieren statt pro Ordner alle zu pruefen.
+        by_folder = self._sources_by_folder(self.documents.qmd_sources())[0] if self.documents is not None else None
         for directory, children, _files in os.walk(base):
             parent = Path(directory)
             children[:] = [name for name in children
@@ -727,8 +743,8 @@ class UnitService:
             if not classes or (grade and classes[0] != grade):
                 continue
             try:
-                unit = self.read(self.folder(parent.relative_to(self.config.root).as_posix()), sources)
-                folders.append(unit)
+                folder = self.folder(parent.relative_to(self.config.root).as_posix())
+                folders.append(self.read(folder, by_folder.get(folder, []) if by_folder is not None else None))
             except (InvalidInput, OSError) as error:
                 errors.append(f'{parent.relative_to(self.config.root)}: {error}')
         return {'folders': sorted(folders, key=lambda item: item['path']), 'errors': errors}
@@ -773,6 +789,9 @@ class UnitService:
             raise InvalidInput('Lerngruppe muss Text sein.')
         if not isinstance(payload.get('material', ''), str):
             raise InvalidInput('Material muss Text sein.')
+        status = payload.get('status')
+        if 'status' in payload and status not in USE_STATUSES:
+            raise InvalidInput('Einsatzstatus muss „geplant“ oder „verwendet“ sein.')
         group = payload.get('lerngruppe', '').strip()
         material = payload.get('material', '').strip()
         for removal in removals:
@@ -810,10 +829,14 @@ class UnitService:
                         del uses[position]
                         break
             for value in dates:
-                if not any(use['datum'] == value and use.get('lerngruppe', '') == group
-                           and use.get('material', '') == material for use in uses):
-                    uses.append({'datum': value, **({'lerngruppe': group} if group else {}),
-                                 **({'material': material} if material else {})})
+                use = next((use for use in uses if use['datum'] == value and use.get('lerngruppe', '') == group
+                            and use.get('material', '') == material), None)
+                if use is None:
+                    use = {'datum': value, **({'lerngruppe': group} if group else {}),
+                           **({'material': material} if material else {})}
+                    uses.append(use)
+                if status:
+                    use['status'] = status
             return self.save(payload['path'], data, payload['revision'])
 
     def link_material(self, payload, *, remove=False):
