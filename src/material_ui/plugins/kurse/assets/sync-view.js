@@ -1,17 +1,16 @@
 // Ansicht "Kurs-Sync": zeigt je Kurs und Plattform, welcher Anteil der Aktivitäten
-// dort liegt und ob er dem lokalen Stand entspricht. Datengrundlage ist
-// /api/kurse/sync-overview (rein lokal erfasster Stand, kein Remote-Zugriff).
+// dort liegt und ob er der Kursquelle entspricht.
 
 // Reihenfolge = Reihenfolge der Segmente im Balken und der Einträge in der Legende.
 const STATUSES = [
   { id: "synced", label: "aktuell", one: "aktuell", many: "aktuell" },
-  { id: "changed", label: "lokal geändert", one: "lokal geändert", many: "lokal geändert" },
+  { id: "changed", label: "Quelle geändert", one: "Quelle geändert", many: "Quelle geändert" },
   { id: "unknown", label: "vorhanden, Stand nicht erfasst", one: "ohne erfassten Stand", many: "ohne erfassten Stand" },
   { id: "missing", label: "fehlt", one: "fehlt", many: "fehlen" },
 ];
 const STATUS_LABEL = {
   synced: "aktuell",
-  changed: "lokal geändert",
+  changed: "Quelle geändert",
   unknown: "vorhanden, Stand nicht erfasst",
   missing: "fehlt",
   excluded: "vom Kurs-Sync ausgenommen",
@@ -39,6 +38,7 @@ function countsText(counts) {
 export function createSyncView({ api, escapeHtml, selectDocument, setStatus }) {
   let section = null;
   let loadToken = 0;
+  let sourceBaseUrl = "";
   // Aufgeklappte Kurse und Kapitel über ein Neuladen hinweg merken.
   const openCourses = new Set();
   const openChapters = new Set();
@@ -66,9 +66,22 @@ export function createSyncView({ api, escapeHtml, selectDocument, setStatus }) {
     const degree = platform.total
       ? `<span class="ksync-degree"><strong>${platform.percent} %</strong> ${platform.tracked ? "aktuell" : "vorhanden"}</span>`
       : '<span class="ksync-degree muted">–</span>';
+    const target = platform.target;
+    const chapters = course.chapters.map((chapter) =>
+      `<option value="${escapeHtml(chapter.slug)}">${escapeHtml(chapter.title)}</option>`).join("");
+    const chapterAction = chapters ? `<label>Kapitel <select data-moodle-chapter>${chapters}</select></label>
+      <button type="button" class="ksync-link" data-moodle-operation="upload-chapter-moodle">Kapitel synchronisieren</button>` : "";
+    const actions = sourceBaseUrl && target
+      ? `<div data-moodle-actions data-course-slug="${escapeHtml(course.slug)}" data-target="${escapeHtml(target)}">
+          <button type="button" class="ksync-link" data-moodle-operation="verify-moodle">Moodle prüfen</button>
+          <button type="button" class="ksync-link" data-moodle-operation="publish">Veröffentlichen</button>
+          ${chapterAction}
+          <span role="status" data-moodle-status></span>
+        </div>`
+      : target ? `<button type="button" class="ksync-link" data-target-edit="${escapeHtml(target)}" data-course-slug="${escapeHtml(course.slug)}" title="URL und Zugangsdaten dieses Ziels ändern">Ziel bearbeiten</button>` : "";
     return `<div class="ksync-platform">
       <div class="ksync-platform-head"><span class="ksync-platform-label">${escapeHtml(platform.label)}</span>${degree}</div>
-      ${platform.target ? `<button type="button" class="ksync-link" data-target-edit="${escapeHtml(platform.target)}" data-course-slug="${escapeHtml(course.slug)}" title="URL und Zugangsdaten dieses Ziels ändern">Ziel bearbeiten</button>` : ""}
+      ${actions}
       ${host}
       ${bar(platform.counts, { label: summary })}
       <p class="ksync-note">${escapeHtml(notes.join(" · ") || "Keine Aktivitäten vorgesehen")}${updated ? `<span class="ksync-updated" title="Zeitpunkt der letzten Änderung des lokal gespeicherten Sync-Stands"> · Aufzeichnung vom ${escapeHtml(updated)}</span>` : ""}</p>
@@ -107,7 +120,9 @@ export function createSyncView({ api, escapeHtml, selectDocument, setStatus }) {
   }
 
   function courseHtml(course) {
-    const title = `<button type="button" class="ksync-course-title" data-course-path="${escapeHtml(course.path)}" title="Kurs öffnen">${escapeHtml(course.title)}</button>`;
+    const title = sourceBaseUrl
+      ? `<a class="ksync-course-title" href="${escapeHtml(sourceBaseUrl)}?course=${encodeURIComponent(course.slug)}" target="_blank" rel="noopener noreferrer">${escapeHtml(course.title)}</a>`
+      : `<button type="button" class="ksync-course-title" data-course-path="${escapeHtml(course.path)}" title="Kurs öffnen">${escapeHtml(course.title)}</button>`;
     const meta = `<span class="ksync-course-meta">${course.activities} ${course.activities === 1 ? "Aktivität" : "Aktivitäten"}</span>`;
     if (course.error) {
       return `<article class="ksync-course"><header>${title}</header><p class="ksync-error">Kurs konnte nicht ausgewertet werden: ${escapeHtml(course.error)}</p></article>`;
@@ -124,7 +139,7 @@ export function createSyncView({ api, escapeHtml, selectDocument, setStatus }) {
           ${course.chapters.some((chapter) => !chapter.synced) ? '<p class="ksync-note"><span class="ksync-skip">⊘</span> Kapitel ist vom Hochladen des ganzen Kurses ausgenommen und zählt bei Moodle nur mit, soweit es dort liegt.</p>' : ""}
         </details>`
       : "";
-    const addTarget = `<div class="ksync-target-actions"><button type="button" class="ksync-link" data-target-add="${escapeHtml(course.slug)}" title="Den Kurs gegen einen weiteren Moodle-Kurs synchronisieren">+ Moodle-Ziel hinzufügen</button></div>
+    const addTarget = sourceBaseUrl ? "" : `<div class="ksync-target-actions"><button type="button" class="ksync-link" data-target-add="${escapeHtml(course.slug)}" title="Den Kurs gegen einen weiteren Moodle-Kurs synchronisieren">+ Moodle-Ziel hinzufügen</button></div>
       <div class="ksync-target-slot" data-target-slot="${escapeHtml(course.slug)}"></div>`;
     return `<article class="ksync-course"><header>${title}${meta}</header>${platforms}${addTarget}${chapters}</article>`;
   }
@@ -240,14 +255,50 @@ export function createSyncView({ api, escapeHtml, selectDocument, setStatus }) {
 
   function render(data) {
     const body = section.querySelector("[data-ksync-body]");
+    sourceBaseUrl = /^https:\/\//.test(data.sourceBaseUrl || "") ? data.sourceBaseUrl : "";
     if (!data.courses.length) {
       body.innerHTML = '<p class="muted">Keine Kurse vorhanden.</p>';
       return;
     }
     const legend = `<ul class="ksync-legend" aria-label="Legende">${STATUSES.map((status) => `<li><span class="ksync-cell ksync-${status.id}"></span>${escapeHtml(status.label)}</li>`).join("")}</ul>`;
     const siteHint = data.site?.available ? "" : '<p class="ksync-note">Kein Website-Export unter build/site gefunden.</p>';
+    const description = sourceBaseUrl
+      ? "Die Übersicht zeigt den letzten auf dem Kursserver erfassten Stand. Mit „Moodle prüfen“ fragst du das Ziel direkt ab."
+      : "Grundlage ist der lokal gespeicherte Upload- und Exportstand. Änderungen direkt auf der Plattform zeigt „Remote-Status prüfen“ im Kurs.";
     body.innerHTML = `${legend}<div class="ksync-courses">${data.courses.map(courseHtml).join("")}</div>${siteHint}
-      <p class="ksync-footnote">Grundlage ist der lokal gespeicherte Upload- und Exportstand. Änderungen direkt auf der Plattform zeigt „Remote-Status prüfen“ im Kurs.</p>`;
+      <p class="ksync-footnote">${description}</p>`;
+  }
+
+  async function runMoodle(button) {
+    const group = button.closest("[data-moodle-actions]");
+    const { courseSlug, target } = group.dataset;
+    const operation = button.dataset.moodleOperation;
+    const chapter = operation === "upload-chapter-moodle" ? group.querySelector("[data-moodle-chapter]")?.value : undefined;
+    if (operation !== "verify-moodle") {
+      const resource = chapter ? `Kapitel „${chapter}“` : `Kurs „${courseSlug}“`;
+      if (!window.confirm(`${resource} auf „${target}“ veröffentlichen?`)) return;
+    }
+    const status = group.querySelector("[data-moodle-status]");
+    const buttons = [...group.querySelectorAll("button")];
+    buttons.forEach((item) => { item.disabled = true; });
+    status.textContent = "Auftrag wird gestartet …";
+    try {
+      let job = await api(`/api/kurse/${encodeURIComponent(courseSlug)}/remote-moodle`, {
+        method: "POST", body: JSON.stringify({ target, operation, chapter }),
+      });
+      while (job.running) {
+        status.textContent = job.message;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        job = await api(`/api/kurse/remote-jobs/${encodeURIComponent(job.job_id)}`);
+      }
+      const state = job.ok ? "ready" : "error";
+      status.textContent = job.message;
+      setStatus?.(job.message, state);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      buttons.forEach((item) => { item.disabled = false; });
+    }
   }
 
   async function load({ refresh = false } = {}) {
@@ -288,6 +339,8 @@ export function createSyncView({ api, escapeHtml, selectDocument, setStatus }) {
     section.addEventListener("click", (event) => {
       const button = event.target.closest("[data-course-path]");
       if (button) selectDocument?.(button.dataset.coursePath);
+      const operation = event.target.closest("[data-moodle-operation]");
+      if (operation) runMoodle(operation);
       const add = event.target.closest("[data-target-add]");
       if (add) openTargetForm(add.dataset.targetAdd);
       const edit = event.target.closest("[data-target-edit]");

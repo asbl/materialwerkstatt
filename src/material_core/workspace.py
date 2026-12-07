@@ -146,6 +146,19 @@ def require() -> Path:
     return target
 
 
+def course_server(target: Path) -> tuple[str, str]:
+    """Liest die Kursserver-Verbindung für den jeweiligen Inhaltsordner."""
+    from material_core.dotenv import read_dotenv_values
+
+    values = read_dotenv_values(target / ".env")
+    url = values.get("KURSRAUM_SYNC_URL", "")
+    token = values.get("KURSRAUM_SYNC_TOKEN", "")
+    if target.resolve() == root():
+        url = os.environ.get("KURSRAUM_SYNC_URL", url)
+        token = os.environ.get("KURSRAUM_SYNC_TOKEN", token)
+    return url.strip(), token.strip()
+
+
 def check(target: Path, code_root: Path | None = None) -> None:
     code_root = code_root or CODE_ROOT
     if not target.is_absolute():
