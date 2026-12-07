@@ -47,6 +47,51 @@ def test_einsatz_publishable_nur_vergangen_und_gehakt():
     assert publication.einsatz_publishable({"datum": "2026-12-03"}, {"fertig": False}, flags, TODAY) is False
 
 
+def test_einsatz_blocked_reason_nennt_den_offenen_punkt():
+    data = {"fertig": True}
+    flags = {"ab_a.qmd": True}
+    # Publish-fähig oder noch in der Zukunft: kein offener Punkt.
+    assert publication.einsatz_blocked_reason({"datum": "2026-12-03"}, data, flags, TODAY) is None
+    assert publication.einsatz_blocked_reason({"datum": TODAY}, {"fertig": False}, flags, TODAY) is None
+    assert publication.einsatz_blocked_reason({"datum": "2026-12-05"}, {"fertig": False}, flags, TODAY) is None
+    assert publication.einsatz_blocked_reason({"datum": "2026-13-01"}, {"fertig": False}, flags, TODAY) is None
+    # Vergangen, aber ohne Häkchen: Grund nennen.
+    assert publication.einsatz_blocked_reason({"datum": "2026-12-03"}, {"fertig": False}, flags, TODAY) == "Einheit nicht abgehakt"
+    assert publication.einsatz_blocked_reason({"datum": "2026-12-03", "material": "ab_b.qmd"}, data, flags, TODAY) == "Material nicht abgehakt"
+
+
+def test_collect_blocked_listet_nur_vergangene_ohne_haken():
+    u1 = unit(data={"titel": "A", "thema": "T", "fertig": False,
+                    "einsatz": [{"datum": "2026-12-02", "lerngruppe": "5a"}, {"datum": "2026-12-09", "lerngruppe": "5a"}]})
+    u2 = unit(path="unterricht/mathematik/klasse-06/x", klasse="klasse-06",
+              data={"titel": "B", "thema": "T", "fertig": True, "einsatz": [{"datum": "2026-12-01"}]})
+    entries = [entry(u1), entry(u2)]
+    offen = publication.collect_blocked(entries, TODAY)
+    assert [(c["titel"], c["datum"], c["grund"]) for c in offen] == [("A", "2026-12-02", "Einheit nicht abgehakt")]
+    assert offen[0]["lerngruppe"] == "5a" and offen[0]["einheit"] == u1["path"]
+    assert publication.collect_blocked(entries, TODAY, klasse="klasse-06") == []
+
+
+def test_plugin_routen_liegen_unter_dem_api_praefix(tmp_path):
+    # Ohne url_prefix registriert der Blueprint die Pfade, die das Plugin selbst setzt —
+    # genau hier lag der 404 ("The requested URL was not found on the server.").
+    from material_ui.app import create_app
+    from material_ui.config import AppConfig
+
+    (tmp_path / "unterricht").mkdir()
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    try:
+        rules = {str(rule) for rule in app.url_map.iter_rules()}
+        for path in ("/api/plugins/online-material/preview", "/api/plugins/online-material/build",
+                     "/api/plugins/online-material/publish"):
+            assert path in rules
+        assert "/preview" not in rules and "/build" not in rules and "/publish" not in rules
+        assert app.test_client().get("/api/plugins/online-material/preview").status_code == 200
+    finally:
+        app.extensions["material_runtime"].close()
+
+
 def test_collect_candidates_filter_sortierung_klasse():
     u1 = unit(data={"titel": "A", "thema": "T", "fertig": True,
                     "einsatz": [{"datum": "2026-12-02", "lerngruppe": "5a"}, {"datum": "2026-12-04", "lerngruppe": "5a"}]})

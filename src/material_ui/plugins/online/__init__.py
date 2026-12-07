@@ -16,6 +16,10 @@ import subprocess
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+# Blueprints werden ohne url_prefix registriert; jedes Plugin trägt seinen Pfad selbst
+# (vgl. context.PluginContext.register_routes).
+API = "/api/plugins/online-material"
+
 
 def _normalize_klasse(value):
     """'05' oder 'klasse-05' -> 'klasse-05'; leer -> None (alle Klassen)."""
@@ -99,30 +103,39 @@ def register(ctx) -> None:
         manifest = publication.build_manifest(klasse or "alle", candidates, ends, sets, angebote, generated)
         for stunde, c in zip(manifest["stunden"], candidates):
             stunde["einheit_titel"] = c["titel"]
-        return today, candidates, manifest
+        return today, entries, candidates, manifest
 
     def _lizenz_gesperrt(candidates):
         return sorted({f"{c['einheit']}:{m['name']}" for c in candidates for m in c["materials"] if m.get("lizenz_gesperrt")})
 
-    @bp.get("/preview")
+    def _publish_ziel():
+        """Ist ein Übertragungsziel eingerichtet? Nur als Kennzeichen — Adresse und Schlüssel bleiben im Server."""
+        https = bool(os.environ.get("OM_PUBLISH_URL") and os.environ.get("OM_PUBLISH_KEY"))
+        rsync = bool(os.environ.get("OM_PUBLISH_TARGET"))
+        return {"https": https, "rsync": rsync, "bereit": https or rsync}
+
+    @bp.get(f"{API}/preview")
     def preview():
         klasse = _normalize_klasse(request.args.get("klasse", ""))
-        today, candidates, manifest = _payload(klasse)
+        today, entries, candidates, manifest = _payload(klasse)
         return {
             "klasse": klasse or "alle", "today": today, "schema": publication.SCHEMA,
             "count": len(candidates), "stunden": manifest["stunden"],
             "not_online": sorted({m["name"] for c in candidates for m in c["materials"] if not m["online"]}),
             "missing_pdf": sorted({m["name"] for c in candidates for m in c["materials"] if m["online"] and not m["pdf"]}),
             "lizenz_gesperrt": _lizenz_gesperrt(candidates),
+            # Vergangene Stunden ohne Häkchen: nennen, was als Nächstes zu tun ist.
+            "wartet": publication.collect_blocked(entries, today, klasse),
+            "ziel": _publish_ziel(),
         }
 
-    @bp.post("/build")
+    @bp.post(f"{API}/build")
     def build():
         payload = request.get_json(force=True)
         if not isinstance(payload, dict):
             raise InvalidInput("JSON-Body fehlt.")
         klasse = _normalize_klasse(payload.get("klasse"))
-        today, candidates, manifest = _payload(klasse)
+        today, entries, candidates, manifest = _payload(klasse)
         gesperrt = _lizenz_gesperrt(candidates)
         if gesperrt:
             raise InvalidInput(
@@ -133,7 +146,7 @@ def register(ctx) -> None:
         return {"target": target.relative_to(root).as_posix(), "stunden": len(manifest["stunden"]),
                 "pdfs": copied, "manifest": manifest}
 
-    @bp.post("/publish")
+    @bp.post(f"{API}/publish")
     def publish():
         payload = request.get_json(force=True)
         if not isinstance(payload, dict):
