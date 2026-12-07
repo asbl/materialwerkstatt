@@ -5,7 +5,7 @@ import os
 import threading
 import time
 
-from material_core.metadata import read_metadata_fast
+from material_core.metadata import read_metadata_fast, split_frontmatter
 
 HEAD_LIMIT = 16 * 1024
 
@@ -128,11 +128,14 @@ class SourceCatalog:
                 self.directories[path.parent] = fingerprint(path.parent)
 
     def _discard(self, path):
+        self._discard_text(path)
+        self.heads.pop(path, None)
+        self.metas.pop(path, None)
+
+    def _discard_text(self, path):
         previous = self.texts.pop(path, None)
         if previous is not None:
             self.bytes -= previous[2]
-        self.heads.pop(path, None)
-        self.metas.pop(path, None)
 
     def read_head(self, path, limit=HEAD_LIMIT):
         """Nur der Dateianfang (Frontmatter liegt vorn), fingerprint-geprueft gecached.
@@ -143,7 +146,10 @@ class SourceCatalog:
         veranlasst den Aufrufer zum vollstaendigen Lesen (Lesefehler bleiben so
         als Warning erhalten).
         """
-        path = self.config.safe_visible_path(str(path))
+        return self._read_head(self.config.safe_visible_path(str(path)), limit)
+
+    def _read_head(self, path, limit=HEAD_LIMIT):
+        """read_head für einen bereits geprüften Pfad."""
         with self.lock:
             stamp = fingerprint(path)
             cached = self.heads.get(path)
@@ -168,7 +174,7 @@ class SourceCatalog:
             if cached and cached[0] == stamp:
                 self.metas.move_to_end(path)
                 return cached[1]
-            text = self.read_text(path)
+            text = self._frontmatter_text(path, stamp)
             metadata = read_metadata_fast(text)
             if fingerprint(path) != stamp:
                 raise ValueError("Datei wurde während der Indexierung geändert.")
@@ -176,6 +182,30 @@ class SourceCatalog:
             while len(self.metas) > self.max_metas:
                 self.metas.popitem(last=False)
             return metadata
+
+    def _frontmatter_text(self, path, stamp):
+        """Text, der den vollständigen Frontmatter enthält, möglichst ohne Volltext.
+
+        Liegt der Volltext schon im Cache, wird er genutzt. Sonst reicht der Dateikopf,
+        wenn er den Frontmatter samt abschließender Zeile enthält und dekodierbar ist;
+        andernfalls (langer Kopf, Schnitt im Schlussstrich, Dekodierproblem) wie bisher
+        der Volltext, damit Lesefehler unverändert beim Aufrufer ankommen.
+        """
+        cached = self.texts.get(path)
+        if cached and cached[0] == stamp:
+            self.texts.move_to_end(path)
+            return cached[1]
+        head = self._read_head(path)
+        # Match Path.read_text()'s universal newlines when parsing frontmatter.
+        if '\ufffd' not in head:
+            head = head.replace('\r\n', '\n').replace('\r', '\n')
+            if not head.lstrip('\ufeff').startswith('---'):
+                return head
+            parts = split_frontmatter(head)
+            if parts is not None and (parts.body or stamp[2] <= HEAD_LIMIT):
+                # If the read ended on the delimiter, it could be a truncated line.
+                return head
+        return self.read_text(path)
 
     def read_text(self, path):
         path = self.config.safe_visible_path(str(path))
@@ -188,11 +218,11 @@ class SourceCatalog:
             text = path.read_text(encoding="utf-8")
             if fingerprint(path) != stamp:
                 raise ValueError("Datei wurde während der Indexierung geändert.")
-            self._discard(path)
+            self._discard_text(path)
             size = len(text.encode("utf-8"))
             if size <= self.max_bytes:
                 self.texts[path] = (stamp, text, size)
                 self.bytes += size
                 while self.bytes > self.max_bytes:
-                    self._discard(next(iter(self.texts)))
+                    self._discard_text(next(iter(self.texts)))
             return text

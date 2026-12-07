@@ -1,7 +1,12 @@
 import { assertCompatibility, resetCompatibility } from "./protocol.js";
 
+// Lesepfade, die nach einem Serverstart den kompletten Einheitenbestand aufbauen
+// (kalt deutlich über dem Standardlimit); wie /api/qmds mit großzügigem Zeitlimit.
+const SLOW_READS = new Set(["/api/units", "/api/units/folders"]);
+
 export async function api(url, options = {}) {
-  const { timeout = 15000, signal, responseType = 'json', ...requestOptions } = options;
+  const slowRead = SLOW_READS.has(url.split("?")[0]) && (options.method || "GET").toUpperCase() === "GET";
+  const { timeout = slowRead ? 120000 : 15000, signal, responseType = 'json', ...requestOptions } = options;
   const controller = new AbortController();
   const abort = () => controller.abort(signal.reason);
   if (signal?.aborted) abort();

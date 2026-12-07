@@ -470,8 +470,11 @@ def test_slash_menu_filters_and_fills_the_input_without_sending(browser_page):
     field.press("Enter")  # waehlt aus, sendet NICHT
     assert "propose_new_document" in field.input_value() and mock.messages == []
     assert page.locator("#chatSuggest").is_hidden()
+    page.clock.install()
+    field.blur()
     field.fill("/")
-    page.locator("#chatSuggest li").first.wait_for()
+    page.clock.run_for(150)
+    assert page.locator("#chatSuggest li").first.is_visible()
     field.press("ArrowDown")
     assert page.locator("#chatSuggest li.active").count() == 1
     field.press("Escape")

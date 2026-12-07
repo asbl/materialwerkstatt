@@ -1242,7 +1242,7 @@ export function createChatPanelController({
   function bindExtras() {
     el("chatInput")?.addEventListener("input", handleInput);
     el("chatEffort")?.addEventListener("change", handleEffortChange);
-    el("chatInput")?.addEventListener("blur", () => setTimeout(hideSuggestions, 120));
+    el("chatInput")?.addEventListener("blur", hideSuggestions);
     el("chatThread")?.addEventListener("change", (event) => switchThread(event.target.value));
     el("chatDelete")?.addEventListener("click", deleteChat);
     el("chatPromptsSave")?.addEventListener("click", savePrompts);

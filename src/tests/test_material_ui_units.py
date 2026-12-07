@@ -1499,6 +1499,375 @@ def test_linked_worksheet_can_be_planned_in_two_units_and_follows_renames(tmp_pa
         app.extensions['material_runtime'].close()
 
 
+def test_new_unit_reuses_existing_unit_and_original_pdf(tmp_path):
+    from datetime import datetime, timezone
+    import json
+    import pymupdf
+    from material_ui.app import create_app
+    from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
+
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    old_folder = tmp_path / 'unterricht/mathematik/klasse-05/division/alte-einheit'
+    sheet = old_folder / 'ab_teilen.qmd'
+    solution = old_folder / 'ab_teilen-loesung.qmd'
+    write_qmd(sheet, '---\ntitle: Teilen mit Rest\n---\n')
+    write_qmd(solution, '---\ntitle: Lösung zum Teilen\n---\n')
+    original = 'titel: Alte Einheit\nthema: Division\nkurzbeschreibung: Einstieg mit Plättchen.\ntags: [division]\neinsatz: [{datum: "2025-11-06"}]\n'
+    (old_folder / FILENAME).write_text(original)
+
+    pdf = tmp_path / 'wissen/arbeitsblatt/mathematik/klasse-06/arithmetik/uebungen.pdf'
+    pdf.parent.mkdir(parents=True)
+    with pymupdf.open() as document:
+        document.new_page().insert_text((24, 40), 'Dividieren mit Rest')
+        document.save(pdf)
+    pdf_path = pdf.relative_to(tmp_path).as_posix()
+    (tmp_path / 'wissen/_pdf-erschliessung.json').write_text(json.dumps({
+        'eintraege': {'original': {'pfad': pdf.relative_to(tmp_path / 'wissen').as_posix()}},
+    }))
+
+    app = create_app(config=AppConfig(tmp_path))
+    try:
+        with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_default_timeout(10000)
+            page.clock.set_fixed_time(datetime(2026, 12, 7, 12, tzinfo=timezone.utc))
+            page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+            page.goto(url, wait_until='networkidle')
+            page.locator('#viewButton-units').click()
+            page.locator('[data-show-undated]').check()
+            page.get_by_role('button', name='Klasse 5', exact=True).click()
+            open_unit_menu(page, '[data-add-menu]')
+            page.locator('[data-new-unit]').click()
+            form = page.locator('.unit-create-form')
+            form.locator('[name=thema]').select_option('Division')
+            form.get_by_label('Titel der Lerneinheit').fill('Dividieren')
+            form.get_by_label('Erstes Datum').fill('2026-12-07')
+            form.get_by_role('button', name='Vorhandenes übernehmen').click()
+            picker = page.get_by_role('dialog', name='Vorhandenes übernehmen')
+            picker.get_by_role('checkbox', name='Alte Einheit').check()
+            picker.get_by_role('checkbox', name='Teilen mit Rest').check()
+            assert 'zusammen 2 Dateien' in picker.locator('[data-selection-count]').inner_text()
+            picker.get_by_role('radio', name='Verlinken', exact=False).check()
+            picker.locator('[data-grade]').select_option('klasse-06')
+            picker.get_by_label('Suche').fill('Dividieren')
+            picker.get_by_role('checkbox', name='uebungen').check()
+            picker.get_by_role('button', name='Auswahl übernehmen').click()
+            form.get_by_role('button', name='Vorhandenes übernehmen').click()
+            picker.get_by_role('button', name='Auswahl leeren').click()
+            page.keyboard.press('Escape')
+            picker.wait_for(state='hidden')
+            page.reload(wait_until='networkidle')
+            assert form.locator('[data-reuse-summary]').inner_text() == '1 Einheit · 2 einzelne Materialien · verlinkt'
+            form.get_by_role('button', name='Lerneinheit anlegen').click()
+            card = page.locator('.unit-card').filter(has_text='Dividieren')
+            card.get_by_role('link', name='Arbeitsblatt: Teilen mit Rest').wait_for()
+            assert card.get_by_role('link', name='Original-PDF: uebungen').get_attribute('href').startswith('/api/pdf?path=')
+            browser.close()
+
+        client = app.test_client()
+        created = next(unit for unit in client.get('/api/units').json['units'] if unit['data']['titel'] == 'Dividieren')
+        data = created['data']
+        assert data['kurzbeschreibung'] == 'Einstieg mit Plättchen.'
+        assert data['tags'] == ['division']
+        assert data['einsatz'] == [{'datum': '2026-12-07'}]
+        assert [entry['sourcePath'] for entry in created['materialEntries']] == [
+            solution.relative_to(tmp_path).as_posix(), sheet.relative_to(tmp_path).as_posix(), pdf_path,
+        ]
+        assert (old_folder / FILENAME).read_text() == original
+        assert (tmp_path / created['path'] / FILENAME).is_file()
+    finally:
+        app.extensions['material_runtime'].close()
+
+
+def test_solutions_without_umlaut_are_not_exams(units):
+    service, folder = units
+    for name in ('klassenarbeit.qmd', 'klassenarbeit-losungen.qmd', 'losungen.qmd'):
+        (folder / name).write_text('---\nkind: Klausur\n---\n')
+    entries = {name: service.material_entry(folder, folder / name)
+               for name in ('klassenarbeit.qmd', 'klassenarbeit-losungen.qmd', 'losungen.qmd')}
+    assert entries['klassenarbeit.qmd']['exam']
+    for name in ('klassenarbeit-losungen.qmd', 'losungen.qmd'):
+        assert entries[name]['solution']
+        assert 'exam' not in entries[name]
+
+
+def test_new_unit_copies_materials_with_their_resources(tmp_path):
+    from material_ui.app import create_app
+
+    base = tmp_path / 'unterricht/mathematik/klasse-05'
+    scan = tmp_path / 'wissen/teilen.pdf'
+    scan.parent.mkdir(parents=True)
+    scan.write_bytes(b'%PDF-1.4')
+    sheets = {}
+    for name, picture in (('erste', b'<svg>1</svg>'), ('zweite', b'<svg>2</svg>')):
+        folder = base / 'division' / name
+        (folder / 'assets').mkdir(parents=True)
+        (folder / 'assets/bild.svg').write_bytes(picture)
+        sheet = folder / 'ab_teilen.qmd'
+        sheet.write_text('---\ntitle: Teilen\nformat:\n  pdf:\n    output-file: ab_teilen.pdf\n---\n'
+                         '![](assets/bild.svg)\n\\includepdf{../../../../../wissen/teilen.pdf}\n')
+        (folder / 'ab_teilen-loesung.qmd').write_text('---\ntitle: Lösung\n---\n![](assets/bild.svg)\n')
+        sheets[name] = sheet
+    before = {path: path.read_bytes() for path in base.rglob('*') if path.is_file()}
+
+    app = create_app(config=AppConfig(tmp_path))
+    try:
+        service = app.extensions['material_runtime'].services.units
+        created = service.create({
+            'fach': 'mathematik', 'klasse': '5', 'thema': 'Division', 'titel': 'Neu', 'quell_modus': 'kopieren',
+            'quell_materialien': [path.relative_to(tmp_path).as_posix() for path in
+                                  [*sorted(base.rglob('*.qmd')), scan]],
+        })
+    finally:
+        app.extensions['material_runtime'].close()
+
+    folder = tmp_path / created['path']
+    assert sorted(path.name for path in folder.glob('*.qmd')) == [
+        'ab_teilen-2-loesung.qmd', 'ab_teilen-2.qmd', 'ab_teilen-loesung.qmd', 'ab_teilen.qmd']
+    for name in ('ab_teilen', 'ab_teilen-2'):
+        text = (folder / f'{name}.qmd').read_text()
+        assert f'output-file: {name}.pdf' in text
+        link = text.split('includepdf{')[1].split('}')[0]
+        assert (folder / link).resolve() == scan
+        picture = text.split('![](')[1].split(')')[0]
+        assert (folder / picture).is_file()
+    assert {path.read_bytes() for path in folder.rglob('*.svg')} == {b'<svg>1</svg>', b'<svg>2</svg>'}
+    assert created['data']['verlinkte_materialien'] == ['../../../../../wissen/teilen.pdf']
+    assert len(created['materialEntries']) == 5
+    assert {path: path.read_bytes() for path in before} == before
+
+
+@pytest.mark.parametrize('selection', [
+    {'quell_modus': 'verschieben'},
+    {'quell_einheiten': ['unterricht/mathematik/klasse-05/fehlend']},
+    {'quell_materialien': ['wissen/fehlend.pdf']},
+    {'quell_materialien': ['../fremd.pdf']},
+])
+def test_create_unit_with_missing_or_unsafe_source_leaves_no_folder(units, selection):
+    service, _ = units
+    payload = {'fach': 'mathematik', 'klasse': '5', 'thema': 'Division', 'titel': 'Dividieren'}
+    with pytest.raises(InvalidInput):
+        service.create({**payload, **selection})
+    assert not (service.config.root / 'unterricht/mathematik/klasse-05/division').exists()
+
+
+def test_exam_archive_ranks_topics_and_opens_older_exams(tmp_path):
+    from material_ui.app import create_app
+    from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
+
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    prefix = 'unterricht/mathematik'
+    matching = f'{prefix}/klasse-05/leistungsnachweise/arbeit-a.qmd'
+    for path, title, tags in [
+        (matching, 'Arbeit A', 'tags: [Division, Klausur]\n'),
+        (matching.replace('.qmd', '-loesung.qmd'), 'Lösung Arbeit A', ''),
+        (matching.replace('.qmd', '-entwurf.qmd'), 'Entwurf Arbeit A', ''),
+        (f'{prefix}/klasse-05/geometrie/klassenarbeit.qmd', 'Geometriearbeit', ''),
+        (f'{prefix}/klasse-05/geometrie/training-fuer-klassenarbeit.qmd', 'Training', ''),
+        (f'{prefix}/klasse-06/brueche/klassenarbeit.qmd', 'Bruchrechnen', ''),
+        ('unterricht/informatik/klasse-12/algorithmen/klausur.qmd', 'Algorithmenklausur', ''),
+    ]:
+        write_qmd(tmp_path / path, f'---\ntitle: {title}\n{tags}---\n\nAufgabe\n')
+    current = f'{prefix}/klasse-05/division/neue-klausur'
+    (tmp_path / current).mkdir(parents=True)
+    (tmp_path / current / FILENAME).write_text(
+        'titel: Neue Klassenarbeit\ntyp: klausur\nthema: Division\nkurzbeschreibung: ""\n')
+    app = create_app(config=AppConfig(tmp_path))
+    try:
+        with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_default_timeout(10000)
+            page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+            page.goto(url, wait_until='networkidle')
+            page.locator('#viewButton-units').click()
+            page.locator('[data-show-undated]').check()
+            page.get_by_role('button', name='Klasse 5', exact=True).click()
+            # Ein Ordner mit Arbeit und anderem Material wird nicht als Klausur markiert.
+            assert page.locator(f'[data-unit-path="{prefix}/klasse-05/geometrie"] .unit-type').count() == 0
+            assert page.locator(f'[data-unit-path="{prefix}/klasse-05/leistungsnachweise"] .unit-type').count() == 1
+            card = page.locator(f'[data-unit-path="{current}"]')
+            expand_unit(card)
+            archive = card.locator('.unit-exam-archive')
+            assert archive.locator('a[data-exam-document]').first.inner_text() == 'Arbeit A'
+            assert archive.get_by_role('link', name='Lösung zu Arbeit A').is_visible()
+            show_all = archive.get_by_role('button', name='Alle alten Klausuren (4)')
+            assert show_all.is_visible()
+            page.evaluate("document.documentElement.dataset.theme = 'dark'")
+            show_all.click()
+            dialog = page.get_by_role('dialog', name='Alte Klausuren')
+            search = dialog.get_by_role('searchbox', name='Klausuren durchsuchen')
+            assert search.evaluate('input => document.activeElement === input')
+            assert dialog.evaluate('dialog => getComputedStyle(dialog).backgroundColor') == search.evaluate(
+                'input => getComputedStyle(input).backgroundColor')
+            assert dialog.get_by_role('status').inner_text() == '4 Klausuren'
+            desktop_size = page.viewport_size
+            page.set_viewport_size({'width': 360, 'height': 400})
+            assert dialog.evaluate('dialog => dialog.scrollWidth === dialog.clientWidth')
+            results = dialog.locator('[data-exam-results]')
+            search_y = search.bounding_box()['y']
+            assert results.evaluate('results => { results.scrollTop = results.scrollHeight; return results.scrollTop; }') > 0
+            assert search.bounding_box()['y'] == search_y
+            page.keyboard.press('Escape')
+            assert not dialog.is_visible()
+            page.set_viewport_size(desktop_size)
+            show_all.click()
+            dialog.get_by_label('Fach').select_option('mathematik')
+            dialog.get_by_label('Klasse').select_option('5')
+            assert dialog.get_by_role('status').inner_text() == '2 von 4 Klausuren'
+            search.fill('Algorithmen')
+            assert dialog.get_by_text('Keine passenden Klausuren.').is_visible()
+            dialog.get_by_role('button', name='Suche und Filter zurücksetzen').click()
+            assert dialog.get_by_role('status').inner_text() == '4 Klausuren'
+            dialog.get_by_role('button', name='Schließen').click()
+            assert not dialog.is_visible()
+            assert show_all.evaluate('button => document.activeElement === button')
+            show_all.click()
+            search.fill('Algorithmen')
+            assert dialog.get_by_role('link').all_text_contents() == ['Algorithmenklausur']
+            dialog.get_by_role('link', name='Algorithmenklausur').click()
+            page.wait_for_url('**/*klausur.qmd')
+            assert not dialog.is_visible()
+
+            page.get_by_role('button', name='Klasse 5', exact=True).click()
+            open_unit_menu(page, '[data-add-menu]')
+            page.locator('[data-new-unit]').click()
+            form = page.locator('.unit-create-form')
+            form.locator('[name=typ]').select_option('klausur')
+            form.locator('[name=thema]').select_option('Division')
+            assert form.locator('.unit-exam-archive a[data-exam-document]').first.inner_text() == 'Arbeit A'
+            form.locator('[name=thema]').select_option('geometrie')
+            assert form.locator('.unit-exam-archive a[data-exam-document]').first.inner_text() == 'Geometriearbeit'
+            browser.close()
+    finally:
+        app.extensions['material_runtime'].close()
+
+
+def test_exam_archive_classification_sorting_and_workspace_state(tmp_path):
+    from datetime import datetime, timezone
+    import pymupdf
+    from material_ui.app import create_app
+    from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
+
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    prefix = 'unterricht/mathematik/klasse-05'
+    lessons = f'{prefix}/terme/klassenarbeiten'
+    current = f'{prefix}/terme/aktuell'
+
+    def summary(folder, title, *, kind='unterrichtsstunde', dates='[]'):
+        path = tmp_path / folder / FILENAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'titel: {title}\ntyp: {kind}\nthema: Terme\nkurzbeschreibung: ""\neinsatz: {dates}\n')
+
+    summary(current, 'Aktuelle Arbeit', kind='klausur')
+    summary(lessons, 'Arbeiten zu Termen', dates='[{datum: "2025-11-06"}, {datum: "2026-03-10", status: geplant}]')
+    summary(f'{prefix}/spater', 'Planung', dates='[{datum: "2028-04-04", status: geplant}]')
+    summary(f'{prefix}/spaeter-alt', 'Unvollständige Planung', dates='[{datum: "2024-06-01", status: geplant}]')
+    summary(f'{prefix}/direkt', 'Expliziter Typ', dates='[{datum: "2022-10-04", status: verwendet}]')
+    summary(f'{prefix}/papier', 'Archivierte Arbeit', kind='klausur')
+    for folder, filename, title, kind in [
+        (lessons, '00_grundbegriffe.qmd', '00 Grundbegriffe', ''),
+        (lessons, '2425-1-arbeit.qmd', 'Variante 2425', ''),
+        (lessons, 'klassenarbeit-terme.qmd', 'Arbeit mit Rest', ''),
+        (lessons, 'klassenarbeit-terme-loesung.qmd', 'Lösung zur Arbeit mit Rest', ''),
+        (lessons, 'arbeitsblatt-klausur.qmd', 'Hinweise zur Klausur', 'kind: Arbeitsblatt\n'),
+        (f'{prefix}/spater', 'klausur.qmd', 'Geplante Klausur', ''),
+        (f'{prefix}/spaeter-alt', 'klausur.qmd', 'Offene Planung', ''),
+        (f'{prefix}/direkt', 'arbeit.qmd', 'Terme', 'kind: Klausur\n'),
+    ]:
+        write_qmd(tmp_path / folder / filename, f'---\ntitle: {title}\n{kind}---\n\nAufgabe\n')
+    for index in range(16):
+        write_qmd(tmp_path / lessons / f'klassenarbeit-{index}.qmd', f'---\ntitle: Variante {index}\n---\n\nAufgabe\n')
+
+    with pymupdf.open() as document:
+        document.new_page()
+        pdf_content = document.tobytes()
+    (tmp_path / lessons / 'klassenarbeit-terme.pdf').write_bytes(pdf_content)
+    (tmp_path / prefix / 'papier' / 'scan.pdf').write_bytes(pdf_content)
+
+    app = create_app(config=AppConfig(tmp_path))
+    try:
+        client = app.test_client()
+        client.get('/api/units')
+        scan = tmp_path / lessons / 'archiv-klausur.pdf'
+        scan.write_bytes(pdf_content)
+        overview = {unit['path']: unit for unit in client.get('/api/units').json['units']}
+        assert [entry['path'] for entry in overview[lessons]['examPdfs']] == ['archiv-klausur.pdf']
+        assert [entry['path'] for entry in overview[f'{prefix}/papier']['examPdfs']] == ['scan.pdf']
+        assert all(entry['path'].startswith(('klassenarbeit-', '2425-'))
+                   for entry in overview[lessons]['materialEntries'] if entry.get('exam'))
+
+        with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={'width': 1280, 'height': 650})
+            page.set_default_timeout(10000)
+            page.clock.set_fixed_time(datetime(2026, 12, 7, 12, tzinfo=timezone.utc))
+            page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+            page.goto(url, wait_until='networkidle')
+            page.locator('#viewButton-units').click()
+            page.locator('[data-show-undated]').check()
+            page.get_by_role('button', name='Klasse 5', exact=True).click()
+            card = page.locator(f'[data-unit-path="{current}"]')
+            assert card.locator('[data-exam-all]').count() == 0
+            expand_unit(card)
+            show_all = card.get_by_role('button', name='Alle alten Klausuren', exact=False)
+            show_all.click()
+            dialog = page.get_by_role('dialog', name='Alte Klausuren')
+            search = dialog.get_by_role('searchbox')
+            titles = dialog.locator('.unit-exam-title')
+            assert {'00 Grundbegriffe', 'Hinweise zur Klausur', 'Geplante Klausur', 'Offene Planung'}.isdisjoint(
+                titles.all_text_contents())
+            assert 'Variante 2425' in titles.all_text_contents()
+            pdf_link = dialog.get_by_role('link', name='archiv klausur')
+            assert pdf_link.get_attribute('target') == '_blank'
+            assert page.request.get(url + pdf_link.get_attribute('href')).headers['content-type'] == 'application/pdf'
+            # The named PDF inherits the unit's past date. The scan in its own undated unit stays findable.
+            assert pdf_link.locator('..').get_by_text('06.11.2025', exact=False).count() == 1
+            assert dialog.get_by_role('link', name='scan', exact=True).locator('..').get_by_text('Ohne Datum', exact=False).count() == 1
+
+            search.fill('Terme')
+            assert titles.first.inner_text() == 'Terme'
+            sort = dialog.get_by_label('Sortierung')
+            sort.select_option('recent')
+            assert titles.first.inner_text() == 'Arbeit mit Rest'
+            assert titles.first.locator('..').get_by_text('06.11.2025', exact=False).count() == 1
+            dialog.get_by_label('Fach').select_option('mathematik')
+            dialog.get_by_label('Klasse').select_option('5')
+            results = dialog.locator('[data-exam-results]')
+            before = results.evaluate('node => { node.scrollTop = 90; return node.scrollTop; }')
+            assert before > 0
+            dialog.get_by_role('button', name='Schließen').click()
+            show_all.click()
+            assert search.input_value() == 'Terme'
+            assert sort.input_value() == 'recent'
+            assert results.evaluate('node => node.scrollTop') == before
+            dialog.get_by_role('link', name='Lösung zu Arbeit mit Rest').click()
+            page.wait_for_url('**/*klassenarbeit-terme-loesung.qmd')
+            expand_unit(card)
+            show_all.click()
+            assert search.input_value() == 'Terme'
+            assert dialog.get_by_label('Fach').input_value() == 'mathematik'
+            assert dialog.get_by_label('Klasse').input_value() == '5'
+            dialog.get_by_role('button', name='Schließen').click()
+
+            page.get_by_role('button', name='Alte Klausuren', exact=True).click()
+            assert search.input_value() == ''
+            assert sort.input_value() == 'auto'
+            assert titles.first.inner_text() == 'Arbeit mit Rest'
+            dialog.get_by_role('button', name='Schließen').click()
+            page.reload(wait_until='networkidle')
+            expand_unit(card)
+            show_all.click()
+            assert search.input_value() == 'Terme'
+            browser.close()
+    finally:
+        app.extensions['material_runtime'].close()
+
+
 def test_move_material_refuses_collision(unit_app):
     app, service, parent = unit_app
     source = parent / '01_einstieg/ab.qmd'
@@ -2536,3 +2905,131 @@ def test_load_errors_are_alert_and_stay_visible(unit_app):
         # Statusmeldungen bleiben beim Scrollen im Sichtbereich.
         assert page.locator('[data-status]').evaluate('el => getComputedStyle(el).position') == 'sticky'
         browser.close()
+
+
+def test_overview_cache_follows_file_state_instead_of_ttl(tmp_path):
+    """Kein Neuaufbau nach fester TTL, aber sofort bei externer Frontmatter-Aenderung."""
+    import os
+    folder = tmp_path / 'unterricht/mathematik/klasse-05/arithmetik/multiplikation'
+    folder.mkdir(parents=True)
+    source = folder / 'ab_bibi.qmd'
+    source.write_text('---\ntitle: Alt\n---\n', encoding='utf-8')
+    docs = SimpleNamespace(repository=SimpleNamespace(lock=threading.RLock()), qmd_sources=lambda: [source])
+    service = UnitService(AppConfig(tmp_path, qmd_cache_ttl=0.0), docs)
+
+    first = service.overview()
+    assert service.overview() is first  # TTL 0 erzwingt keinen Neuaufbau mehr
+    source.write_text('---\ntitle: Neu\n---\n', encoding='utf-8')
+    info = source.stat()
+    os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+    second = service.overview()
+    assert second is not first
+    assert second['units'][0]['materialEntries'][0]['title'] == 'Neu'
+
+
+def test_overview_sees_new_linked_material(tmp_path):
+    folder = tmp_path / 'unterricht/mathematik/klasse-05/arithmetik/multiplikation'
+    other = tmp_path / 'unterricht/mathematik/klasse-05/arithmetik/division'
+    folder.mkdir(parents=True)
+    other.mkdir(parents=True)
+    docs = SimpleNamespace(repository=SimpleNamespace(lock=threading.RLock()), qmd_sources=lambda: [])
+    service = UnitService(AppConfig(tmp_path), docs)
+    (folder / FILENAME).write_text('titel: M\nthema: A\nkurzbeschreibung: ""\n'
+                                   'verlinkte_materialien: [../division/ab.qmd]\n', encoding='utf-8')
+    entry = service.overview()['units'][0]['materialEntries'][0]
+    assert entry.get('missing') is True
+    (other / 'ab.qmd').write_text('---\ntitle: Teilen\n---\n', encoding='utf-8')
+    entry = service.overview()['units'][0]['materialEntries'][0]
+    assert entry['title'] == 'Teilen' and not entry.get('missing')
+
+
+def test_overview_build_during_invalidation_is_not_cached(units):
+    service, _folder = units
+    build = service._build_overview
+
+    def invalidating_build(*args, **kwargs):
+        result = build(*args, **kwargs)
+        service.invalidate_overview_cache()  # z. B. paralleles Speichern einer Einheit
+        return result
+
+    service._build_overview = invalidating_build
+    service.overview()
+    assert service._overview is None
+
+
+def test_ttl_cache_counts_from_end_of_slow_build(monkeypatch):
+    from material_ui import caching
+
+    now = 100.0
+    monkeypatch.setattr(caching.time, 'monotonic', lambda: now)
+    cache = caching.TTLCache(15)
+
+    def slow():
+        nonlocal now
+        now += 20
+        return 'first'
+
+    assert cache.get(slow) == 'first'
+    assert cache.get(lambda: 'second') == 'first'
+    now += 16
+    assert cache.get(lambda: 'second') == 'second'
+
+
+def test_overview_detects_link_created_during_build(units, monkeypatch):
+    service, folder = units
+    target = folder.parent / 'teilen.qmd'
+    (folder / FILENAME).write_text(
+        'titel: M\nthema: A\nkurzbeschreibung: ""\nverlinkte_materialien: [../teilen.qmd]\n',
+        encoding='utf-8',
+    )
+    build = service._build_overview
+
+    def change_link(*args):
+        result = build(*args)
+        target.write_text('---\ntitle: Teilen\n---\n', encoding='utf-8')
+        monkeypatch.setattr(service, '_build_overview', build)
+        return result
+
+    monkeypatch.setattr(service, '_build_overview', change_link)
+    first, = [entry for entry in service.overview()['units'][0]['materialEntries'] if entry.get('sourcePath')]
+    assert first['missing']
+    second, = [entry for entry in service.overview()['units'][0]['materialEntries'] if entry.get('sourcePath')]
+    assert second['title'] == 'Teilen'
+    assert not second.get('missing')
+
+
+def test_catalog_metadata_reads_only_the_file_head(tmp_path):
+    from material_ui.catalog import SourceCatalog, HEAD_LIMIT
+    catalog = SourceCatalog(AppConfig(tmp_path))
+    short = tmp_path / 'kurz.qmd'
+    short.write_text('---\ntitle: Kopf\n---\n' + 'x' * (4 * HEAD_LIMIT), encoding='utf-8')
+    assert catalog.metadata(short)['title'] == 'Kopf'
+    assert short not in catalog.texts
+    # Frontmatter laenger als der Kopf: weiterhin vollstaendig gelesen.
+    long = tmp_path / 'lang.qmd'
+    long.write_text('---\nnotes: "' + 'y' * HEAD_LIMIT + '"\ntitle: Lang\n---\nText\n', encoding='utf-8')
+    assert catalog.metadata(long)['title'] == 'Lang'
+    # Kopfgrenze direkt hinter "---" einer Zeile "---x: 1": kein Schlussstrich.
+    cut = tmp_path / 'schnitt.qmd'
+    prefix = '---\ntitle: Schnitt\nnotes: "'
+    filler = 'z' * (HEAD_LIMIT - len(prefix) - len('"\n---'))
+    cut.write_text(prefix + filler + '"\n---x: 1\nmore: 1\n---\nText\n', encoding='utf-8')
+    assert catalog.metadata(cut).get('more') == 1
+    # Ungueltiges UTF-8 im Kopf: Lesefehler kommt wie bisher beim Aufrufer an.
+    broken = tmp_path / 'kaputt.qmd'
+    broken.write_bytes(b'---\ntitle: \xff\n---\n')
+    with pytest.raises(UnicodeError):
+        catalog.metadata(broken)
+
+    legacy = tmp_path / 'legacy.qmd'
+    legacy.write_bytes(b'---\rtitle: Alter Zeilenumbruch\r---\r' + b'x' * HEAD_LIMIT)
+    assert catalog.metadata(legacy)['title'] == 'Alter Zeilenumbruch'
+    assert legacy not in catalog.texts
+
+
+def test_overview_reports_invalid_manifest_encoding(units):
+    service, folder = units
+    (folder / FILENAME).write_bytes(b'titel: \xff')
+    result = service.overview()
+    assert result['units'] == []
+    assert 'einheit.yaml' in result['errors'][0]

@@ -1216,6 +1216,12 @@ vorgewärmt (`warm_index` in `app.py`); das erste `GET /api/qmds` nach einem
 Neustart teilt sich diesen Aufbau über den TTLCache-Lock. Der Browser lädt den
 Index daher einmalig mit bis zu 120 Sekunden Zeitlimit und einem Wiederholungsversuch,
 damit ein kalter Aufbau nach dem Neustart nicht am Standard-Timeout scheitert.
+Danach baut derselbe Hintergrund-Thread die Einheitenübersicht auf. Die
+Lesezugriffe auf `/api/units` und `/api/units/folders` haben im Browser ebenfalls
+120 Sekunden Zeit. Der Server verwendet die Übersicht bis zu fünf Minuten erneut,
+solange Manifeste, Klausur-PDFs, die Quellenliste und die Dateistände der Quellen
+und referenzierten Materialien gleich bleiben. Der Katalog liest für Frontmatter
+in der Regel nur den Dateikopf und lädt bei Bedarf den Volltext.
 
 Rendern verwendet eine atomar angelegte Quellkopie mit zufälligem Namen im
 gleichen Ordner. So bleiben Ressourcenpfade und Projekteinstellungen erhalten,

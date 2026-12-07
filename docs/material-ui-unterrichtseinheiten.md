@@ -223,6 +223,37 @@ werden nicht überschrieben. Neu angelegte Einheiten ohne Termin bleiben bis zum
 Neuladen sichtbar, damit direkt Materialien ergänzt werden können. Danach sind sie
 wie andere undatierte Einheiten über die Bearbeitungsoption erreichbar.
 
+Über **Vorhandenes übernehmen…** kannst du beim Anlegen frühere Lerneinheiten,
+einzelne Unterrichtsmaterialien und erschlossene Original-PDFs auswählen. Die Suche
+startet in Fach und Klasse der neuen Einheit. **Alle Fächer** und **Alle Klassen**
+erweitern sie. Nach **Auswahl übernehmen** bleibt die Auswahl im Entwurf und
+wird mit **Lerneinheit anlegen** gespeichert.
+
+Bei ausgewählten Einheiten werden ihre Beschreibung, Tags und verfügbaren Materialien
+übernommen. Die neue Einheit führt eigene Einsatzdaten. Das Popup zeigt, wie viele
+Dateien die Auswahl umfasst.
+
+Voreingestellt ist **Als Kopie**: Arbeitsblätter, Lösungen und Notizen landen samt ihrer
+Bilder im Ordner der neuen Einheit und lassen sich ändern, ohne das Original zu
+berühren. Gleichnamige Dateien erhalten eine Nummer. Mit **Verlinken** bleiben die
+Dateien am Originalpfad; Änderungen sind dann überall sichtbar. Original-PDFs aus der
+Wissensbasis werden immer verlinkt.
+
+Bei einer **Klausur** erscheinen schon beim Anlegen und später auf der
+aufgeklappten Karte bis zu drei frühere Klausuren. Thematisch passende Arbeiten
+stehen zuerst. **Alle alten Klausuren** öffnet die Liste für diese Einheit.
+Über **Alte Klausuren** in der Leiste der Unterrichtseinheiten lässt sich das
+Archiv auch direkt öffnen. Die Suche gewichtet Titel und Thema. Die Liste
+lässt sich nach Fach und Klasse filtern und nach dem letzten Einsatz sortieren.
+Beim erneuten Öffnen werden Suche, Filter, Sortierung und Scrollposition pro
+Einheit wiederhergestellt.
+
+Arbeiten ohne erfassten Einsatz bleiben mit dem Zusatz **Ohne Datum** sichtbar.
+Rein geplante Arbeiten erscheinen in der Terminplanung. Vorhandene Lösungen
+sind direkt verlinkt. Das Archiv zeigt auch Original-PDFs mit einer
+Klausurbezeichnung im Dateinamen oder ein einzelnes PDF in einer als Klausur
+gekennzeichneten Einheit ohne andere Klausurdatei.
+
 **Neues AB** innerhalb einer Einheit öffnet den vorhandenen Materialdialog mit
 vorbelegtem Typ Arbeitsblatt, Fach, Klasse, Thema und festem Zielordner. Titel,
 Vorlage und Mini-Format können dort gewählt werden. Die Datei wird direkt im

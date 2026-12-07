@@ -7,6 +7,7 @@ export { mergeUnitData, unitMatchesTags } from "./unit-data.js";
 import { createUnitEditor } from "./unit-editor.js";
 import { createUnitDates } from './unit-dates.js';
 import { createUnitNewForm } from './unit-new-form.js';
+import { collectExams, openExamArchive, renderExamArchive } from './unit-exam-archive.js';
 import { createUnitThemeDelete } from './unit-theme-delete.js';
 import { createUnitAttachForm } from './unit-attach-form.js';
 import { createUnitCompletion, hasDoneToggle } from './unit-completion.js';
@@ -64,6 +65,25 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
   let draftKey = '';
   const justCreated = new Set();
   let newUnitDraft = null;
+  let examArchiveUnits, examArchive;
+  const examArchiveStates = new Map();
+  function getExamArchive() {
+    if (examArchiveUnits !== units) {
+      examArchive = collectExams(units);
+      examArchiveUnits = units;
+    }
+    return examArchive;
+  }
+  const examNavigation = {
+    openDocument: selectDocument,
+    openUnit: path => document.dispatchEvent(new CustomEvent('material-ui:open-unit', { detail: path })),
+    typeIcon,
+    getState: key => examArchiveStates.get(key),
+    saveState: (key, state) => {
+      examArchiveStates.set(key, state);
+      persistWorkspace();
+    },
+  };
   let attachDraft = null;
   let pendingPlanning = null;
   let workspaceKey = '', active = false, skipCapture = true, scrollTimer;
@@ -75,7 +95,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     try {
       sessionStorage.setItem(workspaceKey, JSON.stringify({ schoolClass, schoolTerm, schoolYear, showUndated, tagFilter, completionFilter, subjectFilter, groupFilter, onlyUndated, searchFilter,
         newUnitDraft, attachDraft, selectedUnitPath, lastDocumentPath, pendingRevealPath, expanded: [...expanded], scrollPositions: [...scrollPositions],
-        quickDates: [...quickDates] }));
+        quickDates: [...quickDates], examArchiveStates: [...examArchiveStates] }));
     } catch { /* In-memory drafts still survive view changes if storage is unavailable. */ }
   }
   const filterState = () => ({ schoolYear, tagFilter, completionFilter, subjectFilter, groupFilter, onlyUndated, searchFilter });
@@ -313,7 +333,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     });
     section.addEventListener('click', async event => {
       const anchor = event.target.closest('a.unit-material-link');
-      if (!anchor) return;
+      if (!anchor || anchor.hasAttribute('data-original-pdf')) return;
       if (suppressMaterialClick) { event.preventDefault(); return; }
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -426,6 +446,12 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       if (entry.sourcePath) anchor.dataset.linkedMaterial = '';
       anchor.draggable = false;
       anchor.href = `?path=${encodeURIComponent(path)}`;
+      if (entry.kind === 'Original-PDF') {
+        anchor.dataset.originalPdf = '';
+        anchor.href = `/api/pdf?path=${encodeURIComponent(path)}`;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener';
+      }
       anchor.className = pairedKind ? `unit-material-link unit-${pairedKind}-link` : 'unit-material-link';
       anchor.title = `${fullType}: ${label}\n${entry.path}`;
       anchor.setAttribute('aria-label', `${fullType}: ${label}`);
@@ -461,6 +487,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       button.type = 'button';
       button.className = 'unit-edit';
       button.textContent = 'Verknüpfung entfernen';
+      button.setAttribute('aria-label', `Verknüpfung entfernen · ${entry.title}`);
       button.onclick = async () => {
         const status = section.querySelector('[data-status]');
         if (saving.has(unit.path) || drafts.has(unit.path) || quickDates.has(unit.path)) {
@@ -541,8 +568,18 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       // Lösung, Notizen und „+ Notiz“ bilden eine zweite, ruhige Zeile unter dem Material.
       const extras = document.createElement('div');
       extras.className = 'unit-material-extras';
-      for (const solution of solutions) extras.append(link(solution, 'solution'));
-      for (const note of notes) extras.append(link(note, 'note'));
+      for (const [items, kind] of [[solutions, 'solution'], [notes, 'note']]) {
+        for (const item of items) {
+          if (item.missing) {
+            const label = document.createElement('span');
+            label.textContent = `Material fehlt · ${item.title}`;
+            extras.append(label);
+          } else {
+            extras.append(link(item, kind));
+          }
+          if (item.sourcePath) extras.append(unlinkButton(item));
+        }
+      }
       if (hasDoneToggle(entry) && entry.worksheet && !notes.length && openWorksheetNote) extras.append(noteButton(entry));
       if (extras.childElementCount) row.append(extras);
       list.append(row);
@@ -745,6 +782,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
             <button type="button" class="unit-edit" data-refresh>${typeIcon('refresh')} Aktualisieren</button>
           </div>
         </details>
+        <button type="button" class="unit-exam-trigger" data-open-exam-archive aria-haspopup="dialog">Alte Klausuren</button>
         <label class="unit-toggle"><input type="checkbox" data-show-undated ${showUndated ? 'checked' : ''}> Undatierte Einheiten bearbeiten</label>
       </div>
       <div class="unit-filter-chips" data-filter-chips></div>
@@ -759,9 +797,17 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     // Kalender geantwortet hat. Bis dahin ist nur der Bereich „beschäftigt“.
     container.setAttribute('aria-busy', 'true');
     renderFilterChips(section.querySelector('[data-filter-chips]'), visibleUnits.length);
+    const exams = getExamArchive();
+    // Eine Themeneinheit mit einzelnen Arbeiten darin ist selbst keine Klausur.
+    const isExamFolder = unit => {
+      const sheets = (unit.materialEntries || []).filter(entry => !entry.sourcePath && !entry.missing
+        && entry.path.endsWith('.qmd') && !entry.solution && !/[-_]entwurf\.qmd$/i.test(entry.path));
+      return sheets.length > 0 && sheets.every(entry => entry.exam);
+    };
     function unitCard(unit, sortDate) {
       const card = document.createElement('details');
-      card.className = `unit-card${unit.data.typ === 'klausur' ? ' unit-exam' : ''}`;
+      const isExam = unit.data.typ === 'klausur' || isExamFolder(unit);
+      card.className = `unit-card${isExam ? ' unit-exam' : ''}`;
       card.dataset.sortDate = sortDate;
       card.dataset.unitPath = unit.path;
       // Share a native accordion group across units, including programmatic opens.
@@ -771,13 +817,25 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       const showDescription = description && !/^Materialien:/i.test(description) && description !== unit.data.titel;
       const tags = unit.data.tags || [];
       const fach = multipleSubjects && unit.fach ? `<small class="unit-fach">${esc(unit.fach)}</small>` : '';
-      card.innerHTML = `<summary><span class="unit-drag-handle" aria-hidden="true" title="Auf eine freie Stunde ziehen"></span><span class="unit-when">${dateSummary(unit)}</span><span class="unit-head"><span class="unit-title">${esc(unit.data.titel)}</span>${unit.data.typ === 'klausur' ? '<small class="unit-type">Klausur</small>' : ''}${fach}${undatedLabel(unit)}<small class="unit-completion ${unit.data.fertig ? 'is-done' : ''}">${unit.data.fertig ? 'Fertig' : 'In Bearbeitung'}</small></span><span class="unit-badges">${topicBadges(unit)}</span></summary>
+      card.innerHTML = `<summary><span class="unit-drag-handle" aria-hidden="true" title="Auf eine freie Stunde ziehen"></span><span class="unit-when">${dateSummary(unit)}</span><span class="unit-head"><span class="unit-title">${esc(unit.data.titel)}</span>${isExam ? '<small class="unit-type">Klausur</small>' : ''}${fach}${undatedLabel(unit)}<small class="unit-completion ${unit.data.fertig ? 'is-done' : ''}">${unit.data.fertig ? 'Fertig' : 'In Bearbeitung'}</small></span><span class="unit-badges">${topicBadges(unit)}</span></summary>
             <p class="unit-tags"${tags.length ? ' aria-label="Tags"' : ''} data-tags-row>${tags.map(tag => `<span class="tag-chip">${esc(tag)}</span>`).join(' ')}<button type="button" class="icon-button unit-inline-edit" data-edit-tags aria-label="${tags.length ? 'Tags bearbeiten' : 'Tags hinzufügen'}" title="${tags.length ? 'Tags bearbeiten' : 'Tags hinzufügen'}">${typeIcon('rename')}</button></p>
             <div data-quick-date-form></div><ul class="unit-materials" data-materials aria-label="Materialien"></ul>
             ${showDescription ? `<details class="unit-notes"><summary>Notizen<button type="button" class="icon-button unit-inline-edit" data-edit-notes aria-label="Notizen bearbeiten" title="Notizen bearbeiten">${typeIcon('rename')}</button></summary><p data-notes-text>${esc(description)}</p></details>` : ''}
             <div class="unit-actions"><button type="button" class="unit-edit" data-quick-date aria-label="Termine anzeigen und bearbeiten" title="Vorhandene Termine anzeigen und bearbeiten">${typeIcon('history')} Termine</button><button type="button" class="unit-edit" data-new-worksheet title="Neues Arbeitsblatt anlegen">${typeIcon('plus')} AB</button><button type="button" class="unit-edit" data-new-note title="Neue Notiz zur Einheit anlegen">${typeIcon('plus')} Notiz</button><button type="button" class="unit-edit" data-edit aria-label="Einheit bearbeiten">${typeIcon('settings')}<span>Bearbeiten</span></button></div><div data-editor></div>`;
       card.querySelector(':scope > summary').addEventListener('click', () => selectUnit(unit.path));
       renderMaterials(unit, card.querySelector('[data-materials]'));
+      if (isExam) {
+        const archive = document.createElement('section');
+        archive.className = 'unit-exam-archive';
+        card.querySelector('[data-materials]').after(archive);
+        const renderArchive = () => {
+          if (!card.open) return;
+          renderExamArchive(archive, exams, { ...unit, thema: unit.data.thema }, examNavigation);
+          card.removeEventListener('toggle', renderArchive);
+        };
+        if (card.open) renderArchive();
+        else card.addEventListener('toggle', renderArchive);
+      }
       renderLernstand(unit, card);
       if (!unit.data.lernstand) renderUnitActions(unit, card.querySelector('.unit-actions'));
       card.querySelector('[data-new-note]').addEventListener('click', () => createNote(unit));
@@ -861,6 +919,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     section.querySelectorAll('[data-class]').forEach(button => { button.onclick = () => { schoolClass = button.dataset.class; schoolTerm = button.dataset.term; resetFilters(); render(); }; });
     section.querySelector('[data-show-undated]').onchange = event => { showUndated = event.target.checked; renderFocused('[data-show-undated]'); };
     section.querySelector('[data-refresh]').onclick = () => load();
+    section.querySelector('[data-open-exam-archive]').onclick = () => openExamArchive(getExamArchive(), examNavigation);
     section.querySelector('[data-new-unit]').onclick = () => {
       if (!newUnitDraft) newUnitDraft = { fach: units.find(unit => unit.klasse === schoolClass)?.fach || 'mathematik', klasse: schoolClass.replace('klasse-', '') || '05', titel: '', thema: '', datum: '', datumsneutral: false };
       persistWorkspace(); renderNewUnitForm(); section.querySelector(".unit-create-form [name=thema]")?.focus();
@@ -976,6 +1035,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       isBlocked: item => drafts.has(item.path) || quickDates.has(item.path) });
   }
   const { renderNewUnitForm } = createUnitNewForm({ api, getSection: () => section, getUnits: () => units,
+    getExamArchive, examNavigation,
     getDraft: () => newUnitDraft, setDraft: value => { newUnitDraft = value; }, persistWorkspace, watchDetails,
     normalizeThemeValue, isDeletingTheme: () => isDeletingTheme(), openThemeDeleteDialog: seed => openThemeDeleteDialog(seed),
     onCreated: created => {
@@ -1029,7 +1089,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       const data = await unitsRequest;
       const key = `material-ui:unit-drafts:${data.project}`;
       if (key !== draftKey) {
-        draftKey = key; drafts.clear();
+        draftKey = key; drafts.clear(); examArchiveStates.clear();
         workspaceKey = `material-ui:unit-workspace:${data.project}`;
         try {
           const stored = JSON.parse(sessionStorage.getItem(workspaceKey) || '{}');
@@ -1043,7 +1103,8 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
           if (onlyUndated) showUndated = true;
           newUnitDraft = stored.newUnitDraft || null; attachDraft = stored.attachDraft || null;
           selectedUnitPath = stored.selectedUnitPath || ''; lastDocumentPath = stored.lastDocumentPath || ''; pendingRevealPath = stored.pendingRevealPath || '';
-          for (const [map, entries] of [[expanded, stored.expanded], [scrollPositions, stored.scrollPositions], [quickDates, stored.quickDates]]) {
+          for (const [map, entries] of [[expanded, stored.expanded], [scrollPositions, stored.scrollPositions],
+            [quickDates, stored.quickDates], [examArchiveStates, stored.examArchiveStates]]) {
             map.clear(); for (const entry of entries || []) map.set(...entry);
           }
           justCreated.clear();

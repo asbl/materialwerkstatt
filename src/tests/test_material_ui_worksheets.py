@@ -319,11 +319,17 @@ def test_browser_discussion_and_crop(worksheet_app):
                 expect(dialog.get_by_role('button', name='Einfügen', exact=True)).to_be_enabled()
                 dialog.get_by_label('Einfügen in').select_option('new')
             else:
-                bounds = dialog.locator('img').bounding_box()
-                page.mouse.move(bounds['x'] + 10, bounds['y'] + 10)
-                page.mouse.down()
-                page.mouse.move(bounds['x'] + bounds['width'] / 2, bounds['y'] + 100)
-                page.mouse.up()
+                # Ein schneller Zug kann alle Pointer-Ereignisse vor dem nächsten Render auslösen.
+                dialog.locator('img').evaluate("""image => {
+                  const { x, y, width, height } = image.getBoundingClientRect();
+                  const dispatch = (type, fraction, buttons) => image.dispatchEvent(new PointerEvent(type, {
+                    bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',
+                    clientX: x + width * fraction, clientY: y + height * fraction, buttons,
+                  }));
+                  dispatch('pointerdown', .1, 1);
+                  dispatch('pointermove', .5, 1);
+                  dispatch('pointerup', .5, 0);
+                }""")
                 expect(dialog.locator('.deck-worksheet-selection')).to_be_visible()
             dialog.get_by_role('button', name='Einfügen', exact=True).click()
             expect(dialog).not_to_be_visible()

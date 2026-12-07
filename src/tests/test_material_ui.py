@@ -1748,7 +1748,7 @@ def test_qmd_entries_cached_reuses_entries_until_expired(material_root, monkeypa
         calls.append(path)
         return {"path": path.name, "call": len(calls)}
 
-    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
     monkeypatch.setattr(material_app.services().documents, "qmd_entry", fake_entry)
 
     first = material_app.services().documents.qmd_entries_cached()
