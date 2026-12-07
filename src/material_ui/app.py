@@ -154,6 +154,7 @@ def warm_index(runtime) -> None:
             try:
                 if not runtime.closing.is_set():
                     services.units.overview()
+                    services.documents.save_index()
             finally:
                 services.search.warm_documents(runtime.closing)
     except Exception:

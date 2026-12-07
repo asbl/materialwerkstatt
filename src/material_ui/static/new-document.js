@@ -3,7 +3,7 @@ import { loadLastMaterialContext, saveLastMaterialContext } from "./ui-utils.js"
 
 const PREVIEW_DEBOUNCE_MS = 250;
 
-export function createNewDocumentController({ state, elements, api, normalizeSearch, slug, openModal, closeModal, applyQmds, loadDocument, openKursView, confirmDiscardOrSave, setStatus, renderTemplatePreview, populateTemplateSelect, scheduleRender, playSlides, onCreated = () => {} }) {
+export function createNewDocumentController({ state, elements, api, normalizeSearch, slug, openModal, closeModal, applyQmds, loadDocument, openKursView, confirmDiscardOrSave, setStatus, loadTemplates, renderTemplatePreview, populateTemplateSelect, scheduleRender, playSlides, onCreated = () => {} }) {
   let previewTimer = null;
   let previewGeneration = 0;
 
@@ -18,6 +18,8 @@ export function createNewDocumentController({ state, elements, api, normalizeSea
   function isWorksheetKind() {
     return elements.newKind.value === "Mini-AB" || normalizeSearch(elements.newKind.value).includes("arbeitsblatt");
   }
+
+  let templatesReady = null;
 
   function openNewDocModal(folder = null, defaults = {}) {
     elements.newTargetFolderField.hidden = folder === null;
@@ -38,6 +40,10 @@ export function createNewDocumentController({ state, elements, api, normalizeSea
     applyTemplateSuggestion();
     updateNewDocPathPreview();
     openModal(elements.newDocModal, elements.newTitle);
+    // Der Dialog erscheint sofort; die Vorlagen werden erst beim ersten Öffnen geholt.
+    templatesReady = loadTemplates().then(applyTemplateSuggestion).catch(error => {
+      setStatus(`Vorlagen konnten nicht geladen werden: ${error.message}`, "error");
+    });
   }
 
   function closeNewDocModal() {
@@ -117,6 +123,7 @@ export function createNewDocumentController({ state, elements, api, normalizeSea
   }
 
   async function createNewDocument() {
+    await templatesReady;
     if (isKursKind()) {
       await createNewKurs();
       return;

@@ -146,7 +146,7 @@ const { scheduleAutoUpdate, scheduleRender, clearScheduledRender, clearTimers } 
   saveDocument: () => saveDocument(), setStatus, renderDocument: () => renderDocument()
 });
 
-const { loadTemplates, populateTemplateSelect, renderTemplatePreview } = createTemplateCatalog({ state: stateView(state, ["slideTemplates", "templates"]), elements: stateView(elements, ["newTemplate", "templateSelect"]), api, escapeHtml });
+const { loadTemplates, populateTemplateSelect, renderTemplatePreview } = createTemplateCatalog({ state: stateView(state, ["slideTemplates", "templates"]), api, escapeHtml });
 
 const views = createViewRegistry({
   state: stateView(state, ["navigationView"]),
@@ -355,7 +355,7 @@ const { isKursKind, openNewDocModal, closeNewDocModal, applyTemplateSuggestion, 
     "newTargetFolder", "newTargetFolderField", "newTemplate", "newTemplatePreview",
     "newTitle", "newTopic", "newMiniField", "newMini", "createNewDoc"
   ]), api, normalizeSearch, slug, openModal, closeModal, applyQmds, loadDocument,
-  openKursView, confirmDiscardOrSave, setStatus, renderTemplatePreview, populateTemplateSelect, scheduleRender, playSlides, onCreated: () => unitsView.refresh()
+  openKursView, confirmDiscardOrSave, setStatus, loadTemplates, renderTemplatePreview, populateTemplateSelect, scheduleRender, playSlides, onCreated: () => unitsView.refresh()
 });
 
 const { openMetadataModal, closeMetadataModal, applyMetadata } = createMetadataController({
@@ -425,7 +425,7 @@ const { importAsset } = createImageImportController({
   showPdf, setStatus, clearImageState, closeImageModal, scheduleRender
 });
 
-init();
+export const startup = init();
 
 async function init() {
   bindEvents();
@@ -435,13 +435,10 @@ async function init() {
   windowController.start();
   views.activateInitial();
   const savedView = loadActiveViewPreference();
-  if (savedView && savedView !== state.navigationView && views.has(savedView)) {
-    await views.switchTo(savedView);
-  } else if (!savedView) {
-    // Ohne gespeicherte Ansichtswahl starten die Unterrichtseinheiten als
-    // Standardansicht (frueher: implizit "Heute" ueber den Plugin-Loader);
-    // gespeicherte Wahlen - auch Plugin-Ansichten - bleiben bewusst erhalten.
-    await views.switchTo("units");
+  const initialView = savedView || "units";
+  const loadUnitsAfterStartup = initialView === "units";
+  if (views.has(initialView) && initialView !== state.navigationView) {
+    await views.switchTo(initialView, { skipPreparation: loadUnitsAfterStartup });
   }
   // Plugins vor dem ersten Dokumentladen laden, damit Pfad-Resolver und
   // Workspace-Modi (z. B. kurse) beim Öffnen bereitstehen.
@@ -478,7 +475,7 @@ async function init() {
       setEditorText: (text, options) => editor.setEditorText(text, options)
     }
   };
-  await loadPlugins({
+  const pluginsReady = loadPlugins({
     api, views, state, units: unitsView,
     ui: { openModal, closeModal, setStatus },
     workspace: workspaceModes,
@@ -504,15 +501,24 @@ async function init() {
     },
     onStatus: setStatus
   }).catch(() => {});
+  let index;
+  try {
+    [index] = await Promise.all([fetchStartupIndex(), pluginsReady]);
+  } catch (error) {
+    if (error.status !== 426) throw error;
+    // Ladebildschirm freigeben: Der Server-Neustart liegt im Einstellungsmenü.
+    setStatus(error.message, "error");
+    return;
+  }
   // UI-Elemente ohne geladenes Plugin ausblenden (Chat-Dock-Button, Office-Import).
   document.getElementById("showChat").hidden = !pluginControllers.chat;
   setChatOpen(Boolean(pluginControllers.chat) && elements.workspace.classList.contains("chat-open"));
   document.getElementById("officeImportBtn").hidden = !pluginControllers.officeImport;
   elements.newMenuToggle.hidden = !pluginControllers.officeImport;
-  await loadTemplates();
-  await loadQmds();
+  await loadInitialDocument(index);
   const token = new URLSearchParams(window.location.search).get("import");
   if (token) await openQmdImport(token);
+  if (loadUnitsAfterStartup) void views.prepare("units");
 }
 
 function tabLabel(path) {
@@ -1188,33 +1194,39 @@ function applyQmds(data) {
 }
 
 
-async function loadQmds() {
+async function fetchStartupIndex() {
   // Nach einem Serverneustart ist der Index kalt und wird serverseitig im Hintergrund
   // vorgewarmt; der erste Aufruf kann daher laenger als die ueblichen 15 s dauern.
   setStatus("Index wird aufgebaut …", "rendering");
-  let data;
   try {
-    data = await api("/api/qmds", { timeout: 120000 });
+    return await api("/api/qmds", { timeout: 120000 });
   } catch (error) {
     if (!error.retryable) throw error;
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    data = await api("/api/qmds", { timeout: 120000 });
+    return api("/api/qmds", { timeout: 120000 });
   }
+}
+
+async function loadInitialDocument(data) {
   applyQmds(data);
   setStatus("Bereit.", "ready");
   if (new URLSearchParams(window.location.search).has("import")) return;
   restoreTabs(loadTabs().filter((path) => state.qmds.some((entry) => entry.path === path) || courseEntryForPath(path)));
   const requestedPath = new URLSearchParams(window.location.search).get("path");
   if (requestedPath) {
-    await selectDocument(requestedPath);
+    await selectDocument(requestedPath).catch(showInitialDocumentError);
     return;
   }
   const lastPath = loadLastDocumentPreference();
   const last = lastPath && state.qmds.find((entry) => entry.path === lastPath);
   const first = last || state.qmds.find((entry) => entry.path.includes("/arbeitsblaetter/")) || state.qmds[0];
   if (first) {
-    await workspace.selectDocument(first.path);
+    await workspace.selectDocument(first.path).catch(showInitialDocumentError);
   }
+}
+
+function showInitialDocumentError(error) {
+  setStatus(`Dokument konnte nicht geöffnet werden: ${error.message}`, "error");
 }
 
 async function checkDocument() {

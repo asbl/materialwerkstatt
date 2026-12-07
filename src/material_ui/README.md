@@ -615,8 +615,8 @@ die Seitenleisten-Ansicht „Kurse“. Die Kurs-Steuerung liegt in
 `plugins/kurse/assets/courses.js` (im Manifest unter `modules` deklariert). Der Kern
 schaltet über `setChrome` nur die Slots um (Toolbar, Editor-Shell, Kurs-Pane);
 `state.course.kursMode` bleibt als Flag für bestehende Zweige (Editor-Save,
-Entwürfe, Shortcuts, Chat-Kontext). `loadPlugins` wird in `init()` vor `loadQmds()`
-awaited, damit Modi und Resolver beim ersten Öffnen bereitstehen. Der Desktop-Starter
+Entwürfe, Shortcuts, Chat-Kontext). Beim Start werden Plugin-Module und Materialindex
+parallel geladen. Das erste Dokument wird geöffnet, sobald Modi und Resolver bereitstehen. Der Desktop-Starter
 reicht Kurs-MDX unverändert als `?path=` durch; die Auflösung übernimmt der
 registrierte Resolver. Abschaltbar über `inv plugin-disable kurse` (nach Neustart
 entfallen Kurs-Routen, Kurs-Einträge im Index und die Kurs-Ansicht).
@@ -1211,6 +1211,10 @@ der Antwort. Schreibaktionen werden nicht automatisch wiederholt. Statusabfragen
 werden bei Netzwerkfehlern, Timeouts, HTTP 429 und Serverfehlern mit wachsendem
 Abstand von 1 bis maximal 30 Sekunden wiederholt. Ein nach Neustart nicht mehr
 vorhandener Auftrag führt zu einem sichtbaren Hinweis und beendet das Polling.
+Gelesene Indexeinträge liegen zusätzlich in `.material-ui/index-cache.json`
+(`index_store.py`). Nach einem Neustart werden nur Dateien neu gelesen, deren
+Fingerprint sich geändert hat; ein geänderter Programmstand verwirft den ganzen
+Cache. Die Datei darf jederzeit gelöscht werden.
 Der Materialindex wird direkt nach dem Serverstart in einem Hintergrund-Thread
 vorgewärmt (`warm_index` in `app.py`); das erste `GET /api/qmds` nach einem
 Neustart teilt sich diesen Aufbau über den TTLCache-Lock. Der Browser lädt den

@@ -55,6 +55,9 @@
   --focus-ring: 2px solid var(--accent);
   --focus-offset: 2px;
   --bar-height: 40px;
+  /* Gemeinsame Ebene aller Dialoge. Plugins, die eigene Fenster uebereinander
+     stapeln, rechnen von diesem Wert aus statt von einem Festwert. */
+  --z-dialog: 200;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -125,6 +128,46 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+body:has(> .startup-screen) > :is(.skip-link, .app-header, .workspace) {
+  visibility: hidden;
+}
+
+.startup-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  background: var(--bg);
+  text-align: center;
+}
+
+.startup-screen h1,
+.startup-screen p {
+  margin: 0;
+}
+
+.startup-screen h1 {
+  font-size: 1.5rem;
+}
+
+.startup-screen p {
+  color: var(--muted);
+}
+
+.startup-screen progress {
+  width: 10rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-screen progress {
+    display: none;
+  }
 }
 
 .app-header {

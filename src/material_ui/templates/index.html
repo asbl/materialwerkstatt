@@ -26,6 +26,14 @@
   <script type="importmap">{{ module_imports | tojson }}</script>
 </head>
 <body>
+  <section id="startupScreen" class="startup-screen" aria-labelledby="startupTitle">
+    <img src="{{ asset_url('favicon.svg') }}" width="64" height="64" alt="">
+    <h1 id="startupTitle">Materialwerkstatt</h1>
+    <p id="startupStatus" role="status">Die Arbeitsfläche wird geladen …</p>
+    <progress id="startupProgress" aria-labelledby="startupStatus"></progress>
+    <button id="startupRetry" type="button" class="primary" hidden>Erneut versuchen</button>
+  </section>
+  <a class="skip-link" href="#editorHost">Zum Editor springen</a>
   <header class="app-header">
     <div class="app-brand" title="Material finden, bearbeiten und gestalten">
       <span class="brand-mark"><img src="{{ asset_url('favicon.svg') }}" width="32" height="32" alt="" aria-hidden="true"></span>
@@ -244,7 +252,7 @@
         <pre id="renderLog" class="render-log"></pre>
       </section>
       <div class="editor-shell" id="editorShell">
-        <div id="editorHost" class="editor-host" aria-label="QMD-Editor"></div>
+        <div id="editorHost" class="editor-host" role="region" aria-label="QMD-Editor" tabindex="-1"></div>
       </div>
       <section id="courseActivityPane" class="course-activity-pane" hidden>
         <h2 id="courseActivityTitle">Aktivität bearbeiten</h2>
@@ -338,10 +346,10 @@
       <div class="modal-body">
         <aside class="import-panel">
           <input id="imageFileInput" type="file" accept="image/*" hidden>
-          <div id="drop" class="drop">
+          <button type="button" id="drop" class="drop">
             <strong>Bild ablegen</strong>
             <span>oder Datei auswählen beziehungsweise Strg+V drücken</span>
-          </div>
+          </button>
 
           <div class="grid">
             <label>Dateiname <input id="filename" value="aufgabe-material-01"></label>
@@ -951,6 +959,24 @@
     </form>
   </dialog>
   <script src="{{ asset_url('editor.bundle.js') }}"></script>
+  <!-- Der Editor wird wie bisher vor DOMContentLoaded initialisiert. -->
   <script type="module" src="{{ asset_url('app.js') }}"></script>
+  <script>
+    document.addEventListener("DOMContentLoaded", async () => {
+      try {
+        const { startup } = await import({{ asset_url('app.js') | tojson }});
+        await startup;
+        document.getElementById("startupScreen").remove();
+      } catch (error) {
+        console.error("Materialwerkstatt konnte nicht starten.", error);
+        document.getElementById("startupStatus").textContent = "Materialwerkstatt konnte nicht gestartet werden.";
+        document.getElementById("startupProgress").hidden = true;
+        const retry = document.getElementById("startupRetry");
+        retry.addEventListener("click", () => location.reload());
+        retry.hidden = false;
+        retry.focus();
+      }
+    }, { once: true });
+  </script>
 </body>
 </html>

@@ -96,7 +96,7 @@ export function createViewRegistry({ state, rail, sections, onLeaveActive, saveA
     return handle;
   }
 
-  async function switchTo(id, { persistChoice = true, skipGuard = false } = {}) {
+  async function switchTo(id, { persistChoice = true, skipGuard = false, skipPreparation = false } = {}) {
     const view = views.get(id);
     if (!view) return false;
     // Der Wächter läuft vor dem Gleichheitsvergleich: Auch ein Klick auf die
@@ -110,7 +110,7 @@ export function createViewRegistry({ state, rail, sections, onLeaveActive, saveA
       view.mounted = true;
       view.mount?.(view.section);
     }
-    await view.onPrepare?.();
+    if (!skipPreparation) await view.onPrepare?.();
     const previous = views.get(state.navigationView);
     if (previous) {
       previous.onDeactivate?.();
