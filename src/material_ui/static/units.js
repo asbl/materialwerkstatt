@@ -6,8 +6,8 @@ import { escapeHtml as esc, materialIcon, pairMaterialEntries, materialDisplay, 
 export { mergeUnitData, unitMatchesTags } from "./unit-data.js";
 import { createUnitEditor } from "./unit-editor.js";
 import { createUnitDates } from './unit-dates.js';
-import { collectExams, openExamArchive, renderExamArchive } from './unit-exam-archive.js';
 import { createUnitNewForm } from './unit-new-form.js';
+import { collectExams, openExamArchive, renderExamArchive } from './unit-exam-archive.js';
 import { createUnitThemeDelete } from './unit-theme-delete.js';
 import { createUnitAttachForm } from './unit-attach-form.js';
 import { createUnitCompletion, hasDoneToggle } from './unit-completion.js';
@@ -487,6 +487,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       button.type = 'button';
       button.className = 'unit-edit';
       button.textContent = 'Verknüpfung entfernen';
+      button.setAttribute('aria-label', `Verknüpfung entfernen · ${entry.title}`);
       button.onclick = async () => {
         const status = section.querySelector('[data-status]');
         if (saving.has(unit.path) || drafts.has(unit.path) || quickDates.has(unit.path)) {
@@ -567,8 +568,18 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       // Lösung, Notizen und „+ Notiz“ bilden eine zweite, ruhige Zeile unter dem Material.
       const extras = document.createElement('div');
       extras.className = 'unit-material-extras';
-      for (const solution of solutions) extras.append(link(solution, 'solution'));
-      for (const note of notes) extras.append(link(note, 'note'));
+      for (const [items, kind] of [[solutions, 'solution'], [notes, 'note']]) {
+        for (const item of items) {
+          if (item.missing) {
+            const label = document.createElement('span');
+            label.textContent = `Material fehlt · ${item.title}`;
+            extras.append(label);
+          } else {
+            extras.append(link(item, kind));
+          }
+          if (item.sourcePath) extras.append(unlinkButton(item));
+        }
+      }
       if (hasDoneToggle(entry) && entry.worksheet && !notes.length && openWorksheetNote) extras.append(noteButton(entry));
       if (extras.childElementCount) row.append(extras);
       list.append(row);
@@ -787,10 +798,15 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     container.setAttribute('aria-busy', 'true');
     renderFilterChips(section.querySelector('[data-filter-chips]'), visibleUnits.length);
     const exams = getExamArchive();
-    const examFolders = new Set(exams.map(exam => exam.unit.path));
+    // Eine Themeneinheit mit einzelnen Arbeiten darin ist selbst keine Klausur.
+    const isExamFolder = unit => {
+      const sheets = (unit.materialEntries || []).filter(entry => !entry.sourcePath && !entry.missing
+        && entry.path.endsWith('.qmd') && !entry.solution && !/[-_]entwurf\.qmd$/i.test(entry.path));
+      return sheets.length > 0 && sheets.every(entry => entry.exam);
+    };
     function unitCard(unit, sortDate) {
       const card = document.createElement('details');
-      const isExam = unit.data.typ === 'klausur' || examFolders.has(unit.path);
+      const isExam = unit.data.typ === 'klausur' || isExamFolder(unit);
       card.className = `unit-card${isExam ? ' unit-exam' : ''}`;
       card.dataset.sortDate = sortDate;
       card.dataset.unitPath = unit.path;
