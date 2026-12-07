@@ -127,11 +127,9 @@ function activateExam(event, { openDocument, openUnit }, close) {
 
 export function renderExamArchive(host, exams, context, navigation) {
   const results = examResults(exams, context);
-  const { typeIcon } = navigation;
-  host.innerHTML = `<h3>${label}</h3>
-    ${results.length ? examList(results.slice(0, 3), typeIcon) : '<p class="unit-exam-empty">Keine anderen Klausuren im Fundus.</p>'}
-    ${results.length ? `<button type="button" class="unit-exam-all" data-exam-all aria-haspopup="dialog"><span>Alle alten Klausuren (${results.length})</span>${typeIcon('chevron-right')}</button>` : ''}`;
-  host.onclick = event => activateExam(event, navigation);
+  host.innerHTML = results.length
+    ? `<button type="button" class="unit-exam-all" data-exam-all aria-haspopup="dialog"><span>${label} (${results.length})</span>${navigation.typeIcon('chevron-right')}</button>`
+    : '<p class="unit-exam-empty">Keine anderen Klausuren im Fundus.</p>';
   const all = host.querySelector('[data-exam-all]');
   if (all) all.onclick = () => showExamArchive(results, context, navigation);
 }

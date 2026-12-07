@@ -1692,13 +1692,13 @@ def test_exam_archive_ranks_topics_and_opens_older_exams(tmp_path):
             card = page.locator(f'[data-unit-path="{current}"]')
             expand_unit(card)
             archive = card.locator('.unit-exam-archive')
-            assert archive.locator('a[data-exam-document]').first.inner_text() == 'Arbeit A'
-            assert archive.get_by_role('link', name='Lösung zu Arbeit A').is_visible()
-            show_all = archive.get_by_role('button', name='Alle alten Klausuren (4)')
+            assert archive.get_by_role('link').count() == 0
+            show_all = archive.get_by_role('button', name='Alte Klausuren (4)')
             assert show_all.is_visible()
             page.evaluate("document.documentElement.dataset.theme = 'dark'")
             show_all.click()
             dialog = page.get_by_role('dialog', name='Alte Klausuren')
+            assert dialog.get_by_role('link', name='Lösung zu Arbeit A').is_visible()
             search = dialog.get_by_role('searchbox', name='Klausuren durchsuchen')
             assert search.evaluate('input => document.activeElement === input')
             assert dialog.evaluate('dialog => getComputedStyle(dialog).backgroundColor') == search.evaluate(
@@ -1737,10 +1737,11 @@ def test_exam_archive_ranks_topics_and_opens_older_exams(tmp_path):
             page.locator('[data-new-unit]').click()
             form = page.locator('.unit-create-form')
             form.locator('[name=typ]').select_option('klausur')
-            form.locator('[name=thema]').select_option('Division')
-            assert form.locator('.unit-exam-archive a[data-exam-document]').first.inner_text() == 'Arbeit A'
-            form.locator('[name=thema]').select_option('geometrie')
-            assert form.locator('.unit-exam-archive a[data-exam-document]').first.inner_text() == 'Geometriearbeit'
+            for theme, first in (('Division', 'Arbeit A'), ('geometrie', 'Geometriearbeit')):
+                form.locator('[name=thema]').select_option(theme)
+                form.locator('[data-exam-all]').click()
+                assert dialog.locator('a[data-exam-document]').first.inner_text() == first
+                dialog.get_by_role('button', name='Schließen').click()
             browser.close()
     finally:
         app.extensions['material_runtime'].close()
@@ -1814,7 +1815,7 @@ def test_exam_archive_classification_sorting_and_workspace_state(tmp_path):
             card = page.locator(f'[data-unit-path="{current}"]')
             assert card.locator('[data-exam-all]').count() == 0
             expand_unit(card)
-            show_all = card.get_by_role('button', name='Alle alten Klausuren', exact=False)
+            show_all = card.get_by_role('button', name='Alte Klausuren', exact=False)
             show_all.click()
             dialog = page.get_by_role('dialog', name='Alte Klausuren')
             search = dialog.get_by_role('searchbox')
