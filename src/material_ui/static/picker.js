@@ -151,8 +151,8 @@ export function createPickerController({ search, searchProviders = null, fulltex
   </button>`
       )).join("")
       : `<div class="empty-result">Kein Befehl gefunden.</div>`;
-    if (commandResults.length) elements.documentResults.setAttribute("aria-activedescendant", `document-option-${state.activeResult}`);
-    else elements.documentResults.removeAttribute("aria-activedescendant");
+    if (commandResults.length) elements.documentSearch.setAttribute("aria-activedescendant", `document-option-${state.activeResult}`);
+    else elements.documentSearch.removeAttribute("aria-activedescendant");
     for (const button of elements.documentResults.querySelectorAll(".command-option")) {
       button.addEventListener("click", () => runCommand(button.dataset.command));
     }
@@ -207,8 +207,8 @@ export function createPickerController({ search, searchProviders = null, fulltex
     elements.documentResults.innerHTML = state.filteredQmds.length
       ? state.filteredQmds.map((entry, index) => documentOptionHtml(entry, index)).join("")
       : `<div class="empty-result">Keine Treffer.</div>`;
-    if (state.filteredQmds.length) elements.documentResults.setAttribute("aria-activedescendant", `document-option-${state.activeResult}`);
-    else elements.documentResults.removeAttribute("aria-activedescendant");
+    if (state.filteredQmds.length) elements.documentSearch.setAttribute("aria-activedescendant", `document-option-${state.activeResult}`);
+    else elements.documentSearch.removeAttribute("aria-activedescendant");
     for (const button of elements.documentResults.querySelectorAll(".document-option")) {
       button.addEventListener("click", () => openResult(state.filteredQmds[Number(button.dataset.result)]));
     }
@@ -330,7 +330,7 @@ export function createPickerController({ search, searchProviders = null, fulltex
   function closePicker() {
     elements.searchOverlay.hidden = true;
     elements.documentSearch.setAttribute("aria-expanded", "false");
-    elements.documentResults.removeAttribute("aria-activedescendant");
+    elements.documentSearch.removeAttribute("aria-activedescendant");
   }
 
   function handlePickerKeys(event) {

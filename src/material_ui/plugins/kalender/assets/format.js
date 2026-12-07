@@ -60,7 +60,8 @@ export function unitHintsHtml(units) {
       if (part === '..') path.pop();
       else if (part && part !== '.') path.push(part);
     }
-    return `<button type="button" class="kal-unit-hint kal-material-hint" data-kal-material="${escapeHtml(path.join('/'))}" title="Material öffnen">${escapeHtml(path.at(-1))}</button>`;
+    const title = Object.hasOwn(unit.materialTitles || {}, material) ? unit.materialTitles[material] : path.at(-1);
+    return `<button type="button" class="kal-unit-hint kal-material-hint" data-kal-material="${escapeHtml(path.join('/'))}" title="Material öffnen">${escapeHtml(title)}</button>`;
   }).join('')}`).join('');
 }
 

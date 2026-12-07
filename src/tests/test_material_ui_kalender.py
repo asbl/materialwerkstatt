@@ -661,9 +661,14 @@ def test_unit_links_collect_materials_of_the_day(app_with_kalender, monkeypatch)
                 {'datum': '2026-11-10', 'material': 'ab_eins.qmd'}, {'datum': '2026-11-10', 'material': 'ab_eins.qmd'},
                 {'datum': '2026-11-10', 'material': 'slide.qmd'}, {'datum': '2026-11-11', 'material': 'ab_zwei.qmd'}]}}
     monkeypatch.setattr(UnitService, 'scheduled_units', lambda self: [unit])
+    titles = {'ab_eins.qmd': 'Erstes Arbeitsblatt', 'ab_zwei.qmd': 'Zweites Arbeitsblatt'}
+    monkeypatch.setattr(UnitService, 'scheduled_material_title', lambda self, path, material: titles.get(material, ''))
     event = source_event(title='05C MA')
     context.service.link_units([event])
-    assert event['units'] == [{'path': unit['path'], 'title': 'Malnehmen', 'materials': ['ab_eins.qmd', 'slide.qmd']}]
+    assert event['units'] == [{
+        'path': unit['path'], 'title': 'Malnehmen', 'materials': ['ab_eins.qmd', 'slide.qmd'],
+        'materialTitles': {'ab_eins.qmd': 'Erstes Arbeitsblatt'},
+    }]
     unit['data']['einsatz'] = [{'datum': '2026-11-10'}]
     context.service.link_units([event])
     assert event['units'] == [{'path': unit['path'], 'title': 'Malnehmen', 'materials': []}]

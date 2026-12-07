@@ -291,7 +291,9 @@
 .kal-status { font-size: .72rem; }
 .kal-unit-hint { display: block; color: var(--muted); font-size: .75rem; margin-top: 3px; }
 .kal-group-row { display: grid; grid-template-columns: 1fr .6fr 1fr auto; gap: 6px; margin: 6px 0; }
-#kalEventModal, #kalCreateModal, #kalSettingsModal { z-index: 22; }
+/* Die eigenen Formulare liegen zwei Ebenen ueber der allgemeinen Dialogebene,
+   damit sie auch ueber der Vollbildansicht des Kalenders bedienbar bleiben. */
+#kalEventModal, #kalCreateModal, #kalSettingsModal { z-index: calc(var(--z-dialog) + 2); }
 .kal-fullscreen .kal-chip-title { display: inline; }
 #kalCreateModal form { display: grid; gap: 10px; max-height: calc(100vh - 180px); overflow: auto; padding: 16px; }
 .kal-event-title, button.kal-unit-hint {

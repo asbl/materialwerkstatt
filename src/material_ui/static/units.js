@@ -6,6 +6,7 @@ import { escapeHtml as esc, materialIcon, pairMaterialEntries, materialDisplay, 
 export { mergeUnitData, unitMatchesTags } from "./unit-data.js";
 import { createUnitEditor } from "./unit-editor.js";
 import { createUnitDates } from './unit-dates.js';
+import { materialUseButton } from './unit-material-use.js';
 import { createUnitNewForm } from './unit-new-form.js';
 import { collectExams, openExamArchive, renderExamArchive } from './unit-exam-archive.js';
 import { createUnitThemeDelete } from './unit-theme-delete.js';
@@ -438,6 +439,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
   function renderMaterials(unit, list) {
     const materials = unit.materialEntries || unit.materials.map(path => ({ path, title: path }));
     const entries = unit.data.lernstand ? materials.filter(entry => entry.sourcePath) : materials;
+    const groups = groupChoices();
     function link(entry, pairedKind = null) {
       const { type, kind: fullType, title: label } = materialDisplay(entry);
       const anchor = document.createElement('a');
@@ -530,6 +532,11 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
         row.append(label);
       } else {
         row.append(link(entry));
+        row.append(materialUseButton({
+          unit, entry, groups, api, load, labelDate, typeIcon,
+          isBlocked: () => saving.has(unit.path) || drafts.has(unit.path) || quickDates.has(unit.path),
+          setBusy: busy => { if (busy) saving.add(unit.path); else saving.delete(unit.path); },
+        }));
       }
       if (hasDoneToggle(entry)) {
         const label = document.createElement('label');
@@ -695,9 +702,12 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     materials.hidden = !unit.materialEntries?.some(entry => entry.sourcePath);
     materials.before(panel);
   }
-  function groupSelect(value = '') {
-    const groups = [...new Set([...groupDefaults.filter(row => `klasse-${row.grade}` === schoolClass).map(row => row.group),
+  function groupChoices(value = '') {
+    return [...new Set([...groupDefaults.filter(row => `klasse-${row.grade}` === schoolClass).map(row => row.group),
       ...units.filter(unit => unit.klasse === schoolClass).flatMap(unit => (unit.data.einsatz || []).map(use => use.lerngruppe)), value].filter(Boolean))].sort();
+  }
+  function groupSelect(value = '') {
+    const groups = groupChoices(value);
     return `<select name="lerngruppe"><option value="">Automatisch nach Schuljahr</option>${groups.map(group => `<option value="${esc(group)}" ${group === value ? 'selected' : ''}>${esc(group)}</option>`).join('')}</select>`;
   }
   function renderFilterChips(container, count) {
@@ -1128,9 +1138,16 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
   }
   document.addEventListener('material-document-opened', event => documentOpened(event.detail?.path || ''));
   document.addEventListener('material-units-refresh', () => { load(); });
+  let preparing = null;
   views.registerView({ id: 'units', title: 'Unterrichtseinheiten', icon: 'lightbulb', order: 35,
     mount: target => {
       section = target; section.classList.add('units-view');
+      const status = document.createElement('p');
+      status.className = 'muted';
+      status.dataset.status = '';
+      status.setAttribute('role', 'status');
+      status.textContent = 'Unterrichtseinheiten werden geladen …';
+      section.append(status);
       bindMaterialDelegation();
       bindInlineEditDelegation();
       // Menues der Leiste sind Popover: ein Klick daneben schliesst sie.
@@ -1148,7 +1165,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     },
     onRefresh: () => load(),
     // Ansichtswechsel behalten die geladenen Termine; nur ein Reload holt sie neu.
-    onPrepare: () => load({ freshCalendar: false }),
+    onPrepare: () => preparing ??= load({ freshCalendar: false }).finally(() => { preparing = null; }),
     onActivate: () => {
       active = true; skipCapture = true;
       if (navigationTarget) revealNavigationTarget();

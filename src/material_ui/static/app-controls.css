@@ -7,6 +7,28 @@ label {
   font-weight: 600;
 }
 
+/* Erster Tastaturstopp: direkt in den Editor, ohne die lange Kopfzeile
+   vollstaendig durchzutabben. */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: var(--space-2);
+  z-index: 300;
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: var(--space-2);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
 input,
 select,
 textarea,
@@ -330,7 +352,10 @@ button.icon-button {
 }
 
 button:focus-visible,
-summary:focus-visible {
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }

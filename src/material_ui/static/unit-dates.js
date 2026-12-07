@@ -1,4 +1,5 @@
 import { escapeHtml as esc } from './ui-utils.js';
+import { useStatusLabel } from './unit-material-use.js';
 
 // Termine einer Einheit direkt in der Karte bearbeiten und ergänzen („Termine“).
 // Eigenständiges Modul: Zustand (quickDates, savingDates) und Hilfen kommen als Argumente,
@@ -40,7 +41,7 @@ export function createUnitDates({ api, quickDates, savingDates, persistWorkspace
     }
     for (const row of draft.existing) {
       const use = draft.unit.data.einsatz[row.index];
-      const context = [use?.lerngruppe, use?.material, use?.notiz].filter(Boolean).join(' · ');
+      const context = [use?.status && useStatusLabel(use), use?.lerngruppe, use?.material, use?.notiz].filter(Boolean).join(' · ');
       const label = document.createElement('label');
       label.innerHTML = `Gespeicherter Termin · ${labelDate(use.datum)}${context ? `<small class="unit-date-context">${esc(context)}</small>` : ''}<input type="date" required data-index="${row.index}" value="${esc(row.datum)}">`;
       existingRows.append(label);
