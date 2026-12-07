@@ -2828,7 +2828,10 @@ local function process_div(el)
         end
       end
     end
-    return {raw("#block(above: 4pt, below: 7pt)[#set text(size: 8.4pt)\n#grid(columns: (1fr, 1fr, 1fr), gutter: 6pt, " .. table.concat(entries, ", ") .. ")] ")}
+    if #entries == 0 then return {} end
+    local legend_columns = {}
+    for _ = 1, math.min(#entries, 3) do table.insert(legend_columns, "1fr") end
+    return {raw("#block(above: 4pt, below: 7pt)[#set text(size: 8.4pt)\n#grid(columns: (" .. table.concat(legend_columns, ", ") .. ",), gutter: 6pt, " .. table.concat(entries, ", ") .. ")] ")}
   end
 
   if TARGET == "typst" and has_class(el, "selbstdiagnose") then
@@ -2843,17 +2846,18 @@ local function process_div(el)
         end
         for _, body in ipairs(block.bodies) do
           for _, row in ipairs(body.body) do
-            if #row.cells ~= 6 then
-              error("Selbstdiagnose: Erwartet sechs Spalten: Nummer, Kompetenz, Beispiel und drei Einschätzungen.")
+            if #row.cells ~= 5 and #row.cells ~= 6 then
+              error("Selbstdiagnose: Erwartet fünf oder sechs Spalten: Nummer, Kompetenz, Beispiel und zwei oder drei Einschätzungen.")
             end
             table.insert(rows, "zeile([" .. diagnose_content(row.cells[1].contents) .. "], ["
-              .. diagnose_content(row.cells[2].contents) .. "], [" .. diagnose_task(row.cells[3].contents) .. "])")
+              .. diagnose_content(row.cells[2].contents) .. "], [" .. diagnose_task(row.cells[3].contents) .. "], "
+              .. "einschaetzungen: " .. (#row.cells - 3) .. ")")
           end
         end
       end
     end
-    if #rows == 0 or #headings ~= 6 then
-      error("Selbstdiagnose: Erwartet eine Markdown-Tabelle mit sechs Spalten und mindestens einer Aufgabe.")
+    if #rows == 0 or (#headings ~= 5 and #headings ~= 6) then
+      error("Selbstdiagnose: Erwartet eine Markdown-Tabelle mit fünf oder sechs Spalten und mindestens einer Aufgabe.")
     end
     return {raw("#diagnose_tabelle((" .. table.concat(rows, ",\n") .. ",), schriftgroesse: 10pt, zellrand: 5pt, kopf: (" .. table.concat(headings, ", ") .. "))")}
   end

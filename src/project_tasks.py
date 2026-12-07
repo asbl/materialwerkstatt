@@ -2041,6 +2041,42 @@ def test_inhalte(_ctx, kurs: str = "") -> None:
         raise SystemExit("Inhaltstests fehlgeschlagen.")
 
 
+SHORTCUT_TEST = CODE_DIR / "src" / "tests" / "test_no_raw_latex_shortcuts.py"
+
+
+def _shortcut_environment() -> dict[str, str]:
+    """Umgebung fuer den Shortcut-Test im Inhaltsordner (Code aus dem Programmverzeichnis)."""
+    paths = [str(SRC_DIR), str(CODE_DIR / "src" / "tests"), os.environ.get("PYTHONPATH", "")]
+    return {
+        **os.environ,
+        workspace.ENV: str(ROOT_DIR),
+        "PYTHONPATH": os.pathsep.join(path for path in paths if path),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+    }
+
+
+@task(name="check-shortcuts", help={
+    "basislinie": "Basislinie auf den aktuellen Stand schreiben (nach bewusster Umstellung)",
+})
+def check_shortcuts(_ctx, basislinie: bool = False) -> None:
+    """Rohes LaTeX in den Inhalten melden, das ein Markdown-Shortcut ersetzt."""
+    if not (ROOT_DIR / "unterricht").is_dir():
+        raise SystemExit(f"Kein Inhaltsordner: {ROOT_DIR} enthaelt kein unterricht/.")
+    if basislinie:
+        _run([_project_python(), str(SHORTCUT_TEST), "--update-baseline"],
+             cwd=ROOT_DIR, env=_shortcut_environment())
+        return
+    result = _run(
+        [_project_python(), "-m", "pytest", str(SHORTCUT_TEST), "-q", "-c", os.devnull,
+         f"--rootdir={ROOT_DIR}", "--import-mode=importlib", "-p", "no:cacheprovider",
+         f"--basetemp={ROOT_DIR / 'build' / '.pytest-basetemp'}"],
+        cwd=ROOT_DIR, env=_shortcut_environment(), check=False,
+    )
+    if result.returncode:
+        raise SystemExit("Rohes LaTeX statt Shortcut gefunden (siehe Hinweis oben). "
+                         "Nach bewusster Umstellung: inv check-shortcuts --basislinie")
+
+
 _PLAIN_TAG = re.compile(r"^[A-Za-z0-9ÄÖÜäöüß][A-Za-z0-9ÄÖÜäöüß ._-]*$")
 
 
