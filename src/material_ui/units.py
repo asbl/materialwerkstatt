@@ -29,9 +29,35 @@ PRESENTATION_KIND = re.compile(r'pr(?:ae|ä)sentation|folie|slide|^deck$', re.IG
 PRESENTATION_STEM = re.compile(r'(?:^|[ _-])slides?$', re.IGNORECASE)
 IGNORED_DIR_NAMES = {'build', 'node_modules', 'assets', 'images', 'libraries', 'kurse', 'h5p', 'ressourcen'}
 
+EXAM_NAME = re.compile(
+    r'(?:klausur(?:en)?|klassenarbeit(?:en)?|mathearbeit(?:en)?|lernerfolgskontrolle(?:n)?|'
+    r'lernkontrolle(?:n)?|vergleichsarbeit(?:en)?|pruefung(?:en)?)(?![^\W\d_])'
+)
+LEGACY_EXAM_NAME = re.compile(r'(?:^|[\W_])(?:arbeit|probe|test)(?=$|[\W_\d])')
+EXAM_PREPARATION = re.compile(
+    r'(?:^|[\W_])(?:ab[\W_]|(?:training|vorbereitung|selbstdiagnose|nachcheck|uebungen?)(?=$|[\W_]))'
+)
+
 
 def _normalize_thema(value):
     return re.sub(r'\s+', ' ', value.strip().lower())
+
+
+def is_exam_name(value, *, legacy_context=False):
+    value = DocumentService.normalize_label(value)
+    marked = EXAM_NAME.search(value) or (legacy_context and LEGACY_EXAM_NAME.search(value))
+    return bool(marked and not EXAM_PREPARATION.search(value))
+
+
+def exam_pdf_candidate(name, *, declared_unit=False):
+    if name.startswith('.') or not name.lower().endswith('.pdf'):
+        return False
+    path = Path(name)
+    if solution_filename(path):
+        return False
+    if declared_unit:
+        return not EXAM_PREPARATION.search(DocumentService.normalize_label(path.stem))
+    return is_exam_name(path.stem)
 
 
 class UnitService:
@@ -70,15 +96,17 @@ class UnitService:
             self._stamp_cache[full_key] = value
         return value
 
-    def _manifest_stamp(self):
-        """Fingerprint aller einheit.yaml-Dateien (mtime/size), damit externe Aenderungen
-        (git pull, externer Editor) ohne TTL-Verzoegerung erkannt werden."""
+    def _manifest_stamp(self, *, include_exam_pdfs=False):
+        """Dateistand der Einheiten und bei Bedarf ihrer Archiv-PDFs (mtime/size)."""
         entries = []
         base = self.config.root / 'unterricht'
         for directory, children, files in os.walk(base):
             children[:] = [p for p in children if not p.startswith('.') and p not in IGNORED_DIR_NAMES]
-            if FILENAME in files:
-                path = Path(directory) / FILENAME
+            has_manifest = FILENAME in files
+            for name in files:
+                if name != FILENAME and not (include_exam_pdfs and exam_pdf_candidate(name, declared_unit=has_manifest)):
+                    continue
+                path = Path(directory) / name
                 try:
                     info = path.stat()
                     entries.append((str(path), info.st_mtime_ns, info.st_size))
@@ -100,10 +128,10 @@ class UnitService:
         if not isinstance(name, str) or not name or Path(name).is_absolute():
             raise InvalidInput('Bitte einen relativen Arbeitsblattpfad angeben.')
         path = self.config.safe_visible_path(str(folder / name))
-        if (not path.is_relative_to(self.config.root / 'unterricht')
-                or path.is_relative_to(folder) or path.suffix != '.qmd'
-                or path.name.endswith('-old.qmd') or os.path.relpath(path, folder) != name):
-            raise InvalidInput('Verknüpfte Arbeitsblätter müssen in einem anderen Unterrichtsordner liegen.')
+        worksheet = path.is_relative_to(self.config.root / 'unterricht') and path.suffix == '.qmd' and not path.name.endswith('-old.qmd')
+        pdf = path.is_relative_to(self.config.root / 'wissen') and path.suffix.lower() == '.pdf'
+        if (not (worksheet or pdf) or path.is_relative_to(folder) or os.path.relpath(path, folder) != name):
+            raise InvalidInput('Verknüpftes Material muss aus einem anderen Unterrichtsordner oder der Wissensbasis stammen.')
         return path
 
     def validate(self, data, folder):
@@ -234,6 +262,10 @@ class UnitService:
 
     def material_entry(self, folder, path):
         """Small navigation metadata; invalid frontmatter keeps a file reachable."""
+        if path.suffix.lower() == '.pdf':
+            return {'path': os.path.relpath(path, folder), 'title': path.stem.replace('_', ' ').replace('-', ' '),
+                    'kind': 'Original-PDF', 'solution': False,
+                    **({'exam': True} if exam_pdf_candidate(path.name) else {})}
         source_meta = getattr(self.documents, 'source_meta', None)
         if source_meta is not None:
             try:
@@ -251,19 +283,32 @@ class UnitService:
                 return None
             except (ValueError, YAMLError, UnicodeError):
                 metadata = {}
-            kind = DocumentService.header_text(metadata, 'kind') or DocumentService.infer_kind(list(path.parts), path.name)
+            declared_kind = DocumentService.header_text(metadata, 'kind')
+            kind = declared_kind or DocumentService.infer_kind(list(path.parts), path.name)
             meta = {
                 'title': DocumentService.title_from_metadata(metadata) or path.stem.replace('_', ' ').replace('-', ' '),
                 'kind': kind,
+                'declaredKind': declared_kind,
                 'solution': solution_filename(path) or kind == 'Lösung' or 'Lösung' in parse_tags(metadata.get('tags')),
                 'loesung': DocumentService.header_text(metadata, 'loesung'),
+                'tags': parse_tags(metadata.get('tags')),
             }
+        declared_kind = meta.get('declaredKind', '')
+        tags = meta.get('tags', [])
+        inferred_exam = is_exam_name(meta['kind'])
+        exam = (path.suffix == '.qmd' and not meta['solution'] and (
+            is_exam_name(declared_kind) or any(is_exam_name(tag) for tag in tags)
+            or (not declared_kind and (meta['kind'] == 'Material' or inferred_exam)
+                and is_exam_name(f"{path.stem} {meta['title']}", legacy_context=inferred_exam))
+        ))
         return {
             'path': os.path.relpath(path, folder),
             'title': meta['title'],
             'kind': meta['kind'],
             'solution': meta['solution'],
             'loesung': meta.get('loesung', ''),
+            'tags': tags,
+            **({'exam': True} if exam else {}),
         }
 
     def completion_materials(self, folder, sources=None):
@@ -315,7 +360,7 @@ class UnitService:
     def overview(self):
         """Gecachte Uebersicht; Invalidierung bei Einheiten-Saves, Index-Aenderungen
         und externen Aenderungen an einheit.yaml (Fingerprint-Vergleich pro Aufruf)."""
-        stamp = self._manifest_stamp()
+        stamp = self._manifest_stamp(include_exam_pdfs=True)
         if stamp != self._overview_stamp:
             self._overview_stamp = stamp
             self._overview_cache.invalidate()
@@ -323,10 +368,34 @@ class UnitService:
 
     def _build_overview(self):
         sources = self.documents.qmd_sources()
+        folders = set()
+        exam_pdfs_by_folder = {}
+        # Eigene Einheiten für Manifeste und benannte Klausur-PDFs ohne QMD-Quelle.
+        base = self.config.root / 'unterricht'
+        for directory, children, files in os.walk(base):
+            children[:] = [p for p in children if not p.startswith('.') and p not in IGNORED_DIR_NAMES]
+            folder = Path(directory)
+            has_manifest = FILENAME in files
+            if has_manifest:
+                folders.add(folder)
+            for name in files:
+                if not exam_pdf_candidate(name, declared_unit=has_manifest):
+                    continue
+                pdf = folder / name
+                if pdf.with_suffix('.qmd').is_file():
+                    continue
+                try:
+                    safe = self.config.safe_visible_path(str(pdf))
+                except InvalidInput:
+                    continue
+                if safe.parent != folder or not safe.is_file():
+                    continue
+                if exam_pdf_candidate(name):
+                    folders.add(folder)
+                exam_pdfs_by_folder.setdefault(folder, []).append(safe)
         # Einmalig nach Ordnern gruppieren statt pro Einheit alle Quellen zu pruefen
         # (je Datei fielen is_file/resolve-Syscalls an).
         by_folder = {}
-        folders = set()
         for path in sources:
             parts = path.relative_to(self.config.root).parts
             if parts[0] != 'unterricht' or not any(re.fullmatch(r'klasse-\d+', p) for p in parts):
@@ -340,12 +409,6 @@ class UnitService:
                 if not ancestor.is_relative_to(self.config.root):
                     break
                 by_folder.setdefault(ancestor, []).append(safe)
-        # Also include summaries in folders without their own QMD (e.g. a whole sequence).
-        base = self.config.root / 'unterricht'
-        for directory, children, files in os.walk(base):
-            children[:] = [p for p in children if not p.startswith('.') and p not in IGNORED_DIR_NAMES]
-            if FILENAME in files:
-                folders.add(Path(directory))
         # Class folders contain planning metadata, but are not teaching units.
         folders = {folder for folder in folders if not re.fullmatch(r'klasse-\d+', folder.name)}
         # A diagnostic package is one unit even when its materials live in subfolders.
@@ -375,6 +438,15 @@ class UnitService:
                         **(entry or {'path': name, 'title': path.stem, 'kind': 'Arbeitsblatt', 'missing': True}),
                         'sourcePath': self.config.relative(path),
                     })
+                pdfs = [self.material_entry(folder, path) for path in sorted(exam_pdfs_by_folder.get(folder, []))]
+                exam_pdfs = [pdf for pdf in pdfs if pdf.get('exam')]
+                if unit['data'].get('typ') == 'klausur' and not any(entry.get('exam') for entry in entries) and not exam_pdfs:
+                    pdfs.extend(entry for entry in entries if entry['kind'] == 'Original-PDF'
+                                and exam_pdf_candidate(entry['sourcePath'], declared_unit=True))
+                    if len(pdfs) == 1:
+                        exam_pdfs = [{**pdfs[0], 'exam': True}]
+                if exam_pdfs:
+                    unit['examPdfs'] = exam_pdfs
                 unit['materials'] = [entry['path'] for entry in entries]
                 unit['materialEntries'] = entries
                 for entry in unit['materialEntries']:

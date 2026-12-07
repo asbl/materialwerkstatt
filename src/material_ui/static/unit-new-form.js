@@ -1,11 +1,12 @@
 import { unitTypeSelect } from './unit-data.js';
+import { renderExamArchive } from './unit-exam-archive.js';
 import { escapeHtml as esc } from './ui-utils.js';
 
 // Formular „Neue Lerneinheit“ in der Einheitenansicht.
 // Eigenständiges Modul: Entwurf (getDraft/setDraft), Einheitenliste und alle Folgen des Anlegens
 // (onCreated) kommen als Argumente; das Formular liest keinen Zustand von units.js.
 export function createUnitNewForm({ api, getSection, getUnits, getDraft, setDraft, persistWorkspace, watchDetails,
-  normalizeThemeValue, isDeletingTheme, openThemeDeleteDialog, onCreated }) {
+  getExamArchive, examNavigation, normalizeThemeValue, isDeletingTheme, openThemeDeleteDialog, onCreated }) {
   let creatingUnit = false;
   function renderNewUnitForm() {
     const container = getSection().querySelector('[data-new-unit-form]');
@@ -23,6 +24,7 @@ export function createUnitNewForm({ api, getSection, getUnits, getDraft, setDraf
       <details data-create-context><summary>Weitere Angaben</summary><div class="grid"><label>Fach<input name="fach" required value="${esc(draft.fach)}"></label><label>Klasse<input name="klasse" required inputmode="numeric" value="${esc(draft.klasse)}"></label></div></details>
       <label>Erstes Datum (optional)<input type="date" name="datum" value="${esc(draft.datum)}"></label>
       <label class="unit-toggle"><input type="checkbox" name="datumsneutral" ${draft.datumsneutral ? 'checked' : ''}> Datumsneutral / wiederkehrend</label>
+      <section class="unit-exam-archive" data-exam-archive hidden></section>
       <button type="submit" ${creatingUnit ? 'disabled' : ''}>Lerneinheit anlegen</button><button type="button" data-cancel-new-unit>Abbrechen</button><p role="status"></p>`;
     const NEW_THEME = '__new__';
     const themeSelect = form.elements['thema'];
@@ -87,6 +89,16 @@ export function createUnitNewForm({ api, getSection, getUnits, getDraft, setDraf
       return { lerngruppe: getDraft().lerngruppe || '', thema: currentThemeValue(),
         ...Object.fromEntries(['titel', 'fach', 'klasse', 'datum', 'typ'].map(key => [key, form.elements[key].value.trim()]).concat([['datumsneutral', form.elements.datumsneutral.checked]])) };
     }
+    const examArchive = form.querySelector('[data-exam-archive]');
+    function updateExams() {
+      examArchive.hidden = form.elements.typ.value !== 'klausur';
+      if (!examArchive.hidden) renderExamArchive(examArchive, getExamArchive(), readForm(), examNavigation);
+    }
+    for (const name of ['typ', 'thema', 'thema-new', 'fach', 'klasse']) {
+      form.elements[name].addEventListener('input', updateExams);
+      form.elements[name].addEventListener('change', updateExams);
+    }
+    updateExams();
     form.addEventListener('input', () => { setDraft(readForm()); persistWorkspace(); });
     form.addEventListener('change', () => { setDraft(readForm()); persistWorkspace(); });
     form.querySelector('[data-cancel-new-unit]').onclick = () => {
