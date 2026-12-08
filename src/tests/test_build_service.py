@@ -196,7 +196,10 @@ def test_asset_build_skips_tex_fragments_and_libraries(tmp_path):
     assert calls[0][-1] == "diagram.tex"
 
 
-@pytest.mark.parametrize("dependency", ["material_core/builds.py", "course_sync/application.py", "quarto_render_guard.py"])
+@pytest.mark.parametrize("dependency", [
+    "material_core/builds.py", "material_core/typst_layout.lua",
+    "course_sync/application.py", "quarto_render_guard.py",
+])
 def test_desktop_fingerprint_tracks_shared_dependencies(tmp_path, monkeypatch, dependency):
     from material_ui import desktop
 
