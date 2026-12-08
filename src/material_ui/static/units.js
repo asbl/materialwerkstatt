@@ -893,7 +893,12 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
       }
       container.append(empty);
     }
+    // Faecher der gewaehlten Klasse fuer die Auswahl im Trenner-Dialog; sichtbar sind
+    // nur die Faecher, die in der aktuellen Auswahl wirklich vorkommen.
+    const classSubjects = [...new Set(displayedUnits().filter(unit => unit.klasse === schoolClass)
+      .map(unit => unit.fach).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
     const planningOptions = { host: container, api, schoolClass, schoolYear, schoolTerm,
+      subjects: classSubjects, visibleSubjects: new Set(visibleUnits.map(unit => unit.fach).filter(Boolean)),
       assign: (event, row, trigger) => assignToLesson(event, row, trigger),
       move: (event, row, trigger, unitPath) => moveLesson(event, row, trigger, unitPath),
       create: event => {

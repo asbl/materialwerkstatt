@@ -442,14 +442,24 @@ möglich. In **Alle Schuljahre** bleiben auch vergangene Trenner sichtbar. Ein
 gewählter Schuljahresfilter grenzt sie auf das jeweilige Schuljahr ein; die
 Begrenzung künftiger Schuljahre gilt weiterhin. Das Datum enthält zur eindeutigen
 Zuordnung auch die Jahreszahl.
-Ein Trenner gilt wahlweise für alle Klassen oder nur die ausgewählte Klasse.
+Ein Trenner gilt wahlweise für alle Klassen oder nur die ausgewählte Klasse; zusätzlich
+lässt er sich auf ein Fach eingrenzen. Klasse und Fach zusammen benennen einen Kurs, etwa
+Klasse 12 mit Fach Informatik für einen Q1-Kurs. Die Fachauswahl ist nur zusammen mit einer
+Klasse möglich, weil **Alle Klassen** bereits alle Fächer umfasst.
 Er erscheint als farbige Linie in derselben zeitlichen Liste wie die Einheiten und
 freien Termine, auch an unterrichtsfreien Tagen. Schuljahres- und Q-Halbjahresfilter
 gelten auch für eigene Trenner.
 
+Ein fachgebundener Trenner bleibt nur sichtbar, solange mindestens eine Einheit dieses
+Fachs in der aktuellen Auswahl steht; ein Filter auf ein anderes Fach oder eine Klasse
+ohne Einheiten dieses Fachs blendet ihn aus. Trenner ohne Klasse und Fach wie
+**Notenschluss** gelten dagegen überall und erscheinen in jeder Klasse und jedem Fach.
+
 Jeder eigene Trenner erscheint zugleich als **ganztägiger Termin** am gewählten
 Datum im Kalender, in der Agenda und am jeweiligen Tag unter Heute, mit derselben
 Farbe. Auch bereits gespeicherte Trenner werden automatisch berücksichtigt.
+Die Kursbindung steht dort als Hinweis in der Terminbeschreibung; Kalender und Agenda
+kennen keinen Kursfilter und zeigen den Termin unabhängig davon.
 Ändern von Titel, Datum oder Farbe und Löschen wirken unmittelbar auf den
 Kalendertermin; es gibt keine getrennten Kopien. Die Termine gehören zur lokalen
 Kalenderquelle **Unterrichtsplanung**.
