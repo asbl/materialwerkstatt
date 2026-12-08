@@ -5,6 +5,13 @@ import pymupdf
 import pytest
 
 from material_core.builds import BuildService
+from material_core.pandoc_typst import SKYLIGHTING
+
+
+def _pandoc_highlights_typst() -> bool:
+    """Ältere Pandoc-Versionen setzen Typst-Code nativ, ohne die Makros der Vorlage."""
+    result = subprocess.run(["pandoc", "-t", "typst", SKYLIGHTING], input="`x`", text=True, capture_output=True)
+    return "NormalTok" in result.stdout
 
 
 @pytest.mark.skipif(not all(shutil.which(exe) for exe in ("pandoc", "typst")), reason="Pandoc und Typst benötigt")
@@ -42,6 +49,7 @@ def test_default_build_keeps_typst_partials_includes_and_pagebreak(tmp_path, mon
         assert len(document) == 2
         assert "Aus dem Partial Aus dem Include" in document[0].get_text()
         assert "Zweite Seite" in document[1].get_text()
-        assert "Code: Testcode" in document[1].get_text()
+        code = "Code: Testcode" if _pandoc_highlights_typst() else "Testcode"
+        assert code in document[1].get_text()
     assert source.read_text(encoding="utf-8") == text
     assert not list(tmp_path.glob(".material-render-*"))
