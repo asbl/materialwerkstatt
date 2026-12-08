@@ -1789,6 +1789,89 @@ def test_exam_archive_ranks_topics_and_opens_older_exams(tmp_path):
         app.extensions['material_runtime'].close()
 
 
+def test_opening_worksheet_saves_edits_after_server_token_changes(unit_app):
+    from secrets import token_urlsafe
+    from test_material_ui import LiveServer, free_port, sync_playwright
+
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    app, service, parent = unit_app
+    app.testing = False
+    source = parent / '01_einstieg/ab.qmd'
+    target = source.with_name('zweites.qmd')
+    target.write_text('---\ntitle: Zweites Blatt\n---\nAufgabe\n', encoding='utf-8')
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('''
+            localStorage.setItem("material-ui:auto-render", "false");
+            localStorage.setItem("material-ui:auto-save", "false");
+        ''')
+        page.goto(f'{url}/?path={service.config.relative(source)}', wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        card = page.locator(f'.unit-card[data-unit-path="{service.config.relative(source.parent)}"]')
+        expand_unit(card)
+        link = card.locator(f'a[data-document-path="{service.config.relative(target)}"]')
+        link.wait_for()
+        page.locator('.editor-host .cm-content').click()
+        page.keyboard.press('Control+End')
+        page.keyboard.insert_text('Ungespeicherte Änderung')
+
+        # Die erste Speicherung soll noch den Token vor dem Neustart verwenden.
+        page.route('**/api/window/heartbeat', lambda route: route.fulfill(json={'requests': []}))
+        page.route('**/api/document/language-check', lambda route: route.abort())
+        page.route('**/api/check', lambda route: route.abort())
+        app.config['MATERIAL_CSRF_TOKEN'] = token_urlsafe(32)
+        saves = []
+        page.on('response', lambda response: saves.append(response.status)
+                if response.url.endswith('/api/document') and response.request.method == 'POST' else None)
+        link.click()
+        page.wait_for_url('**/*zweites.qmd', timeout=10000)
+        assert saves == [403, 200]
+        assert 'Ungespeicherte Änderung' in source.read_text(encoding='utf-8')
+        browser.close()
+
+
+def test_opening_exam_shows_server_warning_and_can_be_retried(unit_app):
+    from test_material_ui import LiveServer, free_port, sync_playwright
+
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    app, service, parent = unit_app
+    exam = parent / '01_einstieg/klausur.qmd'
+    exam.write_text('---\ntitle: Klassenarbeit\nkind: Klausur\n---\nAufgabe\n')
+    initial_path = service.config.relative(exam.with_name('ab.qmd'))
+    exam_path = service.config.relative(exam)
+    with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+        page.goto(f'{url}/?path={initial_path}', wait_until='networkidle')
+        page.locator('#viewButton-units').click()
+        card = page.locator(f'.unit-card[data-unit-path="{service.config.relative(exam.parent)}"]')
+        expand_unit(card)
+        link = card.get_by_role('link', name='Klausur: Klassenarbeit')
+        alert = page.get_by_role('alert').get_by_text('Der lokale Server antwortet nicht.', exact=False)
+        document_route = '**/api/document?*klausur.qmd'
+        heartbeat_route = '**/api/window/heartbeat'
+
+        page.route(document_route, lambda route: route.abort('connectionrefused'))
+        link.click()
+        alert.wait_for(state='visible')
+        assert page.url.endswith('ab.qmd')
+        alert.wait_for(state='hidden')
+
+        page.route(heartbeat_route, lambda route: route.abort('connectionrefused'))
+        alert.wait_for(state='visible')
+        page.unroute(heartbeat_route)
+        page.unroute(document_route)
+        alert.wait_for(state='hidden')
+        link.click()
+        page.wait_for_url('**/*klausur.qmd')
+        assert page.locator(f'[data-tab="{exam_path}"]').is_visible()
+        browser.close()
+
+
 def test_exam_archive_classification_sorting_and_workspace_state(tmp_path):
     from datetime import datetime, timezone
     import pymupdf

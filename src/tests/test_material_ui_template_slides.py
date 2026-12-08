@@ -236,8 +236,9 @@ def test_browser_reports_outdated_api_instead_of_hiding_slides_silently(material
 
         page.route('**/api/document?**', old_api)
         page.goto(url, wait_until='networkidle')
-        page.wait_for_function("document.querySelector('#renderStatus').textContent.includes('Server ist veraltet')")
-        assert 'Server neu starten' in page.locator('#renderStatus').inner_text()
+        warning = page.get_by_text('Der Material-UI-Server ist veraltet', exact=False)
+        warning.wait_for(state='visible')
+        assert 'Server neu starten' in warning.inner_text()
         page.locator('#headerMenuToggle').click()
         assert page.locator('#restartServer').is_visible()
         browser.close()

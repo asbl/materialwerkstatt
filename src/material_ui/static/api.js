@@ -3,6 +3,19 @@ import { assertCompatibility, resetCompatibility } from "./protocol.js";
 // Lesepfade, die nach einem Serverstart den kompletten Einheitenbestand aufbauen
 // (kalt deutlich über dem Standardlimit); wie /api/qmds mit großzügigem Zeitlimit.
 const SLOW_READS = new Set(["/api/units", "/api/units/folders"]);
+const TOKEN_META = 'meta[name="material-token"]';
+
+async function renewToken(meta, rejectedToken, signal) {
+  if (!meta || meta.content !== rejectedToken) return Boolean(meta?.content);
+  const response = await fetch("/", { cache: "no-store", mode: "same-origin", signal });
+  if (!response.ok) return false;
+  const page = document.createElement("template");
+  page.innerHTML = await response.text();
+  const token = page.content.querySelector(TOKEN_META)?.content;
+  // Ein paralleler Abruf kann den Token bereits erneuert haben.
+  if (meta.content === rejectedToken && token) meta.content = token;
+  return meta.content !== rejectedToken;
+}
 
 export async function api(url, options = {}) {
   const slowRead = SLOW_READS.has(url.split("?")[0]) && (options.method || "GET").toUpperCase() === "GET";
@@ -23,13 +36,24 @@ export async function api(url, options = {}) {
       contract = await assertCompatibility();
       if (controller.signal.aborted) throw new DOMException("Abgebrochen", "AbortError");
     }
-    const response = await fetch(url, {
+    const meta = document.querySelector(TOKEN_META);
+    const token = meta?.content || "";
+    const send = currentToken => fetch(url, {
       ...requestOptions,
       signal: controller.signal,
       headers: { ...headers,
         ...(contract ? { "X-Material-API-Version": String(contract.apiVersion), "X-Material-Capabilities": contract.capabilities.join(",") } : {}),
-        "X-Material-Token": document.querySelector('meta[name="material-token"]')?.content || "" }
+        "X-Material-Token": currentToken }
     });
+    let response = await send(token);
+    if (endpoint.startsWith("/api/") && response.status === 403) {
+      const error = await response.clone().json().catch(() => null);
+      // Nur diese Ablehnung erfolgt garantiert vor dem Schreibvorgang.
+      if (error?.error?.message === "Ungültiger Anfrage-Token. Bitte Seite neu laden."
+        && await renewToken(meta, token, controller.signal)) {
+        response = await send(meta.content);
+      }
+    }
     if (!response.ok) {
       if ([403, 426].includes(response.status)) resetCompatibility();
       const error = await response.json().catch(() => null);
@@ -54,7 +78,10 @@ export async function api(url, options = {}) {
       failure.retryable = !signal?.aborted;
       throw failure;
     }
-    if (error instanceof TypeError) error.retryable = true;
+    if (error instanceof TypeError) {
+      error.retryable = true;
+      error.connectionFailure = true;
+    }
     throw error;
   } finally {
     clearTimeout(timer);

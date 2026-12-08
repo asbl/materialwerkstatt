@@ -130,9 +130,20 @@ body {
   overflow: hidden;
 }
 
-body:has(> .startup-screen) > :is(.skip-link, .app-header, .workspace) {
+body:has(> .startup-screen) > :is(.skip-link, .app-header, .workspace, [role="alert"]) {
   visibility: hidden;
 }
+
+.app-warning {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--danger);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+  font-weight: 600;
+}
+
+.app-warning:empty { display: none; }
 
 .startup-screen {
   position: fixed;
