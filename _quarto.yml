@@ -59,6 +59,7 @@ filters:
   - src/quarto/filters/exam.lua
   - src/quarto/filters/rechenfolge.lua
   - src/quarto/filters/antwortfelder.lua
+  - src/quarto/filters/autorenlayout.lua
 
 template-partials:
   - src/quarto/templates/student-fields.typst

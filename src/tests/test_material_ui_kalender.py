@@ -2210,6 +2210,81 @@ def test_planning_markers_roundtrip_and_conflicts(app_with_kalender):
     assert client.get(url).json['rows'] == []
 
 
+def test_planning_marker_fach_scope_binds_to_course(app_with_kalender):
+    """Ein Fach grenzt einen Trenner auf einen Kurs ein; "alle Klassen" bleibt fachfrei."""
+    client = app_with_kalender.test_client()
+    url = '/api/plugins/kalender/planning-markers'
+    global_marker = client.post(url, json={
+        'titel': 'Notenschluss', 'datum': '2027-01-15', 'farbe': '#02e81d', 'klasse': ''}).json
+    course_marker = client.post(url, json={
+        'titel': 'Projektabgabe', 'datum': '2026-12-11', 'farbe': '#d99a36',
+        'klasse': 'klasse-12', 'fach': 'informatik'}).json
+    assert course_marker['klasse'] == 'klasse-12'
+    assert course_marker['fach'] == 'informatik'
+    assert global_marker['fach'] == ''
+    assert client.get(url).json['rows'] == [global_marker, course_marker]
+    # Das Fach ohne Klasse bedeutet "alle Klassen" und wird nicht gespeichert.
+    assert client.post(url, json={
+        'titel': 'Ohne Klasse', 'datum': '2026-12-12', 'farbe': '#d99a36', 'fach': 'informatik',
+    }).json['fach'] == ''
+    # Der Kalendertermin nennt die Kursbindung, damit die Beschraenkung sichtbar bleibt.
+    event = client.get('/api/plugins/kalender/events?from=2026-12-11&to=2026-12-11').json['events'][0]
+    assert 'Gilt für Klasse 12, Fach informatik.' in event['description']
+    assert 'Gilt für' not in client.get(
+        '/api/plugins/kalender/events?from=2027-01-15&to=2027-01-15').json['events'][0]['description']
+    for patch in [{'fach': 'Info'}, {'fach': '../info'}, {'fach': 5}]:
+        assert client.post(url, json={**course_marker, **patch}).status_code == 400
+
+
+def test_browser_marker_fach_visibility_follows_visible_units(app_with_kalender):
+    """Ein fachgebundener Trenner erscheint nur, solange sein Fach in der Auswahl steht."""
+    if sync_playwright is None:
+        pytest.skip('Playwright ist nicht installiert')
+    from datetime import timedelta
+
+    app = app_with_kalender
+    client = app.test_client()
+    day = date.today().isoformat()
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    for fach, titel, datum in (('mathematik', 'Potenzen', day), ('informatik', 'Projekt', tomorrow)):
+        assert client.post('/api/units/new', json={
+            'fach': fach, 'klasse': '05', 'thema': 'Einstieg', 'titel': titel, 'datum': datum,
+        }).status_code == 201
+    service = app.extensions['material_runtime'].plugins.contexts['kalender'].service
+    service.storage.write_json(service.storage.shared_path('planning-markers.json'), [
+        {'id': 'global', 'revision': 'r1', 'titel': 'Notenschluss', 'datum': day,
+         'farbe': '#02e81d', 'klasse': '', 'fach': ''},
+        {'id': 'kurs', 'revision': 'r2', 'titel': 'Projektabgabe', 'datum': tomorrow,
+         'farbe': '#d99a36', 'klasse': 'klasse-05', 'fach': 'informatik'},
+    ])
+    with LiveServer(app, free_port()) as url, sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:active-view", "units")')
+        page.goto(url, wait_until='networkidle')
+        page.locator('.unit-plan-marker').first.wait_for()
+        page.wait_for_selector('.unit-card')
+        shown = lambda: page.locator('.unit-plan-marker').all_inner_texts()
+        # Beide Faecher stehen in der Auswahl: der Kurs-Trenner gehoert dazu.
+        assert any('Projektabgabe' in text for text in shown())
+        assert any('Notenschluss' in text for text in shown())
+        assert page.locator('.unit-plan-marker button').first.get_attribute('title').startswith('Trenner bearbeiten')
+        # Mit Fachfilter Mathematik verschwindet der Informatik-Trenner, der globale bleibt.
+        # Das Filtermenue bleibt ueber den Neuaufbau der Sektion hinweg geoeffnet.
+        page.locator('.unit-filters > summary').click()
+        page.wait_for_selector('.unit-filters[open]')
+        page.locator('[data-subject-filter]').select_option('mathematik')
+        page.wait_for_function(
+            "() => ![...document.querySelectorAll('.unit-plan-marker')].some(el => el.textContent.includes('Projektabgabe'))")
+        assert any('Notenschluss' in text for text in shown())
+        # Zurueck auf Informatik: der Trenner traegt seine Kursbindung im Tooltip.
+        page.locator('[data-subject-filter]').select_option('informatik')
+        page.locator('.unit-plan-marker', has_text='Projektabgabe').wait_for()
+        assert page.locator('.unit-plan-marker button', has_text='Projektabgabe').get_attribute(
+            'title') == 'Trenner bearbeiten (Klasse 05 · Fach Informatik)'
+        browser.close()
+
+
 def test_browser_edit_preserves_lesson_when_loading_fails(app_with_kalender):
     if sync_playwright is None:
         pytest.skip('Playwright ist nicht installiert')

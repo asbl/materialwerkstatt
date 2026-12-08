@@ -47,6 +47,7 @@ def test_slides_require_template_even_when_old_deck_exists(material_root):
 def test_render_rebuilds_matching_slides_and_preserves_backup(material_root, monkeypatch, extension):
     import material_ui.slides as slides_module
 
+    monkeypatch.setenv('MATERIAL_RENDERER', 'quarto')
     source = material_root / f'folie.{extension}'
     source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/quarto/templates/worksheet-retro.typst', 'typst'))
     runtime = material_app.current_runtime()
@@ -100,6 +101,7 @@ def test_pdf_survives_optional_worksheet_deck_failure(material_root, monkeypatch
     from excalideck.generator import DeckDependencyError
     from excalideck.outline import parse_outline
 
+    monkeypatch.setenv('MATERIAL_RENDERER', 'quarto')
     source = material_root / 'blatt.qmd'
     source.write_text(set_template(
         '## Aufgaben\n\n:::: {.columns}\n::: {.column}\n## Ziffernkarten\n\nText\n:::\n::::\n',
@@ -135,6 +137,7 @@ def test_pdf_survives_optional_worksheet_deck_failure(material_root, monkeypatch
 def test_render_plain_pdf_does_not_create_slides(material_root, monkeypatch):
     import material_ui.slides as slides_module
 
+    monkeypatch.setenv('MATERIAL_RENDERER', 'quarto')
     source = material_root / 'blatt.qmd'
     source.write_text('---\nformat: pdf\ndeck-design: retro\n---\n\n## Einstieg\n')
     renderer = material_app.services().render
@@ -233,8 +236,9 @@ def test_browser_reports_outdated_api_instead_of_hiding_slides_silently(material
 
         page.route('**/api/document?**', old_api)
         page.goto(url, wait_until='networkidle')
-        page.wait_for_function("document.querySelector('#renderStatus').textContent.includes('Server ist veraltet')")
-        assert 'Server neu starten' in page.locator('#renderStatus').inner_text()
+        warning = page.get_by_text('Der Material-UI-Server ist veraltet', exact=False)
+        warning.wait_for(state='visible')
+        assert 'Server neu starten' in warning.inner_text()
         page.locator('#headerMenuToggle').click()
         assert page.locator('#restartServer').is_visible()
         browser.close()

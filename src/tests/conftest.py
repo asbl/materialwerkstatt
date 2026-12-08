@@ -1,4 +1,4 @@
-"""Shared fixtures for tests that render Markdown through exam.lua via quarto pandoc."""
+"""Shared fixtures for tests that render Markdown through exam.lua via pandoc."""
 import os
 from pathlib import Path
 import shutil
@@ -38,11 +38,11 @@ def no_course_runtime_prewarm(monkeypatch):
 @pytest.fixture
 def render_exam_lua():
     """Render Markdown through exam.lua. Usage: render_exam_lua(source, target, extract_media=None)."""
-    if shutil.which("quarto") is None:
-        pytest.skip("Quarto fehlt")
+    if shutil.which("pandoc") is None:
+        pytest.skip("Pandoc fehlt")
 
     def _render(source, target="typst", extract_media=None):
-        cmd = ["quarto", "pandoc", "--from", "markdown", "--to", target, "--lua-filter", str(EXAM_LUA_FILTER)]
+        cmd = ["pandoc", "--from", "markdown", "--to", target, "--lua-filter", str(EXAM_LUA_FILTER)]
         if extract_media:
             cmd.append(f"--extract-media={extract_media}")
         return subprocess.run(cmd, input=source, text=True, capture_output=True, timeout=30)

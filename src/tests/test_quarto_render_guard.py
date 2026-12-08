@@ -11,7 +11,6 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from material_ui.plugins.office import converter
 import project_tasks
 from quarto_render_guard import MANAGED_RENDER_VARIABLE, main, managed_render_environment
 
@@ -45,14 +44,8 @@ def test_task_runner_authorizes_quarto_subprocess_only(monkeypatch, tmp_path, ac
     assert MANAGED_RENDER_VARIABLE not in os.environ
 
 
-def test_import_runner_authorizes_quarto_subprocess(monkeypatch, tmp_path):
-    calls = []
-    monkeypatch.setattr(converter.subprocess, "run", lambda command, **kwargs: calls.append(kwargs))
-    converter._run([converter.QUARTO, "render", "blatt.qmd"], cwd=tmp_path)
-    assert calls[-1]["env"][MANAGED_RENDER_VARIABLE] == "1"
-
-
 def test_preview_relocates_artifacts_on_interrupt(monkeypatch, tmp_path):
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
     monkeypatch.setattr(project_tasks, "_build_tikz_svg_assets", lambda: None)
     source = tmp_path / "blatt.qmd"

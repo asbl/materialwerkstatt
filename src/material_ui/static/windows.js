@@ -17,7 +17,7 @@ function sessionIdentifier() {
   }
 }
 
-export function createWindowController({ api, onOpenPath, onOpenImport, interval = 2000 }) {
+export function createWindowController({ api, onOpenPath, onOpenImport, onConnectionChange, interval = 2000 }) {
   let timer = null;
   let stopped = false;
 
@@ -40,20 +40,23 @@ export function createWindowController({ api, onOpenPath, onOpenImport, interval
   }
 
   async function heartbeat() {
+    let data;
+    let failure = null;
     try {
-      const data = await api("/api/window/heartbeat", {
+      data = await api("/api/window/heartbeat", {
         method: "POST",
         body: JSON.stringify({ session: sessionIdentifier() }),
         timeout: 5000
       });
-      for (const request of data.requests || []) {
-        if (request.path) onOpenPath(request.path);
-        else if (request.import) onOpenImport(request.import);
-      }
-    } catch {
-      // Server gerade nicht erreichbar: der nächste Herzschlag versucht es erneut.
+    } catch (error) {
+      failure = error;
     }
     if (!stopped) timer = setTimeout(heartbeat, interval);
+    onConnectionChange(failure);
+    for (const request of data?.requests || []) {
+      if (request.path) onOpenPath(request.path);
+      else if (request.import) onOpenImport(request.import);
+    }
   }
 
   function start() {

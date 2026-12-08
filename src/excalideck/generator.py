@@ -9,6 +9,7 @@ ueberschrieben, weil annotierte Decks die Quelle der Wahrheit sind.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -67,6 +68,7 @@ BOX_PADDING_X = 28.0
 BOX_PADDING_Y = 20.0
 MODEL_FILTER = template_roots.SUPPORT / "filters" / "exam.lua"
 MATH_PATTERN = re.compile(r"(?<!\\)\$(?:[^$]+|\$[\s\S]+?\$)\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]")
+PANDOC = os.environ.get("PANDOC", "pandoc")
 FONT_ROOT = Path(__file__).parent / "present/node_modules/@excalidraw/excalidraw/dist/prod/fonts"
 FONT_DIRECTORIES = {
     "Normal": ("Liberation", "Liberation Sans"),
@@ -103,11 +105,11 @@ class FormulaRenderError(ModelRenderError):
 def _math_document(markdown: str) -> dict | None:
     if not MATH_PATTERN.search(markdown) and not re.search(r"\*\*.+?\*\*|__.+?__", markdown):
         return None
-    if shutil.which("quarto") is None:
-        raise DeckDependencyError("Formeln in Folien benoetigen Quarto und Typst.")
+    if shutil.which(PANDOC) is None:
+        raise DeckDependencyError("Formeln in Folien benötigen Pandoc.")
     try:
         parsed = run_process(
-            ["quarto", "pandoc", "--from", "markdown+tex_math_single_backslash+hard_line_breaks", "--to", "json", "--fail-if-warnings"],
+            [PANDOC, "--from", "markdown+tex_math_single_backslash+hard_line_breaks", "--to", "json", "--fail-if-warnings"],
             input=markdown, text=True, capture_output=True, timeout=60, check=False,
         )
     except subprocess.TimeoutExpired as error:
@@ -328,8 +330,8 @@ def _expand_svg_viewbox(svg: str, padding: float = 0.0) -> str:
 
 @lru_cache(maxsize=128)
 def _render_formula_svg(markdown: str, fontsize: int, font: str, color: str, width: float | None = None) -> str:
-    if shutil.which("quarto") is None or shutil.which("typst") is None:
-        raise DeckDependencyError("Formeln in Folien benoetigen Quarto und Typst.")
+    if shutil.which(PANDOC) is None or shutil.which("typst") is None:
+        raise DeckDependencyError("Formeln in Folien benoetigen Pandoc und Typst.")
     document = _math_document(markdown)
     if document is None:
         raise FormulaRenderError("Der Text enthaelt keine gueltige Markdown-Formel.")
@@ -347,7 +349,7 @@ def _render_formula_svg(markdown: str, fontsize: int, font: str, color: str, wid
     check_math(document)
     try:
         converted = run_process(
-            ["quarto", "pandoc", "--from", "json", "--to", "typst", "--fail-if-warnings"],
+            [PANDOC, "--from", "json", "--to", "typst", "--fail-if-warnings"],
             input=json.dumps(document), text=True, capture_output=True, timeout=60, check=False,
         )
         if converted.returncode:
@@ -402,16 +404,15 @@ def _render_marker_svg_cached(marker: str, filter_path: Path, filter_content: by
     Filterinhalt nur einmal gezeichnet (lru_cache). Filteraenderungen erzeugen
     auch im laufenden UI-Prozess neue Bilder.
     """
-    if shutil.which("quarto") is None:
+    if shutil.which(PANDOC) is None:
         raise DeckDependencyError(
-            "Quarto fehlt zum Zeichnen von Kuerzeln. Installation: "
-            "https://quarto.org (oder Kuerzel durch ![](pfad.svg) ersetzen)."
+            "Pandoc fehlt zum Zeichnen von Kürzeln. Installation unter https://pandoc.org."
         )
     with tempfile.TemporaryDirectory() as tmp:
         media = Path(tmp)
         result = run_process(
             [
-                "quarto", "pandoc", "--from", "markdown", "--to", "typst",
+                PANDOC, "--from", "markdown", "--to", "typst",
                 "--lua-filter", str(filter_path),
                 "--extract-media", str(media),
             ],

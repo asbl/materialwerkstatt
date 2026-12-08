@@ -7,19 +7,20 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
+from material_core.builds import BuildService
 from requirements import needs_content
 
 
 ROOT = Path(__file__).resolve().parents[2]
 FILTER = ROOT / "src/quarto/filters/exam.lua"
 SVG = {"svg": "http://www.w3.org/2000/svg"}
-pytestmark = pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
 
 def render(source: str, target: str, media: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
-            "quarto", "pandoc", "--from", "markdown", "--to", target,
+            "pandoc", "--from", "markdown", "--to", target,
             "--lua-filter", str(FILTER), "--extract-media", str(media),
         ],
         input=source,
@@ -300,12 +301,8 @@ def test_self_diagnosis_renders_two_native_landscape_pages(tmp_path):
         .replace("include-in-header: exam-header.tex", f"include-in-header: {ROOT}/src/quarto/templates/exam-header.tex"),
         encoding="utf-8",
     )
-    result = subprocess.run(
-        ["quarto", "render", str(document), "--to", "pdf"],
-        cwd=tmp_path, capture_output=True, text=True, timeout=90, check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    with pymupdf.open(document.with_suffix(".pdf")) as rendered:
+    pdf = BuildService(tmp_path, subprocess.run).build_document(document).pdf_path
+    with pymupdf.open(pdf) as rendered:
         assert len(rendered) == 2
         for page in rendered:
             assert page.rect.width == pytest.approx(841.89, abs=0.1)

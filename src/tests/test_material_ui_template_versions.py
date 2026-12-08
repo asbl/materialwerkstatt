@@ -53,7 +53,7 @@ def test_api_publish_pins_new_documents_and_only_explicitly_updates_old_ones(ver
     assert client.post("/api/template-drafts/save", json={"draft": draft, "fontsize": "13pt"}).status_code == 400
 
 
-@pytest.mark.skipif(not shutil.which("quarto"), reason="Quarto fehlt")
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
 def test_api_pdf_preview_does_not_change_source_or_release(version_app):
     app, source, v1 = version_app
     original = source.read_text()

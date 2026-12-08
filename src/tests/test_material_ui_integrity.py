@@ -56,6 +56,7 @@ def test_artifact_cleanup_preserves_authored_sources(client, tmp_path, monkeypat
 def test_cli_build_uses_document_manifest_and_preserves_sources(tmp_path, monkeypatch):
     import project_tasks
 
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
     monkeypatch.setattr(project_tasks, "_build_tikz_svg_assets", lambda: None)
     source = tmp_path / "blatt.test.qmd"

@@ -97,7 +97,7 @@ def test_display_math_with_trailing_text_preserves_following_slide(tmp_path: Pat
     assert outline.slides[0].blocks[0].lines == tuple(formula.splitlines())
 
 
-@pytest.mark.skipif(not shutil.which("quarto") or not shutil.which("typst"), reason="Quarto/Typst fehlen")
+@pytest.mark.skipif(not shutil.which("pandoc") or not shutil.which("typst"), reason="Pandoc/Typst fehlen")
 @pytest.mark.parametrize("formula", ["$a +\nb$", "$$x^2$$ und weiter.", "$$\nx^2\n$$ und weiter."])
 def test_multiline_inline_and_display_formulas_generate_images(tmp_path: Path, formula: str) -> None:
     source = tmp_path / "formula.md"
@@ -107,13 +107,13 @@ def test_multiline_inline_and_display_formulas_generate_images(tmp_path: Path, f
     assert [element["text"] for element in data["elements"] if element["type"] == "text"] == ["Formel"]
 
 
-@pytest.mark.skipif(not shutil.which("quarto"), reason="Quarto fehlt")
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
 @pytest.mark.parametrize("content", ["`$x$`", r"Kosten: \$5 und \$10.", "$5 und $10"])
 def test_literal_dollar_signs_are_not_math(content: str) -> None:
     assert _math_document(content) is None
 
 
-@pytest.mark.skipif(not shutil.which("quarto") or not shutil.which("typst"), reason="Quarto/Typst fehlen")
+@pytest.mark.skipif(not shutil.which("pandoc") or not shutil.which("typst"), reason="Pandoc/Typst fehlen")
 @pytest.mark.parametrize("formula", [r"$\mathclap{x}$", r"$\notacommand{x}$"])
 def test_unsupported_math_is_rejected_instead_of_rendering_latex(tmp_path: Path, formula: str) -> None:
     source = tmp_path / "formula.md"
@@ -123,21 +123,21 @@ def test_unsupported_math_is_rejected_instead_of_rendering_latex(tmp_path: Path,
     assert not source.with_suffix(".excalidraw").exists()
 
 
-@pytest.mark.skipif(not shutil.which("quarto") or not shutil.which("typst"), reason="Quarto/Typst fehlen")
+@pytest.mark.skipif(not shutil.which("pandoc") or not shutil.which("typst"), reason="Pandoc/Typst fehlen")
 @pytest.mark.parametrize("formula", [r"$\color{red}{x}$", r"$\textcolor{blue}{x}$"])
 def test_lossy_latex_colors_report_actionable_error(formula: str) -> None:
     with pytest.raises(FormulaRenderError, match=r"LaTeX-Farben.*\[Rot"):
         _render_formula_svg(formula, 36, "Normal", "#000000")
 
 
-@pytest.mark.skipif(not shutil.which("quarto"), reason="Quarto fehlt")
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
 def test_blank_lines_in_formula_are_not_silently_rendered_as_text() -> None:
     with pytest.raises(FormulaRenderError, match="Leerzeilen"):
         _math_document("$$\nx = 1\n\ny = 2\n$$")
 
 
 @needs_excalidraw_fonts
-@pytest.mark.skipif(not shutil.which("quarto") or not shutil.which("typst"), reason="Quarto/Typst fehlen")
+@pytest.mark.skipif(not shutil.which("pandoc") or not shutil.which("typst"), reason="Pandoc/Typst fehlen")
 @pytest.mark.parametrize("font", FONT_DIRECTORIES)
 def test_formula_fonts_render_without_fallback(font: str) -> None:
     content = "Überschrift Größe $x^2$"
@@ -177,7 +177,7 @@ def test_expand_svg_viewbox_keeps_contained_svg_unchanged() -> None:
     assert _expand_svg_viewbox(svg, padding=2.0) == svg
 
 
-@pytest.mark.skipif(not shutil.which("quarto") or not shutil.which("typst"), reason="Quarto/Typst fehlen")
+@pytest.mark.skipif(not shutil.which("pandoc") or not shutil.which("typst"), reason="Pandoc/Typst fehlen")
 @pytest.mark.parametrize("formula", [
     "$(9^9)^9$ oder $9^(9^9)$",
     "Ohne Klammern liest man $9^9^9$ als $9^(9^9)$",
@@ -208,7 +208,7 @@ def test_missing_formula_font_reports_installation_hint(tmp_path: Path, monkeypa
 
 
 @needs_excalidraw_fonts
-@pytest.mark.skipif(not shutil.which("quarto") or not shutil.which("typst"), reason="Quarto/Typst fehlen")
+@pytest.mark.skipif(not shutil.which("pandoc") or not shutil.which("typst"), reason="Pandoc/Typst fehlen")
 def test_formulas_are_embedded_as_svg_in_all_text_kinds(tmp_path: Path) -> None:
     source = tmp_path / "math.md"
     source.write_text(
@@ -237,7 +237,7 @@ def test_formulas_are_embedded_as_svg_in_all_text_kinds(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("formula", [r"\(\frac{1}{2}\)", r"\[\sqrt{2}\]"])
-@pytest.mark.skipif(not shutil.which("quarto") or not shutil.which("typst"), reason="Quarto/Typst fehlen")
+@pytest.mark.skipif(not shutil.which("pandoc") or not shutil.which("typst"), reason="Pandoc/Typst fehlen")
 def test_backslash_math_delimiters_render(formula: str) -> None:
     svg = _render_formula_svg(formula, 36, "Normal", "#000000")
     assert "<path" in svg
@@ -245,7 +245,7 @@ def test_backslash_math_delimiters_render(formula: str) -> None:
 
 def test_formula_dependencies_report_error(monkeypatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda command: None)
-    with pytest.raises(DeckDependencyError, match="Quarto und Typst"):
+    with pytest.raises(DeckDependencyError, match="Pandoc und Typst"):
         _render_formula_svg("$dependency_test$", 36, "Normal", "#000000")
 
 
@@ -507,7 +507,7 @@ def test_frontmatter_titel_und_untertitel_ohne_titelzeile(tmp_path: Path) -> Non
     )
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 def test_model_cache_refreshes_when_filter_changes(tmp_path: Path, monkeypatch) -> None:
     import excalideck.generator as generator
 
@@ -524,7 +524,7 @@ def test_model_cache_refreshes_when_filter_changes(tmp_path: Path, monkeypatch) 
     assert '#fdecea' not in second
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 def test_presentation_rebuild_uses_updated_filter_in_same_process(tmp_path: Path, monkeypatch) -> None:
     from types import SimpleNamespace
 
@@ -556,7 +556,7 @@ def test_presentation_rebuild_uses_updated_filter_in_same_process(tmp_path: Path
     assert "#fdecea" not in svg
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 @pytest.mark.parametrize("marker,aspect_ratio", [
     ("[Modell rechenstrich | knoten=52,12,13 | spruenge=-40,+1]", 460 / 95),
     ("[Modell flaeche | oben=26 | links=14]", 460 / 180),
@@ -575,7 +575,7 @@ def test_generate_deck_zeichnet_modellkuerzel_automatisch(tmp_path: Path, marker
     assert images[0]["width"] / images[0]["height"] == pytest.approx(aspect_ratio, rel=0.01)
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 def test_generate_deck_zeichnet_geometrie_und_faerbt_rot(tmp_path: Path) -> None:
     outline = tmp_path / "klausur-deck.md"
     outline.write_text(
@@ -601,7 +601,7 @@ def test_generate_deck_zeichnet_geometrie_und_faerbt_rot(tmp_path: Path) -> None
     assert rot[0]["strokeColor"].lower() == "#c62828"
 
 
-@pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 def test_ungueltiges_modellkuerzel_meldet_klar(tmp_path: Path) -> None:
     outline = tmp_path / "kaputt-modell-deck.md"
     outline.write_text(

@@ -157,7 +157,7 @@ def test_local_catalog_never_exports_protected_templates(versions):
     assert not (versions.root / "src/quarto/template-releases").exists()
 
 
-@pytest.mark.skipif(not shutil.which("quarto"), reason="Quarto ist nicht installiert")
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc ist nicht installiert")
 def test_actual_typst_build_keeps_v1_fontsize_after_v2_and_live_partial_change(versions):
     import pymupdf
     source, text, v1 = document(versions)

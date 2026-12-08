@@ -185,7 +185,7 @@ Ein führender `#`-Titel wird für PDF und Deck als gemeinsame Titelfolie verwen
 ohne Titel entsteht keine zusätzliche Standardtitelseite.
 Folien-PDFs halten jede `##`-Sektion auf einer Seite; bei Bedarf wird der gesamte
 Inhalt proportional verkleinert. Die benötigten Filter und Template-Teile werden
-auch außerhalb der Quarto-Render-Verzeichnisse mitgegeben. Auto-Speichern und Auto-Render werden im
+auch außerhalb der Renderverzeichnisse mitgegeben. Auto-Speichern und Auto-Render werden im
 Einstellungsmenü (Zahnrad) ein- und ausgeschaltet.
 
 Unter „Neues Material“ kann der Typ „Excalidraw-Folien“ samt gemeinsamer
@@ -1257,7 +1257,7 @@ python3 -m pytest src/tests/test_material_ui.py src/tests/test_material_ui_integ
 ```
 
 Browserprüfungen benötigen Playwright mit installiertem Chromium. Moodle- und
-Quarto-Aufträge werden in den betreffenden Tests durch lokale Testfunktionen
+Render-Aufträge werden in den betreffenden Tests durch lokale Testfunktionen
 ersetzt; es werden keine Remote-Moodle-Aktionen ausgeführt.
 Die Robustheitsprüfungen decken konkurrierendes Anlegen, volle Datenträger,
 defekte Indexeinträge, fehlende/veraltete PDFs, Verbindungsabbrüche,

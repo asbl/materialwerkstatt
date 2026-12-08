@@ -138,6 +138,27 @@ def test_build_writes_catalogue_with_header_and_examples(project):
     assert EXAMPLE in catalogue
 
 
+def test_catalogue_keeps_previous_pdf_if_compilation_fails(project, monkeypatch):
+    from types import SimpleNamespace
+
+    setup_project(project)
+    write_template("workout")
+    output = FACH.vorlagen / "build" / "vorlagen-katalog.pdf"
+    output.parent.mkdir()
+    output.write_bytes(b"Vorheriges PDF")
+
+    def fail(_inputs, source, work, *_args):
+        assert source.name == "vorlagen-katalog.qmd"
+        assert work.parent.parent == output.parent
+        return SimpleNamespace(returncode=1, stdout="TeX-Fehler")
+
+    monkeypatch.setattr(vorlagen, "render_latex", fail)
+    built, problems = vorlagen.build(FACH)
+    assert len(built) == 1
+    assert "TeX-Fehler" in problems[0]
+    assert output.read_bytes() == b"Vorheriges PDF"
+
+
 def test_build_reports_templates_without_latex_blocks(project):
     setup_project(project)
     (FACH.vorlagen / "quelle").mkdir(parents=True)

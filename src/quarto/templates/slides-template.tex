@@ -47,6 +47,7 @@ $if(outertheme)$
 \useoutertheme[$for(outerthemeoptions)$$outerthemeoptions$$sep$,$endfor$]{$outertheme$}
 $endif$
 $font-settings.latex()$
+$common.latex()$
 
 \usepackage[most]{tcolorbox}
 \usetikzlibrary{arrows.meta,calc,positioning}
@@ -144,6 +145,10 @@ $font-settings.latex()$
   right=2mm,
   top=1mm,
   bottom=1mm
+}
+\newcommand{\antwortkasten}[1]{%
+  \begin{tcolorbox}[height=#1,colback=didaktikgray,colframe=didaktikgray,arc=1mm]
+  \end{tcolorbox}%
 }
 
 $for(header-includes)$

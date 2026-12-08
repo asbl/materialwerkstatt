@@ -24,6 +24,15 @@ from .helpers import (  # noqa: E402
 )
 
 
+def _marker_scope(marker: dict[str, Any]) -> str:
+    """Klassen- und Fachbindung eines Trenners als Satzteil der Terminbeschreibung."""
+    parts = []
+    if marker.get('klasse'):
+        parts.append(f"Klasse {marker['klasse'].replace('klasse-', '')}")
+    if marker.get('fach'):
+        parts.append(f"Fach {marker['fach']}")
+    return f" Gilt für {', '.join(parts)}." if parts else ''
+
 
 class KalenderService:
     """CalDAV-Abgleich, lokaler JSON-Cache und Abfragen für Kalender und Agenda.
@@ -971,7 +980,7 @@ class KalenderService:
              'calendar': 'Unterrichtsplanung', 'account': '', 'kind': 'event',
              'location': '', 'url': '', 'color': marker['farbe'], 'planningMarker': marker['id'],
              'description': 'Trenner der Unterrichtsplanung. Bearbeiten unter Unterrichtseinheiten.'
-                            + (f" Klasse {marker['klasse'].replace('klasse-', '')}." if marker['klasse'] else '')}
+                            + _marker_scope(marker)}
             for marker in self.planning_markers()['rows']
             if begin.isoformat() <= marker['datum'] <= finish.isoformat()
         ]
@@ -981,7 +990,8 @@ class KalenderService:
             raise InvalidInput('Angaben zum Trenner fehlen.')
         deleting = payload.get('delete') is True
         if not deleting:
-            title, day, color, grade = (payload.get(key, '') for key in ('titel', 'datum', 'farbe', 'klasse'))
+            title, day, color, grade, subject = (payload.get(key, '')
+                                                 for key in ('titel', 'datum', 'farbe', 'klasse', 'fach'))
             if not isinstance(title, str) or not title.strip() or len(title) > 120:
                 raise InvalidInput('Bitte einen Titel mit höchstens 120 Zeichen angeben.')
             if not isinstance(day, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
@@ -994,6 +1004,12 @@ class KalenderService:
                 raise InvalidInput('Bitte eine gültige Farbe wählen.')
             if not isinstance(grade, str) or (grade and not re.fullmatch(r'klasse-(0[1-9]|1[0-3])', grade)):
                 raise InvalidInput('Ungültige Klasse.')
+            # Das Fach grenzt einen Trenner auf einen Kurs ein; es gilt nur zusammen
+            # mit einer Klasse, weil "alle Klassen" fuer alle Faecher steht.
+            if not isinstance(subject, str) or (subject and not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', subject)):
+                raise InvalidInput('Ungültiges Fach.')
+            if not grade:
+                subject = ''
         with self.lock:
             rows = self.planning_markers()['rows']
             original = next((row for row in rows if row['id'] == payload.get('id')), None)
@@ -1005,7 +1021,8 @@ class KalenderService:
                 rows.remove(original)
             if not deleting:
                 marker = {'id': original['id'] if original else str(uuid4()), 'revision': str(uuid4()),
-                          'titel': title.strip(), 'datum': day, 'farbe': color.lower(), 'klasse': grade}
+                          'titel': title.strip(), 'datum': day, 'farbe': color.lower(), 'klasse': grade,
+                          'fach': subject}
                 rows.append(marker)
             self.storage.write_json(self.storage.shared_path('planning-markers.json'), rows)
         return {'deleted': True} if deleting else marker

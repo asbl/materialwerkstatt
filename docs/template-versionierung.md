@@ -131,4 +131,4 @@ Historie rekonstruiert werden; die heutige Vorlage kann ihn nicht rückwirkend s
 
 Die Versionierung schützt vor nachträglichen Template-Änderungen. Für langfristig
 identische Umbrüche müssen zusätzlich verwendete Schriften und Versionen von
-Quarto, Pandoc und Typst beziehungsweise LaTeX reproduzierbar festgehalten werden.
+Pandoc und Typst beziehungsweise LaTeX reproduzierbar festgehalten werden.

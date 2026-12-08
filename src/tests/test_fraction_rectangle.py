@@ -9,7 +9,7 @@ import pytest
 from excalideck.generator import generate_deck
 
 
-@pytest.mark.skipif(not shutil.which('quarto') or not shutil.which('typst'), reason='Quarto/Typst fehlt')
+@pytest.mark.skipif(not shutil.which('pandoc') or not shutil.which('typst'), reason='Pandoc/Typst fehlt')
 def test_fraction_rectangles_preserve_whole_and_marked_area(tmp_path):
     source = tmp_path / 'slide.qmd'
     source.write_text('## Anteile\n\n[Modell bruchrechteck | werte=0,1/8,1/4,1/2,1,5/4,2,4,8 | raster=ja]\n')
@@ -31,7 +31,7 @@ def test_fraction_rectangles_preserve_whole_and_marked_area(tmp_path):
                        and float(r.attrib['y']) <= y <= y+h <= float(r.attrib['y'])+100+1e-5 for r in whole)
 
 
-@pytest.mark.skipif(not shutil.which('quarto') or not shutil.which('typst'), reason='Quarto/Typst fehlt')
+@pytest.mark.skipif(not shutil.which('pandoc') or not shutil.which('typst'), reason='Pandoc/Typst fehlt')
 @pytest.mark.parametrize('grid', [None, 'nein', 'ja', 'gestrichelt'])
 def test_optional_divisions_show_equal_parts(tmp_path, grid):
     option = f' | raster={grid}' if grid else ''
@@ -47,7 +47,7 @@ def test_optional_divisions_show_equal_parts(tmp_path, grid):
             assert ('stroke-dasharray' in line.attrib) == (grid == 'gestrichelt')
 
 
-@pytest.mark.skipif(not shutil.which('quarto') or not shutil.which('typst'), reason='Quarto/Typst fehlt')
+@pytest.mark.skipif(not shutil.which('pandoc') or not shutil.which('typst'), reason='Pandoc/Typst fehlt')
 def test_blank_extension_fields_and_labels_stay_with_their_models(tmp_path):
     source = tmp_path / 'slide.qmd'
     source.write_text('## Folge\n\n[Modell bruchrechteck | werte=?,?,1/8,1/4,1/2,1,2,4,8 | raster=gestrichelt | beschriftung=ja | texte=?,?,?,?,?,2⁰,2¹,2²,?]\n')

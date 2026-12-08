@@ -488,15 +488,18 @@ def _build_ist_aktuell(manifest: dict, source_path: Path) -> bool:
     if not eintrag:
         return False
     try:
-        revision = text_revision(source_path.read_text(encoding="utf-8"))
+        text = source_path.read_text(encoding="utf-8")
+        revision = text_revision(text)
     except (OSError, ValueError):
         return False
     if eintrag.get("revision") != revision:
         return False
     if source_path.suffix in {".qmd", ".md"}:
-        signature = BuildService(ROOT_DIR, _run).render_signature(
-            source_path, source_path.read_text(encoding="utf-8"))
+        service = BuildService(ROOT_DIR, _run)
+        signature = service.render_signature(source_path, text)
         if eintrag.get("render_signature") != signature:
+            return False
+        if service.render_stamp(source_path).is_file() and not service.html_is_current(source_path):
             return False
     pdf_rel = eintrag.get("pdf")
     if not pdf_rel:
@@ -727,13 +730,20 @@ def check_output_layout(_ctx) -> None:
     print(f"Ausgabeablage korrekt: PDFs in {BUILD_DIR_NAME}/{PDF_DIR_NAME}/, .typ-Dateien in {BUILD_DIR_NAME}/{ARTEFAKT_DIR_NAME}/.")
 
 
-@task(name="build", optional=["source", "alles"])
-def build(_ctx, source: str | None = None, alles: bool = False, template_update: str = "ask") -> None:
-    """Build QMDs (Quarto) and standalone LaTeX documents (.tex) into build/pdf/; unchanged sources are skipped (--alles rebuilds)."""
+@task(name="build", optional=["source", "alles"],
+      help={"jobs": "Gleichzeitige Dokument-PDF-Builds (1 oder 2)"})
+def build(_ctx, source: str | None = None, alles: bool = False, template_update: str = "ask",
+          jobs: int = 1) -> None:
+    """Build QMDs and standalone LaTeX documents into build/pdf/; --alles rebuilds unchanged sources."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import nullcontext
+    from itertools import islice
     from material_core.template_updates import review_before_build
     from invoke.exceptions import Exit
     if template_update not in {"ask", "keep", "latest"}:
         raise Exit("--template-update muss ask, keep oder latest sein.", code=2)
+    if jobs not in {1, 2}:
+        raise Exit("--jobs muss 1 oder 2 sein.", code=2)
     source_path = _source_path(source)
     if source_path is not None and source_path.suffix == ".tex":
         if not source_path.is_file():
@@ -751,26 +761,47 @@ def build(_ctx, source: str | None = None, alles: bool = False, template_update:
     manifest = {} if alles else _load_build_manifest()
     veraendert = False
     sources = [source_path] if source_path is not None else _qmd_sources()
-    for document in sources:
-        if not document.is_file():
-            raise FileNotFoundError(document)
+
+    def pending():
+        for document in sources:
+            if not document.is_file():
+                raise FileNotFoundError(document)
+            try:
+                review_before_build(ROOT_DIR, document, template_update)
+            except (ValueError, EOFError) as error:
+                raise Exit(str(error) or "Template-Entscheidung abgebrochen.", code=2) from error
+            if not alles and _build_ist_aktuell(manifest, document):
+                print(f"= {document.relative_to(ROOT_DIR)} (unveraendert, PDF aktuell)")
+                continue
+            yield document
+
+    def render(document):
         try:
-            review_before_build(ROOT_DIR, document, template_update)
-        except (ValueError, EOFError) as error:
-            raise Exit(str(error) or "Template-Entscheidung abgebrochen.", code=2) from error
-        if not alles and _build_ist_aktuell(manifest, document):
-            print(f"= {document.relative_to(ROOT_DIR)} (unveraendert, PDF aktuell)")
-            continue
-        try:
-            result = service.build_document(document, quarto=QUARTO)
+            return document, service.build_document(document, quarto=QUARTO)
         except BuildFailure as error:
-            if error.result.stdout:
-                print(error.result.stdout)
-            raise
-        if result.stdout:
-            print(result.stdout)
-        _manifest_eintrag_setzen(manifest, document, result.source_revision, result.pdf_path)
-        veraendert = True
+            return document, error
+
+    with ThreadPoolExecutor(max_workers=jobs) if jobs > 1 else nullcontext() as pool:
+        documents = pending()
+        while batch := list(islice(documents, jobs)):
+            failure = None
+            results = pool.map(render, batch) if pool else map(render, batch)
+            for document, result in results:
+                if isinstance(result, BuildFailure):
+                    if result.result.stdout:
+                        print(result.result.stdout)
+                    failure = failure or result
+                    continue
+                if result.stdout:
+                    print(result.stdout)
+                if getattr(result, "html_path", None):
+                    print(f"HTML: {result.html_path.relative_to(ROOT_DIR)}")
+                _manifest_eintrag_setzen(manifest, document, result.source_revision, result.pdf_path)
+                veraendert = True
+            if failure:
+                if veraendert:
+                    _store_build_manifest(manifest)
+                raise failure
     if source_path is None:
         for tex_source in _tex_sources():
             if not alles and _build_ist_aktuell(manifest, tex_source):
@@ -1108,17 +1139,64 @@ def foerder_online_cmd(
 
 @task(name="preview", optional=["source"], positional=["source"])
 def preview(_ctx, source: str = "unterricht/informatik/klasse-11/klausuren/klausur-e2-25-26/klausur-e2.qmd") -> None:
-    """Start a Quarto preview for one document."""
-    _build_tikz_svg_assets()
+    """Ein Dokument live als PDF ansehen."""
     source_path = _source_path(source)
     if source_path is None or not source_path.exists():
         raise FileNotFoundError(source_path)
+    if os.environ.get("MATERIAL_RENDERER") != "quarto":
+        _preview_direct_pdf(source_path)
+        return
+    _build_tikz_svg_assets()
     _relocate_build_artifacts([source_path])
     existing = {path for path in _artifact_candidates(source_path) if path.exists()}
     try:
         _run([QUARTO, "preview", str(source_path.relative_to(ROOT_DIR))])
     finally:
         _relocate_build_artifacts([source_path], existing)
+
+
+def _preview_direct_pdf(source: Path) -> None:
+    service = BuildService(ROOT_DIR, _run)
+
+    def signature():
+        return service.render_signature(source, source.read_text(encoding="utf-8"))
+
+    def open_pdf(path: Path):
+        _run(["xdg-open", str(path)])
+
+    previous = signature()
+    pdf = service.build_document(source).pdf_path
+    open_pdf(pdf)
+    try:
+        while True:
+            time.sleep(1)
+            try:
+                current = signature()
+            except (OSError, ValueError):
+                # Editoren können die Quelle beim atomaren Speichern kurz ersetzen.
+                continue
+            if previous == current:
+                continue
+            previous = current
+            try:
+                updated = service.build_document(source).pdf_path
+            except BuildFailure as error:
+                print(error.result.stdout or str(error), file=sys.stderr)
+                continue
+            if updated != pdf:
+                open_pdf(updated)
+                pdf = updated
+    except KeyboardInterrupt:
+        return
+
+
+@task(name="pdf-layout-vergleichen", positional=["referenz", "kandidat"])
+def pdf_layout_vergleichen(_ctx, referenz: str, kandidat: str) -> None:
+    """Seitenzahl, Text und Raster von zwei fertigen PDFs vergleichen."""
+    from material_core.layout import compare_pdf_layout
+
+    report = compare_pdf_layout(_source_path(referenz), _source_path(kandidat))
+    print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
 @task(name="material-ui-install")

@@ -47,6 +47,8 @@ import { createWindowController } from "./windows.js";
 const state = createAppState();
 const documentState = createDocumentState(state);
 const elements = collectElements();
+const serverWarning = document.getElementById("serverWarning");
+const documentOpenWarning = document.getElementById("documentOpenWarning");
 const search = createSearchState({ elements, getContext: () => state.navigationView });
 // Lokale Such-Quellen der Plugins (ctx.search.registerProvider) fuer den Picker.
 const searchProviders = createSearchProviderRegistry();
@@ -260,6 +262,7 @@ const { loadTabs, restoreTabs, registerTab, removeTab, renameTab, closeTab, bind
 
 const windowController = createWindowController({
   api,
+  onConnectionChange: showServerWarning,
   onOpenPath: (path) => selectDocument(path),
   onOpenImport: (token) => openQmdImport(token)
 });
@@ -397,13 +400,22 @@ async function selectDocument(path, options) {
   await showDocumentWorkspace();
   return workspace.selectDocument(path, options);
 }
+async function openUnitDocument(path) {
+  documentOpenWarning.textContent = "";
+  try {
+    await selectDocument(path);
+  } catch (error) {
+    if (error.connectionFailure) showServerWarning(error);
+    else showDocumentOpenWarning(error);
+  }
+}
 async function loadDocument(...args) {
   await showDocumentWorkspace();
   return workspace.loadDocument(...args);
 }
 function showPdf(...args) { return workspace.showPdf(...args); }
 
-const unitsView = registerUnitsView({ views, api, selectDocument,
+const unitsView = registerUnitsView({ views, api, selectDocument: openUnitDocument,
   deleteMaterial: path => openFileAction("delete", path),
   openWorksheetNote,
   beforeMove: () => confirmDiscardOrSave(),
@@ -552,6 +564,7 @@ function bindArrowKeyListNavigation(container) {
 }
 
 function bindEvents() {
+  document.addEventListener("material-document-opened", () => { documentOpenWarning.textContent = ""; });
   bindRecovery();
   document.getElementById("qmdImportForm").addEventListener("submit", confirmQmdImport);
   for (const id of ["qmdImportClose", "qmdImportBackdrop"]) {
@@ -1214,19 +1227,31 @@ async function loadInitialDocument(data) {
   restoreTabs(loadTabs().filter((path) => state.qmds.some((entry) => entry.path === path) || courseEntryForPath(path)));
   const requestedPath = new URLSearchParams(window.location.search).get("path");
   if (requestedPath) {
-    await selectDocument(requestedPath).catch(showInitialDocumentError);
+    await selectDocument(requestedPath).catch(showDocumentOpenWarning);
     return;
   }
   const lastPath = loadLastDocumentPreference();
   const last = lastPath && state.qmds.find((entry) => entry.path === lastPath);
   const first = last || state.qmds.find((entry) => entry.path.includes("/arbeitsblaetter/")) || state.qmds[0];
   if (first) {
-    await workspace.selectDocument(first.path).catch(showInitialDocumentError);
+    await workspace.selectDocument(first.path).catch(showDocumentOpenWarning);
   }
 }
 
-function showInitialDocumentError(error) {
-  setStatus(`Dokument konnte nicht geöffnet werden: ${error.message}`, "error");
+function showServerWarning(error) {
+  let message = "";
+  if (error?.status === 403) {
+    message = "Die Verbindung zum lokalen Server muss erneuert werden. Lade die Materialwerkstatt mit Strg+R neu.";
+  } else if (error?.status === 426) {
+    message = error.message;
+  } else if (error) {
+    message = "Der lokale Server antwortet nicht. Falls die Meldung bleibt, starte die Materialwerkstatt erneut.";
+  }
+  if (serverWarning.textContent !== message) serverWarning.textContent = message;
+}
+
+function showDocumentOpenWarning(error) {
+  documentOpenWarning.textContent = `Material konnte nicht geöffnet werden. ${error.message}`;
 }
 
 async function checkDocument() {

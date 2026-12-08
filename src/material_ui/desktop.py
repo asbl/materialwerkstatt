@@ -65,7 +65,7 @@ def application_version() -> str:
             names[:] = [name for name in names if name not in {"node_modules", "dist", "__pycache__", ".git"}]
             sources.extend(Path(directory) / name for name in files)
     for source in sorted(sources):
-        if source.is_file() and source.suffix in {".py", ".js", ".jsx", ".css", ".html", ".svg", ".json"}:
+        if source.is_file() and source.suffix in {".py", ".lua", ".js", ".jsx", ".css", ".html", ".svg", ".json"}:
             try:
                 key = source.relative_to(source_root).as_posix()
             except ValueError:

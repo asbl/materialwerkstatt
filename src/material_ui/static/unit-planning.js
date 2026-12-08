@@ -44,8 +44,15 @@ export function preloadUnitPlanning({ api, schoolYear = '' }) {
   cached(`holidays:${queryFrom}:${to}`, () => api(`/api/plugins/kalender/holidays?from=${queryFrom}&to=${to}`)).catch(() => {});
 }
 
+// Fachtitel fuer Auswahl und Hinweise: das Fach kommt als Ordnername aus den Einheiten.
+const subjectLabel = value => (value ? value[0].toLocaleUpperCase('de') + value.slice(1) : '');
+
 // Enrich the existing unit list; never render a second calendar alongside it.
-export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, schoolTerm, create, assign = null, move = null }) {
+// `subjects` sind die Faecher der gewaehlten Klasse (Auswahl im Dialog), `visibleSubjects`
+// die Faecher der gerade sichtbaren Einheiten (Sichtbarkeit fachgebundener Trenner).
+export async function renderUnitPlanning(options) {
+  const { host, api, schoolClass, schoolYear, schoolTerm, create, assign = null, move = null,
+    subjects = [], visibleSubjects = [] } = options;
   const today = new Date().toLocaleDateString('sv-SE');
   const range = planningQuery(schoolYear, today);
   const { startYear, from, queryFrom } = range;
@@ -117,7 +124,7 @@ export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, s
             event.cancelled = !event.cancelled;
             // Preserve the open tree and update every appearance of this occurrence.
             planningCache.clear();
-            await renderUnitPlanning({ host, api, schoolClass, schoolYear, schoolTerm, create, assign, move });
+            await renderUnitPlanning(options);
           } catch (error) { status.textContent = error.message; cancel.disabled = false; }
         };
         parent.append(row);
@@ -165,14 +172,22 @@ export async function renderUnitPlanning({ host, api, schoolClass, schoolYear, s
         line.className = 'unit-plan-boundary'; line.textContent = `${label(day)} · ${title}`; host.append(line);
       }
     }
+    // Fachgebundene Trenner (etwa "Projektabgabe" in Q1 Informatik) erscheinen nur, solange
+    // das Fach in der aktuellen Auswahl vorkommt. Globale Trenner wie "Notenschluss" tragen
+    // kein Fach und bleiben in jeder Klasse und jedem Fach sichtbar.
+    const shownSubjects = visibleSubjects instanceof Set ? visibleSubjects : new Set(visibleSubjects);
     for (const marker of markers.rows) {
       if ((schoolYear && marker.datum < from) || marker.datum > to || (marker.klasse && marker.klasse !== schoolClass)
+        || (marker.fach && !shownSubjects.has(marker.fach))
         || (schoolTerm && (Number(marker.datum.slice(5, 7)) >= 2 && Number(marker.datum.slice(5, 7)) <= 7 ? '2' : '1') !== schoolTerm)) continue;
       const line = document.createElement('div'); line.dataset.planningEntry = ''; line.dataset.sortDate = marker.datum;
       line.className = 'unit-plan-boundary unit-plan-marker'; line.style.setProperty('--marker-color', marker.farbe);
       const button = document.createElement('button'); button.type = 'button';
-      button.textContent = `${label(marker.datum, true)} · ${marker.titel}`; button.title = 'Trenner bearbeiten';
-      button.onclick = () => editPlanningMarker({ host, api, schoolClass, schoolYear, schoolTerm, create }, marker);
+      const scope = [marker.klasse && `Klasse ${marker.klasse.replace('klasse-', '')}`,
+        marker.fach && `Fach ${subjectLabel(marker.fach)}`].filter(Boolean).join(' · ');
+      button.textContent = `${label(marker.datum, true)} · ${marker.titel}`;
+      button.title = scope ? `Trenner bearbeiten (${scope})` : 'Trenner bearbeiten';
+      button.onclick = () => editPlanningMarker(options, marker);
       line.append(button); host.append(line);
     }
     // Einheiten, freie Stunden und Trenner stehen chronologisch untereinander:
@@ -231,7 +246,9 @@ function collapseFreeTail(host, openDays) {
 }
 
 export function editPlanningMarker(options, marker = null) {
-  const { host, api, schoolClass } = options;
+  const { host, api, schoolClass, subjects = [] } = options;
+  // Ein bereits gebundenes Fach bleibt waehlbar, auch wenn die Klasse dafuer gerade keine Einheit zeigt.
+  const choices = [...new Set([...subjects, marker?.fach].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
   const dialog = document.createElement('dialog');
   dialog.className = 'unit-marker-dialog';
   dialog.innerHTML = `<form><h3>${marker ? 'Trenner bearbeiten' : 'Trenner hinzufügen'}</h3>
@@ -240,10 +257,20 @@ export function editPlanningMarker(options, marker = null) {
     <label>Datum<input name="datum" type="date" required value="${esc(marker?.datum || new Date().toLocaleDateString('sv-SE'))}"></label>
     <label>Farbe<input name="farbe" type="color" value="${esc(marker?.farbe || '#d99a36')}"></label>
     <label>Gilt für<select name="klasse"><option value="">Alle Klassen</option>${schoolClass ? `<option value="${esc(schoolClass)}">Klasse ${esc(schoolClass.replace('klasse-', ''))}</option>` : ''}</select></label>
+    <label>Fach<select name="fach"><option value="">Alle Fächer</option>${choices.map(value => `<option value="${esc(value)}">${esc(subjectLabel(value))}</option>`).join('')}</select></label>
     <p role="status"></p><div class="unit-marker-actions"><button type="submit">Speichern</button>
     <button type="button" data-close>Abbrechen</button>${marker ? '<button type="button" data-delete>Trenner löschen</button>' : ''}</div></form>`;
   const form = dialog.querySelector('form');
+  // Das Fach grenzt den Trenner auf einen Kurs ein; ohne Klasse steht es fuer alle Klassen.
+  const syncSubjects = () => {
+    const scoped = Boolean(form.elements.klasse.value);
+    form.elements.fach.disabled = !scoped;
+    if (!scoped) form.elements.fach.value = '';
+  };
   form.elements.klasse.value = marker?.klasse || '';
+  form.elements.fach.value = marker?.fach || '';
+  form.elements.klasse.onchange = syncSubjects;
+  syncSubjects();
   dialog.querySelector('[data-close]').onclick = () => dialog.close();
   dialog.addEventListener('close', () => dialog.remove());
   let saving = false;

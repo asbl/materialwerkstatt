@@ -10,7 +10,7 @@ import pytest
 
 from material_core import plugin_state, systemcheck
 
-OPTIONAL_PROGRAMS = {"pandoc", "libreoffice", "tesseract", "ghostscript"}
+OPTIONAL_PROGRAMS = {"libreoffice", "tesseract", "ghostscript"}
 
 
 @pytest.fixture()
@@ -36,7 +36,7 @@ def test_aktiviertes_plugin_meldet_seine_programme(workspace_root, monkeypatch):
     assert OPTIONAL_PROGRAMS <= results.keys()
     assert {results[key]["level"] for key in OPTIONAL_PROGRAMS} == {"plugin"}
     command = systemcheck.install_command(systemcheck.install_plan(list(results.values()), "pacman", ("plugin",)))
-    assert "pandoc-cli" in command and "libreoffice-fresh" in command and "tesseract-data-deu" in command
+    assert "libreoffice-fresh" in command and "tesseract-data-deu" in command
 
 
 def test_praesentations_build_abhaengigkeiten_nur_im_quellklon(workspace_root, monkeypatch, capsys):

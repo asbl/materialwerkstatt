@@ -17,6 +17,41 @@ def _write(path: Path, text: str = "") -> Path:
     return path
 
 
+def test_direct_preview_rebuilds_and_opens_pdf_without_quarto(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    source = _write(tmp_path / "blatt.qmd", "Erste Fassung")
+    pdf = tmp_path / "build/pdf/blatt.pdf"
+    builds = []
+    commands = []
+    monkeypatch.setenv("MATERIAL_RENDERER", "pandoc")
+    monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(project_tasks, "_run", commands.append)
+
+    class Builder:
+        def __init__(self, _root, _run):
+            pass
+
+        def build_document(self, document):
+            builds.append(document.read_text())
+            return SimpleNamespace(pdf_path=pdf)
+
+        def render_signature(self, _source, text):
+            return text
+
+    def wait(_seconds):
+        if len(builds) == 1:
+            source.write_text("Zweite Fassung")
+        else:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(project_tasks, "BuildService", Builder)
+    monkeypatch.setattr(project_tasks.time, "sleep", wait)
+    project_tasks.preview.body(None, source.name)
+    assert commands == [["xdg-open", str(pdf)]]
+    assert builds == ["Erste Fassung", "Zweite Fassung"]
+
+
 def _minimal_quarto(root: Path) -> None:
     _write(
         root / "_quarto.yml",

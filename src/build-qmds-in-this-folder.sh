@@ -31,9 +31,9 @@ echo "Baue alle .qmd-Dateien in:"
 echo "$SCRIPT_DIR"
 echo
 
-if ! command -v quarto >/dev/null 2>&1; then
-  echo "FEHLER: quarto wurde nicht gefunden."
-  echo "Installiere Quarto oder stelle sicher, dass 'quarto' im PATH liegt."
+if ! command -v pandoc >/dev/null 2>&1; then
+  echo "FEHLER: pandoc wurde nicht gefunden."
+  echo "Installiere Pandoc oder stelle sicher, dass 'pandoc' im PATH liegt."
   read -r -p "Enter zum Schliessen..." _
   exit 127
 fi

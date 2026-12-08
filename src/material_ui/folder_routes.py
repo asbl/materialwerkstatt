@@ -54,7 +54,9 @@ def register_folder_routes(app, runtime):
         for child in folder.iterdir():
             if config.is_local_course_path(child):
                 continue
-            if (child.is_file() and (child.name == UNIT_FILENAME or is_folder_note(child.name))) or child.name.startswith(".") or not child.resolve().is_relative_to(config.root):
+            if child.name.startswith((".", "material-ui-render-")) or not child.resolve().is_relative_to(config.root):
+                continue
+            if child.is_file() and (child.name == UNIT_FILENAME or is_folder_note(child.name)):
                 continue
             if is_root and child.name == "wissen":
                 continue

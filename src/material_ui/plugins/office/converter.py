@@ -9,15 +9,14 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from quarto_render_guard import managed_render_environment
 from material_core import workspace
+from material_core.builds import BuildService
 from material_core.import_helpers import pdf_pages, slugify
 
 
 ROOT_DIR = workspace.root()
 LIBREOFFICE = "libreoffice"
 PANDOC = "pandoc"
-QUARTO = "quarto"
 
 
 @dataclass(frozen=True)
@@ -40,10 +39,7 @@ def _relative_to_root(path: Path) -> str:
 
 def _run(command: list[str], *, cwd: Path = ROOT_DIR, quiet: bool = False) -> None:
     stdout = subprocess.DEVNULL if quiet else None
-    options = {}
-    if command[:2] == [QUARTO, "render"]:
-        options["env"] = managed_render_environment()
-    subprocess.run(command, cwd=cwd, check=True, stdout=stdout, **options)
+    subprocess.run(command, cwd=cwd, check=True, stdout=stdout)
 
 
 def _convert_docx_to_pdf(source: Path, output_dir: Path) -> Path:
@@ -204,34 +200,10 @@ def _write_editable_draft(source: Path, output_dir: Path, slug: str, title: str)
     return draft_path
 
 
-def _relocate_render_artifacts(qmd_path: Path, slug: str) -> Path | None:
-    rendered_pdf = qmd_path.parent / f"{slug}.pdf"
-    final_pdf: Path | None = None
-    output_relpath = qmd_path.parent.relative_to(ROOT_DIR)
-    if rendered_pdf.exists():
-        pdf_dir = ROOT_DIR / "build" / "pdf" / output_relpath
-        pdf_dir.mkdir(parents=True, exist_ok=True)
-        final_pdf = pdf_dir / rendered_pdf.name
-        if final_pdf.exists():
-            final_pdf.unlink()
-        shutil.move(str(rendered_pdf), str(final_pdf))
-    build_dir = ROOT_DIR / "build" / "artefakte" / output_relpath
-    for suffix in (".aux", ".log", ".out", ".tex", ".toc"):
-        artifact = qmd_path.parent / f"{slug}{suffix}"
-        if artifact.exists():
-            build_dir.mkdir(parents=True, exist_ok=True)
-            target = build_dir / artifact.name
-            if target.exists():
-                target.unlink()
-            shutil.move(str(artifact), str(target))
-    return final_pdf
-
-
-def _validate_pages(qmd_path: Path, slug: str, source_pages: int) -> tuple[Path, int]:
-    _run([QUARTO, "render", str(qmd_path.relative_to(ROOT_DIR))])
-    rendered_pdf = _relocate_render_artifacts(qmd_path, slug)
+def _validate_pages(qmd_path: Path, source_pages: int) -> tuple[Path, int]:
+    rendered_pdf = BuildService(ROOT_DIR, subprocess.run).build_document(qmd_path).pdf_path
     if rendered_pdf is None:
-        raise FileNotFoundError(qmd_path.parent / f"{slug}.pdf")
+        raise FileNotFoundError(qmd_path.with_suffix(".pdf"))
     rendered_pages = pdf_pages(rendered_pdf)
     if rendered_pages != source_pages:
         raise RuntimeError(
@@ -292,7 +264,7 @@ def import_docx(
     rendered_pdf: Path | None = None
     rendered_pages: int | None = None
     if validate:
-        rendered_pdf, rendered_pages = _validate_pages(qmd_path, slug, source_pages)
+        rendered_pdf, rendered_pages = _validate_pages(qmd_path, source_pages)
 
     return ImportResult(
         source=source,

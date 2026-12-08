@@ -32,6 +32,7 @@ def test_index_fields_are_ignored_but_visible_fields_and_meta_shortcodes_are_not
 
 @pytest.fixture
 def rendered_document(material_root, monkeypatch):
+    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = material_root / 'slide.qmd'
     source.write_text(set_template('---\ntitle: Metatest\ntags: [vorher]\n---\n\n## Einstieg\n\nText\n<!-- material-ui -->\n' + '\n' * 16, str(TEMPLATE), 'typst'))
     services = material_app.services()

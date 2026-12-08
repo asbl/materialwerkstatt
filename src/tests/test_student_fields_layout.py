@@ -10,7 +10,7 @@ from material_core.builds import BuildService
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = ROOT / "src/quarto/templates"
-pytestmark = pytest.mark.skipif(shutil.which("quarto") is None, reason="Quarto fehlt")
+pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
 
 def prepare_project(tmp_path):

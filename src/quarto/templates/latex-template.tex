@@ -57,6 +57,9 @@ $endif$
   \renewcommand{\familydefault}{\sfdefault}
 \fi
 \IfFileExists{parskip.sty}{\usepackage{parskip}}{}
+$if(linestretch)$
+\usepackage{setspace}
+$endif$
 \usepackage{longtable,booktabs,array}
 \newcounter{none}
 \usepackage{calc}

@@ -120,3 +120,25 @@ def check_layout(pdf: Path | None = None, deck: Path | None = None, *, slides=Fa
                 continue
             issues.extend(dict(item) for item in checker(str(path), stat.st_mtime_ns, stat.st_size, *extra))
     return issues[:MAX_ISSUES]
+
+
+def compare_pdf_layout(reference: Path, candidate: Path) -> dict:
+    """Seitenzahl, sichtbares Format, extrahierten Text und Raster vergleichen."""
+    pages = []
+    with pymupdf.open(reference) as before, pymupdf.open(candidate) as after:
+        if not (before.is_pdf and after.is_pdf) or before.needs_pass or after.needs_pass:
+            raise ValueError("Für den Vergleich sind zwei lesbare PDFs erforderlich.")
+        for number, (a, b) in enumerate(zip(before, after), start=1):
+            image_a = a.get_pixmap(dpi=144)
+            image_b = b.get_pixmap(dpi=144)
+            size_a = [round(a.rect.width, 2), round(a.rect.height, 2)]
+            size_b = [round(b.rect.width, 2), round(b.rect.height, 2)]
+            pages.append({
+                "page": number,
+                "size_pt": [size_a, size_b],
+                "text_equal": a.get_text().split() == b.get_text().split(),
+                "raster_equal": (image_a.width == image_b.width
+                                 and image_a.height == image_b.height
+                                 and image_a.samples == image_b.samples),
+            })
+        return {"page_count": [len(before), len(after)], "dpi": 144, "pages": pages}

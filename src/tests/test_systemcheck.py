@@ -38,3 +38,11 @@ def test_cli_laeuft_ohne_projektabhaengigkeiten(capsys):
     code = systemcheck.main(["--json", "--manager", "apt"])
     assert code in (0, 1)
     assert '"tools"' in capsys.readouterr().out
+
+
+def test_default_build_requires_pandoc_and_typst(monkeypatch):
+    monkeypatch.setattr(systemcheck, "plugin_tools", lambda: [])
+    tools = {tool["key"]: tool for tool in systemcheck.check_tools()}
+    assert tools["pandoc"]["level"] == "bauen"
+    assert tools["typst"]["level"] == "bauen"
+    assert tools["quarto"]["level"] == "optional"
