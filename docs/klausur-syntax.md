@@ -55,6 +55,39 @@ inv check-shortcuts --basislinie  # nach bewusster Umstellung nachziehen
 Der Git-pre-commit aus `inv konventionen-hook` ruft dieselbe Prüfung auf, sobald ein
 Commit `.qmd`-Dateien enthält.
 
+### Aufgabengitter
+
+Der Block `aufgabenraster` verteilt Listeneinträge zeilenweise auf gleich breite
+Spalten. Jede Zelle kann Markdown, Formeln und Antwortfelder enthalten.
+`spalten` hat den Standardwert 2. `spaltenabstand` und `zeilenabstand` stehen
+standardmäßig auf 2 mm, `seitenabstand` auf 0 pt. Der Filter unterstützt Typst,
+LaTeX und HTML.
+
+```markdown
+::: {.aufgabenraster spalten="3" spaltenabstand="2mm" zeilenabstand="2.5mm"}
+- $40 + 70 =$ [Antwortlinie 1.2cm]
+- $130 - 60 =$ [Antwortlinie 1.2cm]
+- $6 \cdot 7 =$ [Antwortlinie 1.2cm]
+:::
+```
+
+`namenszeile: false` im YAML-Kopf blendet die Namenszeile auf den
+Folgeseiten der LaTeX-Klausurvorlage aus.
+
+### Selbsteinschätzung
+
+`::: {.kompetenz stufe="1"}` umschließt eine Kann-Aussage mit Feldern zur
+Selbsteinschätzung. `stufe` ist 1, 2 oder 3. Ein leerer
+`::: {.kompetenz-legende}`-Block erklärt die Stufen. Ein
+`::: {.uebungshinweis}`-Block nennt passendes Übungsmaterial. Jeder Block
+endet mit `:::`.
+
+Typst-Dokumente können `blockabstand`, `absatzabstand` und `zeilenabstand`
+im YAML-Kopf festlegen, etwa `absatzabstand: 0.65em`. Die Angaben akzeptieren
+mm, cm, pt und em. `schriftgroesse` und `formelgroesse` akzeptieren mm, cm
+und pt. Ein leerer Block `::: {.satzwechsel absatzabstand="0.55em"}` mit
+abschließendem `:::` ändert die Einstellungen an dieser Stelle im Dokument.
+
 Klausuren koennen ohne Pandoc-`:::`-Bloecke geschrieben werden:
 
 ```markdown
