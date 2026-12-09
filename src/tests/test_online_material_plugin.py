@@ -104,6 +104,18 @@ def test_collect_candidates_filter_sortierung_klasse():
     assert len(nur5) == 1 and nur5[0]["titel"] == "A"
 
 
+def test_collect_candidates_mehrere_einsaetze_pro_tag_werden_eine_stunde():
+    # z. B. eine Einheit mit je einem Einsatz pro Arbeitsblatt am selben Datum
+    u = unit(data={"titel": "Einführung", "thema": "Potenzfunktionen", "fertig": True,
+                   "einsatz": [{"datum": "2026-12-02", "lerngruppe": "10C", "material": "ab_a.qmd"},
+                               {"datum": "2026-12-02", "lerngruppe": "10C", "material": "ab_b.qmd"},
+                               {"datum": "2026-12-01", "lerngruppe": "10C", "material": "ab_a.qmd"}]})
+    materials = {"ab_a.qmd": {"kind": "worksheet"}, "ab_b.qmd": {"kind": "worksheet"}}
+    c = publication.collect_candidates([entry(u, materials=materials)], TODAY)
+    assert [x["datum"] for x in c] == ["2026-12-01", "2026-12-02"]   # 02.12. nur einmal
+    assert c[1]["einheit"] == u["path"] and c[1]["titel"] == "Einführung"
+
+
 # --- due (Stundenende) ---------------------------------------------------------
 
 def test_lesson_ends_max_ende_ohne_ausfall():
