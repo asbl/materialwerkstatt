@@ -400,7 +400,7 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
             uebungen.append(uebung)
         # Gruppiert nach Arbeitsblatt, Gruppen nach ihrer kleinsten Übung, darin natürlich nach Titel
         # („Nr. 2 …“ vor „Nr. 10 …“), damit Kinder die Nummer ihres roten Smileys finden.
-        natural = lambda text: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]  # noqa: E731
+        natural = lambda text: [int(t) if t.isdecimal() else t.lower() for t in re.split(r"(\d+)", text)]  # noqa: E731
         first = {}
         for u in uebungen:
             g = u.get("gruppe") or u["titel"]

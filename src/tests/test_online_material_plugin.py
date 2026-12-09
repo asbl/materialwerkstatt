@@ -466,3 +466,11 @@ def test_uebungen_nach_arbeitsblatt_gruppiert():
     got = [(u["gruppe"], u["titel"]) for u in manifest["stunden"][0]["uebungen"]]
     assert got == [("Workout Multiplizieren", "Nr. 1: X"), ("Workout Multiplizieren", "Nr. 12: X"),
                    ("Workout Dividieren", "Nr. 8: X"), ("Workout Dividieren", "Nr. 10: X")]
+
+
+def test_sortierung_vertraegt_hochgestellte_zahlen_und_sterne_im_titel():
+    titel = ["Nr. 6 ★★ Quadratzahlen bis 30²", "Nr. 6 ★ Quadratzahlen bis 12²", "Nr. 10 ★ Rest", "Nr. 7 ★ Potenz⁴"]
+    sets = [{"id": f"s{i}", "titel": t, "datei": "a.html"} for i, t in enumerate(titel)]
+    manifest = _stunde({"ab.qmd": {"titel": "AB", "online": True, "pdf": "build/pdf/ab.pdf", "uebungen": sets}})
+    assert [u["titel"] for u in manifest["stunden"][0]["uebungen"]] == [
+        "Nr. 6 ★ Quadratzahlen bis 12²", "Nr. 6 ★★ Quadratzahlen bis 30²", "Nr. 7 ★ Potenz⁴", "Nr. 10 ★ Rest"]

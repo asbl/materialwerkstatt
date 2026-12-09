@@ -1,6 +1,6 @@
 """Tests für das Plugin uebungen: Lernapps-Katalog, Prüfung der Angaben, Adressen auf dem Server."""
 import json
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 import pytest
 
@@ -70,7 +70,10 @@ def test_url_ohne_code_mit_fester_uebung(lernapps):
     parts = urlsplit(url)
     assert parts.path == "/klasse-05/apps/c8_punktefeld.html"
     q = {key: v[0] for key, v in parse_qs(parts.query).items()}
-    assert q == {"modus": "zerlegen", "stufe": "1", "lock": "1", "embed": "1", "set": "ab-c8-punktefeld-zerlegen-1", "stunde": "2026-12-09"}
+    assert q == {"modus": "zerlegen", "stufe": "1", "profil": "F", "lock": "1", "embed": "1", "beispiel": "1", "leise": "1",
+                 "set": "ab-c8-punktefeld-zerlegen-1", "stunde": "2026-12-09"}      # Anfängermodus als Standard
+    sets[0]["profil"] = "S"
+    assert dict(parse_qsl(urlsplit(Uebungen.url(sets[0], "klasse-05", "2026-12-09")).query))["profil"] == "S"
     assert "code" not in url and "#" not in url
 
 

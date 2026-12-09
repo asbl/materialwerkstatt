@@ -70,3 +70,24 @@ python -m material_ui.plugins.uebungen.qr "https://<server>/?uebung=Nr.+5" asset
 
 Einbinden im Arbeitsblatt: `![](assets/qr/nr-5.svg){width=13mm}`. Der Encoder ist die
 Python-Fassung von `core/qr.js` aus mathe-lernapps und erzeugt Modul für Modul dasselbe Bild.
+
+## Anfängermodus und Titel mit ★
+
+Jede Übung läuft standardmäßig im Anfängermodus: Profil F (kleine Schritte, 5 Aufgaben je Runde, lila
+Eule), ein vorgerechnetes Beispiel „So geht es“ vor der ersten Aufgabe (`beispiel=1`) und keine
+automatische Sprachausgabe im Klassenzimmer (`leise=1`; der Lautsprecherknopf bleibt). `profil:` im
+Frontmatter überschreibt das Profil. Die Einstiegsseite hat dazu den Schalter „Leicht üben“ (Standard an,
+im Gerät gemerkt); aus heißt Profil S und kein Beispiel.
+
+Die Einstiegsseite gruppiert nach Nummer und Stufe, wenn der Titel so beginnt:
+
+```
+Nr. 7 ★ Als Potenz schreiben        # Start
+Nr. 7 ★★ Potenzen vergleichen       # Weiter, wenn es klappt
+```
+
+Je Nummer entsteht eine Karte mit „Start“ (★) und „Weiter“ (★★). Zu jeder Nummer lohnt sich ein
+leichter Einstieg: für jede App gibt es meist eine Stufe 1 mit kleinen Zahlen.
+
+Konkrete Rückmeldung beim ersten Fehler: `check()` einer App kann `tip` zurückgeben (ein kurzer Satz,
+der den erkannten Fehler benennt); die Eule sagt ihn statt „Schau noch einmal genau hin“.

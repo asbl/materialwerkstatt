@@ -169,11 +169,12 @@ def aus_einheit(folder, katalog, pflicht=()):
 
 def url(s, klasse, datum):
     """Adresse auf dem Server. Die App liegt im Klassenordner, Modus und Stufe sind fest (lock),
-    ohne Profilwahl (embed); set/stunde ordnen die Meldungen im Dashboard zu. Der Code kommt nie hier hinein."""
-    params = {"modus": s["modus"], "stufe": s["stufe"]}
-    if s.get("profil"):
-        params["profil"] = s["profil"]
+    ohne Profilwahl (embed). Standard ist der Anfängermodus: Profil F (kleine Schritte, kurze Runden),
+    ein vorgerechnetes Beispiel vor der ersten Aufgabe (beispiel=1) und keine automatische
+    Sprachausgabe im Klassenzimmer (leise=1); `profil:` im Frontmatter überschreibt das Profil.
+    set/stunde ordnen die Meldungen im Dashboard zu. Der Code kommt nie hier hinein."""
+    params = {"modus": s["modus"], "stufe": s["stufe"], "profil": s.get("profil") or "F"}
     if s.get("runde"):
         params["runde"] = s["runde"]
-    params.update({"lock": 1, "embed": 1, "set": s["id"], "stunde": datum})
+    params.update({"lock": 1, "embed": 1, "beispiel": 1, "leise": 1, "set": s["id"], "stunde": datum})
     return f"/{klasse}/apps/{s['datei']}?{urlencode(params)}"
