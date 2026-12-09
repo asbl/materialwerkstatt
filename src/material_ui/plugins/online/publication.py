@@ -29,6 +29,27 @@ SET_FILE = "online_uebungen.yaml"
 FREE_LICENSES = {"eigen", "cc0", "ofl"}
 
 
+NOTIZ_RE = re.compile(r"(?i)(?:^|[-_\s])notiz(?:en)?(?:$|[-_\s.])")
+
+
+def ist_notiz(*texte) -> bool:
+    """Notizen gehen nie online — Datei- oder Ordnername bzw. Titel mit „Notiz“/„Notizen“."""
+    return any(NOTIZ_RE.search(str(t or "")) for t in texte)
+
+
+def loesung_frei(loesung, datum, bis) -> bool:
+    """Lösung einer Stunde veröffentlichen?
+
+    `freigabe: "datei"` (die Lösung trägt selbst `online: true`) gilt immer; sonst entscheidet die
+    Freigabe der Klasse: alle Lösungen von Stunden bis einschließlich `bis` (Datum) gehen mit.
+    """
+    if not loesung or not loesung.get("pdf"):
+        return False
+    if loesung.get("freigabe", "datei") == "datei":
+        return True
+    return bool(bis) and str(datum) <= str(bis)
+
+
 def lizenz_frei(lizenz) -> bool:
     """eigen/CC0/OFL (auch mit Versionsanhang wie cc0-1.0) sind online-fähig; leer gilt als nicht frei."""
     value = str(lizenz or "").strip().lower()
@@ -57,6 +78,40 @@ def ausliefer_pdf(meta) -> str | None:
         return meta.get("pdf")
     candidate = meta.get("online_datei")
     return candidate if online_datei_ok(candidate) else None
+
+
+_SD_ZEILE = re.compile(r"^\|\s*(\d{1,3})\s*\|\s*(.+?)\s*\|", re.M)
+_SD_KOPF = re.compile(r"^##\s+(\d{1,3})(?:\s+und\s+\d{1,3})?\s+(.+?)\s*$", re.M)
+
+
+def ist_selbstdiagnose(name, metadata=None) -> bool:
+    """Selbstdiagnosebogen: `diagnose: true` im Frontmatter oder Dateiname mit „selbstdiagnose“ (ohne Lösung)."""
+    metadata = metadata or {}
+    if metadata.get("diagnose") is not None:
+        return metadata.get("diagnose") is True
+    stem = Path(str(name)).stem.lower()
+    return "selbstdiagnose" in stem and "loesung" not in stem and "lösung" not in stem
+
+
+def diagnose_eintraege(text) -> list[dict]:
+    """Nummern eines Selbstdiagnosebogens für die Online-Eingabe: [{"nr": "3", "text": "…"}].
+
+    Zwei Formen: Tabellenzeilen `| 3 | … Ich-kann-Satz | …` (kompakter Bogen) oder Überschriften
+    `## 3 Thema` (Bogen mit Abschnitten). Doppelte Nummern zählen einmal, Reihenfolge wie im Bogen."""
+    body = str(text or "")
+    if body.startswith("---"):
+        ende = body.find("\n---", 3)
+        body = body[ende + 4:] if ende >= 0 else body
+    treffer = [(m[1], m[2]) for m in _SD_ZEILE.finditer(body)] or [(m[1], m[2]) for m in _SD_KOPF.finditer(body)]
+    out, seen = [], set()
+    for nr, satz in treffer:
+        if nr in seen:
+            continue
+        seen.add(nr)
+        satz = re.sub(r"^(\.\.\.|…)\s*", "", satz.replace("<br>", " ")).strip()
+        satz = re.sub(r"\[([^\]]*)\]\{[^}]*\}", r"\1", satz)          # [Text]{.klasse} -> Text
+        out.append({"nr": nr, "text": satz[:160]})
+    return out
 
 
 def lizenz_gesperrt(meta) -> bool:
@@ -158,6 +213,7 @@ def collect_candidates(entries, today, klasse=None):
                 "klausur": klausur,
                 "loesung": None if klausur else m.get("loesung"),
                 "uebungen": [] if klausur else list(m.get("uebungen") or []),
+                **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
             })
         for einsatz in data.get("einsatz", []):
             if not einsatz_publishable(einsatz, data, done, today):
@@ -358,13 +414,16 @@ def apps_bereit(headers: str) -> bool:
     return False
 
 
-def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, url_for=None):
+def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, url_for=None, loesungen_bis=None):
     """Manifest Schema 1 für eine Klasse. Nur bereinigte Materialien (online + PDF) kommen hinein.
 
-    Zu einem veröffentlichten Arbeitsblatt kommt seine Lösung (eigener Eintrag „Lösungen: …“), wenn die
-    Lösung selbst `online: true` trägt, und die Übungen aus seinem Frontmatter. url_for(set, datum) baut die
-    Übungsadresse (Plugin @uebungen); ohne url_for gilt das alte Format aus online_uebungen.yaml.
+    Zu einem veröffentlichten Arbeitsblatt kommt seine Lösung als eigener Eintrag mit `zu: <name>`
+    (Verweis auf das Arbeitsblatt), wenn die Lösung selbst `online: true` trägt oder die Klasse sie
+    freigibt — der Zeitstrahl stellt beide zusammen wie in der Materialwerkstatt. Dazu die Übungen aus
+    dem Frontmatter. url_for(set, datum) baut die Übungsadresse (Plugin @uebungen); ohne url_for gilt
+    das alte Format aus online_uebungen.yaml. loesungen_bis: {klasse: Datum} — siehe loesung_frei.
     """
+    loesungen_bis = loesungen_bis or {}
     url_for = url_for or (lambda s, datum: set_url(s["app"], s["id"], datum))
     stunden = []
     for c in candidates:
@@ -380,8 +439,12 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
             item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur")}
             material.append(item)
             loesung = m.get("loesung")
-            if loesung and loesung.get("pdf"):
+            if loesung_frei(loesung, datum, loesungen_bis.get(c.get("klasse"))):
+                # Eigener Eintrag mit Verweis auf das Arbeitsblatt (`zu`); der Zeitstrahl stellt
+                # Lösung und Arbeitsblatt zusammen dar wie in der Einheiten-Ansicht. Ohne das
+                # neue zeitstrahl.js erscheint einfach die Zeile „Lösungen: …“ wie bisher.
                 material.append({"name": loesung["name"], "titel": "Lösungen: " + m["titel"], "kind": "loesung",
+                                 "zu": m["name"],
                                  "fertig": True, "online": True, "pdf": loesung["pdf"], "lizenz": loesung.get("lizenz", ""),
                                  "lizenz_gesperrt": False})
             sets.extend(dict(x, gruppe=m["titel"]) for x in m.get("uebungen") or [])

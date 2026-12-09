@@ -4,6 +4,7 @@ Routen (alle unter /api/plugins/online-material/):
   GET  preview?klasse=05    publish-fähige Stunden mit Material-/Set-Status (Vorschau)
   POST build   {klasse}     Manifest + PDFs nach build/online/<klasse>/ schreiben
   POST publish {klasse, dry_run}  per rsync auf den Server (OM_PUBLISH_TARGET); dry_run ist Default
+  POST loesungen {klasse, bis}    Lösungen aller Stunden bis einschließlich `bis` freigeben (null: keine)
 
 Veröffentlichungsregel und Manifest-Format: publication.py bzw. Plan-Doku
 materialwerkstatt/docs/online-material-eigener-server-plan.md Abschnitt 3.
@@ -36,7 +37,8 @@ def register(ctx) -> None:
     from material_ui.errors import InvalidInput
     from material_ui.metadata import read_metadata
     from material_ui.plugins.online import publication
-    from material_ui.units import is_exam_name
+    from material_ui.units import is_exam_name, is_solution_file
+    from material_ui.worksheet_routes import solution_key
 
     service = ctx.unit_service
     root = ctx.config.root
@@ -64,32 +66,72 @@ def register(ctx) -> None:
         nach Klausur heißt, gehen nie online. Nicht der Titel: „Das kann ich vor Klassenarbeit 2“ ist Vorbereitung."""
         return bool(entry.get("exam")) or is_exam_name(path.stem)
 
-    def _loesung(folder, path, metadata, worksheet_title):
-        """Lösung zum Arbeitsblatt (Frontmatter `loesung:`), nur wenn sie selbst `online: true` trägt."""
+    loesungen_datei = ctx.storage.shared_path("loesungen.json")
+
+    def _loesungen_bis():
+        """Lösungsfreigabe je Klasse: {"klasse-10": "2026-12-02"} — Lösungen aller Stunden bis dahin gehen mit."""
+        data = ctx.storage.read_json(loesungen_datei, default={})
+        if not isinstance(data, dict):
+            return {}
+        return {k: v for k, v in data.items() if isinstance(v, str) and publication.DATE_RE.fullmatch(v)}
+
+    def _solution_links():
+        """Lösungszuordnung aus der Arbeitsblatt-Ansicht (worksheet-solutions.json); None = keine Lösung."""
+        store = getattr(getattr(ctx.runtime, "services", None), "worksheets", None)
+        try:
+            return store.links() if store is not None else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _loesung_pfad(path, metadata, links):
+        """Dieselbe Zuordnung wie die Arbeitsblatt-Ansicht: manuell > Frontmatter `loesung:` > gleichnamig."""
+        key = path.relative_to(root).as_posix()
+        if key in links:
+            return (root / links[key]) if links[key] else None
         name = metadata.get("loesung")
-        if not isinstance(name, str) or not name.strip():
+        if isinstance(name, str) and name.strip() and "/" not in name and "\\" not in name:
+            return path.parent / name.strip()
+        stem = solution_key(path.stem)
+        matches = [p for p in path.parent.glob("*.qmd")
+                   if p != path and is_solution_file(p) and solution_key(p.stem) == stem]
+        return matches[0] if len(matches) == 1 else None
+
+    def _loesung(folder, path, metadata, worksheet_title, links):
+        """Lösung zum Arbeitsblatt. `online: true` an der Lösung gibt sie immer frei, `online: false`
+        sperrt sie; sonst entscheidet die Lösungsfreigabe der Klasse (Datum, siehe publication.loesung_frei)."""
+        candidate = _loesung_pfad(path, metadata, links)
+        if candidate is None:
             return None
-        candidate = (path.parent / name.strip()).resolve()
-        if not candidate.is_file() or not candidate.is_relative_to(folder.resolve()) or candidate.suffix != ".qmd":
+        candidate = candidate.resolve()
+        if (not candidate.is_file() or not candidate.is_relative_to(root.resolve()) or candidate.suffix != ".qmd"
+                or candidate == path.resolve()):
             return None
         meta = _read_meta(candidate)
-        if meta.get("online") is not True or is_exam_name(candidate.stem):
+        if meta.get("online") is False or is_exam_name(candidate.stem) or publication.ist_notiz(candidate.stem):
             return None
-        lizenz_meta = {"online": True, "lizenz": meta.get("lizenz"), "pdf": _pdf_rel(candidate),
+        # Ohne eigene Lizenzangabe erbt die Lösung eine freie Lizenz ihres Arbeitsblatts — nie eine fremde.
+        lizenz = meta.get("lizenz") or (metadata.get("lizenz") if publication.lizenz_frei(metadata.get("lizenz")) else None)
+        lizenz_meta = {"online": True, "lizenz": lizenz, "pdf": _pdf_rel(candidate),
                        "online_datei": meta.get("online_datei") if publication.online_datei_ok(meta.get("online_datei")) else None}
         pdf = publication.ausliefer_pdf(lizenz_meta)
-        return {"name": candidate.relative_to(folder.resolve()).as_posix(), "pdf": pdf, "lizenz": str(meta.get("lizenz") or ""),
-                "titel": worksheet_title}
+        name = candidate.relative_to(folder.resolve()).as_posix() if candidate.is_relative_to(folder.resolve()) else candidate.name
+        return {"name": name, "pdf": pdf, "lizenz": str(lizenz or ""), "titel": worksheet_title,
+                "freigabe": "datei" if meta.get("online") is True else "klasse"}
 
     def _entries(klasse):
         sources = service.documents.qmd_sources() if service.documents is not None else None
         uebungen = _uebungen_service()
+        links = _solution_links()
         entries = []
         for unit in service.scheduled_units():
             if klasse and unit.get("klasse") != klasse:
                 continue
+            # Notizen gehen nie online — weder Notiz-Einheiten noch Notizdateien in einer Einheit.
+            if publication.ist_notiz(Path(unit["path"]).name, (unit.get("data") or {}).get("titel")):
+                continue
             folder = service.folder(unit["path"])
-            materials = service.completion_materials(folder, sources)
+            materials = {name: m for name, m in service.completion_materials(folder, sources).items()
+                         if not publication.ist_notiz(Path(name).stem)}
             meta = {}
             fehler = []
             for name in materials:
@@ -120,8 +162,11 @@ def register(ctx) -> None:
                     "online_datei": online_datei,
                     "lizenz_gesperrt": publication.lizenz_gesperrt(lizenz_meta),
                     "klausur": _klausur(path, entry),
-                    "loesung": _loesung(folder, path, metadata, titel) if online else None,
+                    "loesung": _loesung(folder, path, metadata, titel, links) if online else None,
                     "uebungen": sets,
+                    # Selbstdiagnosebogen: Nummern für die Eingabe der eigenen Einschätzung auf der Einstiegsseite
+                    "diagnose": (publication.diagnose_eintraege(path.read_text(encoding="utf-8"))
+                                 if online and publication.ist_selbstdiagnose(name, metadata) else []),
                 }
             unit_sets = []
             if uebungen is not None:
@@ -161,7 +206,8 @@ def register(ctx) -> None:
                 pdf = pdf_path(Path(angebot["quelle"]), root)
                 angebot["pdf"] = pdf.relative_to(root).as_posix() if pdf.is_file() else None
         generated = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        manifest = publication.build_manifest(klasse or "alle", candidates, ends, sets, angebote, generated, url_for)
+        manifest = publication.build_manifest(klasse or "alle", candidates, ends, sets, angebote, generated, url_for,
+                                              loesungen_bis=_loesungen_bis())
         for stunde, c in zip(manifest["stunden"], candidates):
             stunde["einheit_titel"] = c["titel"]
         return today, entries, candidates, manifest
@@ -179,9 +225,19 @@ def register(ctx) -> None:
     def preview():
         klasse = _normalize_klasse(request.args.get("klasse", ""))
         today, entries, candidates, manifest = _payload(klasse)
+        bis = _loesungen_bis()
+        stunden = []
+        for stunde, c in zip(manifest["stunden"], candidates):
+            # Lösungen je Stunde: online bzw. noch privat (für die Markierung „Lösungen bis hier“).
+            loesungen = [m["loesung"] for m in c["materials"] if m["online"] and m["pdf"] and m.get("loesung")]
+            frei = [l for l in loesungen if publication.loesung_frei(l, c["datum"], bis.get(c.get("klasse")))]
+            stunden.append(dict(stunde, loesungen_online=len(frei),
+                                loesungen_privat=sum(1 for l in loesungen if l.get("pdf") and l not in frei),
+                                loesungen_ohne_pdf=sorted(l["name"] for l in loesungen if not l.get("pdf"))))
         return {
             "klasse": klasse or "alle", "today": today, "schema": publication.SCHEMA,
-            "count": len(candidates), "stunden": manifest["stunden"],
+            "count": len(candidates), "stunden": stunden,
+            "loesungen_bis": bis.get(klasse) if klasse else None,
             "not_online": sorted({m["name"] for c in candidates for m in c["materials"] if not m["online"]}),
             "missing_pdf": sorted({m["name"] for c in candidates for m in c["materials"] if m["online"] and not m["pdf"]}),
             "lizenz_gesperrt": _lizenz_gesperrt(candidates),
@@ -191,6 +247,27 @@ def register(ctx) -> None:
             "wartet": publication.collect_blocked(entries, today, klasse),
             "ziel": _publish_ziel(),
         }
+
+    @bp.post(f"{API}/loesungen")
+    def loesungen():
+        payload = request.get_json(force=True)
+        if not isinstance(payload, dict):
+            raise InvalidInput("JSON-Body fehlt.")
+        klasse = _normalize_klasse(payload.get("klasse"))
+        if not klasse:
+            raise InvalidInput("Klasse wählen: Die Lösungsfreigabe gilt je Klasse.")
+        bis = payload.get("bis")
+        if bis is not None and (not isinstance(bis, str) or not publication.DATE_RE.fullmatch(bis)):
+            raise InvalidInput("Datum im Format JJJJ-MM-TT oder null erwartet.")
+        with ctx.storage.lock:
+            data = ctx.storage.read_json(loesungen_datei, default={})
+            data = data if isinstance(data, dict) else {}
+            if bis:
+                data[klasse] = bis
+            else:
+                data.pop(klasse, None)
+            ctx.storage.write_json(loesungen_datei, data)
+        return {"klasse": klasse, "loesungen_bis": bis}
 
     @bp.post(f"{API}/build")
     def build():

@@ -41,8 +41,16 @@ der Zeitstrahl hängt den Schülercode als `#code=` an, die App meldet jeden Ver
 
 ## Lösungen und Klausuren
 
-- Eine Lösung geht mit, wenn das Arbeitsblatt sie mit `loesung:` nennt und die Lösungsdatei selbst
-  `online: true` trägt.
+- Lösungen findet „Online“ wie die Arbeitsblatt-Ansicht: dort zugeordnet, sonst `loesung:` im
+  Arbeitsblatt, sonst die gleichnamige `…-loesung(en).qmd` im selben Ordner. Im Manifest ist die
+  Lösung eine eigene Zeile mit `zu: <Arbeitsblatt>`; der Zeitstrahl stellt sie als „Lösung“-Zeile
+  direkt unter dem Arbeitsblatt dar — wie in der Einheiten-Ansicht.
+- Freigabe je Klasse in der Ansicht „Online“ (Klasse eingeben): „Lösungen bis hier veröffentlichen“
+  an einer Stunde gibt die Lösungen dieser und aller älteren Stunden frei; eine gestrichelte Linie
+  zeigt die Grenze, „zurücknehmen“ hebt sie auf. Gespeichert in `daten/plugins/online/loesungen.json`.
+- Eine Lösung mit `online: true` geht immer mit, eine mit `online: false` nie. Ohne eigene
+  `lizenz:` erbt sie eine freie Lizenz ihres Arbeitsblatts.
+- Notizen gehen nie online: Einheiten und Dateien mit „Notiz“/„Notizen“ im Namen oder Titel.
 - Klausuren gehen nie online: Dateien, die die Materialwerkstatt als Klausur erkennt oder die nach
   Klausur/Klassenarbeit heißen, sind gesperrt, auch mit `online: true`. Material aus einem
   Klausurordner (Selbstdiagnose, Stationen) braucht `kind: Arbeitsblatt` und `online: true`.
@@ -68,8 +76,30 @@ Vorlagen frieren ihre Lua-Filter ein). Erzeugen, ohne Netz und ohne Fremdbibliot
 python -m material_ui.plugins.uebungen.qr "https://<server>/?uebung=Nr.+5" assets/qr/nr-5.svg
 ```
 
-Einbinden im Arbeitsblatt: `![](assets/qr/nr-5.svg){width=13mm}`. Der Encoder ist die
+Einbinden im Arbeitsblatt: `![](assets/qr/nr-5.svg){width=13mm}`. In den Workouts steht der Code neben
+seinem Abschnitt (Abschnitt in einer Spalte mit 87 %, rechts eine schmale Spalte mit Code und „Nr. 5“), und
+die Überschrift trägt dieselbe Nummer wie der Selbstdiagnosebogen (`## 5 Nachbaraufgaben`). In Lösungen
+Ergebnisse mit Abstand (`$\qquad$`) trennen, nicht mit „·“ – das liest sich wie ein Malpunkt. Der Encoder ist die
 Python-Fassung von `core/qr.js` aus mathe-lernapps und erzeugt Modul für Modul dasselbe Bild.
+
+## Code merken, Häkchen und Zurück-Knopf (Schülersicht)
+
+- **Code merken:** Auf der Einstiegsseite gibt es das Häkchen „Code auf diesem Gerät merken“.
+  Ein **Klassencode** wird automatisch auf dem Gerät gemerkt (localStorage) — einmal eingeben,
+  jeder QR-Scan funktioniert danach direkt. Ein **Schülercode** wird nur gemerkt, wenn das
+  Häkchen gesetzt ist. „Code vergessen“ (oben rechts) löscht den gemerkten Code wieder.
+- **Häkchen je Übung:** Beendet ein Kind eine Runde, setzt die App ein Häkchen für das Set
+  (`?set=…`): bei einem **Klassencode** im localStorage des Geräts (`om-done:v1`, dort liest die
+  Einstiegsseite es), bei einem **Schülercode** im UserStorage des Servers
+  (`PUT /api/userstorage`, key `done` — der Server antwortet bei Klassencodes mit 403).
+  Die Einstiegsseite zeigt das Häkchen mit „x von y ohne Hilfe“ an der Übung.
+- **Zurück-Knopf:** Am Rundenende gibt es bei fester Übung (`lock=1&embed=1`, wie die QR-Links)
+  den Knopf „Zurück zu meinen Übungen“ — zurück zur Einstiegsseite (Code im Fragment, wird
+  sofort aus der Adresse entfernt). Offline/ohne Code bleibt es beim bisherigen Verhalten.
+- **Dashboard:** Die Lehrkraft sieht unter „Übungen je Nummer“ je Set über alle Codes die
+  Aufgaben, die häufigsten Fehlertypen und wie viele Häkchen (Einzelcodes) es gibt; im
+  Code-Detail je Set die Häkchen-Spalte. Bei Klassencodes liegen die Häkchen lokal auf den
+  Geräten der Kinder — das Dashboard zählt sie nicht.
 
 ## Anfängermodus und Titel mit ★
 
@@ -91,3 +121,18 @@ leichter Einstieg: für jede App gibt es meist eine Stufe 1 mit kleinen Zahlen.
 
 Konkrete Rückmeldung beim ersten Fehler: `check()` einer App kann `tip` zurückgeben (ein kurzer Satz,
 der den erkannten Fehler benennt); die Eule sagt ihn statt „Schau noch einmal genau hin“.
+
+## Selbstdiagnose online eintragen
+
+- Ein Selbstdiagnosebogen (Dateiname mit `selbstdiagnose`, ohne Lösung, oder `diagnose: true` im
+  Frontmatter) bekommt im Manifest seine Nummern: `material[].diagnose = [{nr, text}]`. Gelesen
+  werden die Tabellenzeilen `| 3 | … Ich-kann-Satz |` oder, wenn es keine gibt, die Überschriften
+  `## 3 Thema`. Klausuren bekommen das nie.
+- Die Einstiegsseite zeigt dazu die Karte „Ergebnisse eintragen“: je Nummer „Kann ich“ oder
+  „Übe ich“. Danach steht oben „Das rechnest du: Nr. 3, Nr. 9“ (Sprung zur Nummer; gestrichelt,
+  wenn es nur das Arbeitsblatt gibt), und die Nummern-Karten tragen „Das rechnest du“ bzw.
+  „Kann ich“. Gespeichert wie die Häkchen: Klassencode im Gerät (`om-diagnose:v1`), Schülercode
+  im UserStorage (key `diagnose`).
+- QR-Code auf dem Bogen: `/?diagnose=1` öffnet nach der Code-Eingabe direkt die Eingabe.
+- Die Stufen der Übungen erscheinen auf der Einstiegsseite als Figuren in derselben Farbe wie auf
+  den Workout-Blättern (grün Grundwissen, orange weiter, rot knifflig).
