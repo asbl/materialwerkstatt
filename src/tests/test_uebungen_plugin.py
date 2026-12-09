@@ -90,3 +90,38 @@ def test_lernapps_dir_aus_umgebung(lernapps, tmp_path):
     assert k.lernapps_dir({k.ENV: str(lernapps)}) == lernapps
     assert Uebungen(lernapps).datei({"datei": "c8_punktefeld.html"}) == lernapps / "dist/c8_punktefeld.html"
     assert Uebungen(lernapps).datei({"datei": "fehlt.html"}) is None
+
+
+# --- QR-Codes für Arbeitsblätter ---------------------------------------------
+
+def test_qr_svg_und_groessen():
+    from material_ui.plugins.uebungen import qr
+    assert len(qr.encode("A")) == 21                                   # Version 1
+    assert len(qr.encode("https://example.org/?uebung=Nr.+12")) == 29  # Version 3 bei M
+    text = qr.svg("Nr. 5")
+    assert text.startswith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"') and "<path" in text
+
+
+def test_qr_gleich_der_lernapps_fassung():
+    """Modul für Modul wie core/qr.js aus mathe-lernapps (nur wenn node und das Repo da sind)."""
+    import shutil
+    import subprocess
+    from material_ui.plugins.uebungen import katalog as kat, qr
+    base = kat.lernapps_dir()
+    if shutil.which("node") is None or base is None or not (base / "core/qr.js").is_file():
+        pytest.skip("node oder mathe-lernapps fehlt")
+    texts = [["https://example.org/?uebung=Nr.+5", "M"], ["Zahlen ÄÖÜ ß " * 12, "L"], ["x" * 300, "H"]]
+    script = ("global.TextEncoder=require('util').TextEncoder;require(process.argv[1]);"
+              "const t=JSON.parse(process.argv[2]);console.log(JSON.stringify(t.map(([s,e])=>{const q=LA.qr.encode(s,e);"
+              "return Array.from({length:q.size},(_,y)=>Array.from({length:q.size},(_,x)=>q.dark(x,y)?1:0).join(''))})))")
+    out = subprocess.run(["node", "-e", script, str(base / "core/qr.js"), json.dumps(texts)], capture_output=True, text=True, check=True)
+    for (text, ecl), js in zip(texts, json.loads(out.stdout)):
+        assert ["".join("1" if c else "0" for c in row) for row in qr.encode(text, ecl)] == js
+
+
+def test_qr_kommandozeile(tmp_path):
+    from material_ui.plugins.uebungen import qr
+    target = tmp_path / "assets/qr/nr-5.svg"
+    assert qr.main(["https://example.org/?uebung=Nr.+5", str(target)]) == 0
+    assert target.read_text(encoding="utf-8").startswith("<svg")
+    assert qr.main([]) == 2

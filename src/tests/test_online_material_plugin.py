@@ -412,7 +412,7 @@ def test_loesung_und_uebung_am_arbeitsblatt():
         ("selbstdiagnose.qmd", "Das kann ich", "build/pdf/sd.pdf"),
         ("selbstdiagnose_loesungen.qmd", "Lösungen: Das kann ich", "build/pdf/sd-l.pdf")]
     assert all("loesung" not in m and "uebungen" not in m for m in stunde["material"])
-    assert stunde["uebungen"] == [{"set": s["id"], "titel": "Zerlegen", "pflicht": True, "app": "c8_punktefeld.html",
+    assert stunde["uebungen"] == [{"set": s["id"], "titel": "Zerlegen", "pflicht": True, "app": "c8_punktefeld.html", "gruppe": "Das kann ich",
                                    "url": f"/klasse-05/apps/c8_punktefeld.html?set={s['id']}&stunde=2026-12-03"}]  # doppelt nur einmal
 
 
@@ -455,3 +455,14 @@ def test_uebungen_natuerlich_nach_titel_sortiert():
     sets = [{"id": f"s{n}", "titel": f"Nr. {n}: X", "datei": "a.html"} for n in (10, 2, 8, 1)]
     manifest = _stunde({"ab.qmd": {"titel": "AB", "online": True, "pdf": "build/pdf/ab.pdf", "uebungen": sets}})
     assert [u["titel"] for u in manifest["stunden"][0]["uebungen"]] == ["Nr. 1: X", "Nr. 2: X", "Nr. 8: X", "Nr. 10: X"]
+
+
+def test_uebungen_nach_arbeitsblatt_gruppiert():
+    mk = lambda n, blatt: {"id": f"{blatt}-{n}", "titel": f"Nr. {n}: X", "datei": "a.html"}  # noqa: E731
+    manifest = _stunde({
+        "ab_workout-dividieren.qmd": {"titel": "Workout Dividieren", "online": True, "pdf": "d.pdf", "uebungen": [mk(10, "d"), mk(8, "d")]},
+        "ab_workout-multiplizieren.qmd": {"titel": "Workout Multiplizieren", "online": True, "pdf": "m.pdf", "uebungen": [mk(12, "m"), mk(1, "m")]},
+    })
+    got = [(u["gruppe"], u["titel"]) for u in manifest["stunden"][0]["uebungen"]]
+    assert got == [("Workout Multiplizieren", "Nr. 1: X"), ("Workout Multiplizieren", "Nr. 12: X"),
+                   ("Workout Dividieren", "Nr. 8: X"), ("Workout Dividieren", "Nr. 10: X")]

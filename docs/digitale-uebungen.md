@@ -24,7 +24,8 @@ uebungen:
 
 Die Übung erscheint in der Stunde, in der das Arbeitsblatt erscheint (gleiche Regeln: Einsatz
 vorbei oder `vorab: true`, Häkchen gesetzt). Innerhalb der Stunde sind die Übungen natürlich nach
-Titel sortiert, Titel wie „Nr. 2: …“ ordnen sich also nach der Nummer. Ungültige Angaben (unbekannte App, Modus oder Stufe,
+Titel sortiert, Titel wie „Nr. 2: …“ ordnen sich also nach der Nummer. Im Zeitstrahl stehen sie
+gruppiert nach ihrem Arbeitsblatt (Manifestfeld `gruppe`); die Gruppen folgen ihrer kleinsten Nummer. Ungültige Angaben (unbekannte App, Modus oder Stufe,
 App nicht gebaut) stehen in der Vorschau unter „Übung wird nicht veröffentlicht“.
 
 Beim Bauen kopiert das Plugin die App-Datei nach `build/online/<klasse>/apps/`. Der Link im
@@ -53,3 +54,19 @@ Die Apps sind eigenständige HTML-Dateien mit Inline-Skript. Die allgemeine CSP 
 sie; `server_migration/scripts/online_material_install.py` enthält dafür eine eigene Regel für
 `/klasse-*/apps/*.html`. Solange sie nicht ausgerollt ist, erkennt das Plugin das vor dem Hochladen
 und hält die Übungen zurück (die PDFs gehen trotzdem online).
+
+## QR-Codes auf dem Arbeitsblatt
+
+Ein QR-Code führt zur Einstiegsseite mit `?uebung=<Titelanfang>`, zum Beispiel `/?uebung=Nr.+5`.
+Nach der Code-Eingabe zeigt die Seite oben alle Übungen, deren Titel so beginnt („Nr. 5“ passt
+nicht auf „Nr. 50“), aus der jüngsten Stunde, die welche hat. Der Code des Kindes hängt an jedem Link.
+
+Die QR-Codes sind SVG-Bilder, damit sie mit jeder Vorlagenversion funktionieren (freigegebene
+Vorlagen frieren ihre Lua-Filter ein). Erzeugen, ohne Netz und ohne Fremdbibliothek:
+
+```sh
+python -m material_ui.plugins.uebungen.qr "https://<server>/?uebung=Nr.+5" assets/qr/nr-5.svg
+```
+
+Einbinden im Arbeitsblatt: `![](assets/qr/nr-5.svg){width=13mm}`. Der Encoder ist die
+Python-Fassung von `core/qr.js` aus mathe-lernapps und erzeugt Modul für Modul dasselbe Bild.

@@ -384,7 +384,7 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
                 material.append({"name": loesung["name"], "titel": "Lösungen: " + m["titel"], "kind": "loesung",
                                  "fertig": True, "online": True, "pdf": loesung["pdf"], "lizenz": loesung.get("lizenz", ""),
                                  "lizenz_gesperrt": False})
-            sets.extend(m.get("uebungen") or [])
+            sets.extend(dict(x, gruppe=m["titel"]) for x in m.get("uebungen") or [])
         sets.extend(sets_by_unit.get(c["einheit"], []))
         uebungen, seen = [], set()
         for s in sets:
@@ -395,10 +395,17 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
                       "pflicht": s["id"] in pflicht or s.get("pflicht") is True}
             if s.get("datei"):
                 uebung["app"] = s["datei"]
+            if s.get("gruppe"):
+                uebung["gruppe"] = s["gruppe"]      # Arbeitsblatt, zu dem die Übung gehört (Zeitstrahl gruppiert)
             uebungen.append(uebung)
-        # Natürlich nach Titel sortiert („Nr. 2 …“ vor „Nr. 10 …“), damit Kinder die Nummer ihres
-        # roten Smileys finden; Python sortiert stabil, gleiche Titel behalten ihre Reihenfolge.
-        uebungen.sort(key=lambda u: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", u["titel"])])
+        # Gruppiert nach Arbeitsblatt, Gruppen nach ihrer kleinsten Übung, darin natürlich nach Titel
+        # („Nr. 2 …“ vor „Nr. 10 …“), damit Kinder die Nummer ihres roten Smileys finden.
+        natural = lambda text: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]  # noqa: E731
+        first = {}
+        for u in uebungen:
+            g = u.get("gruppe") or u["titel"]
+            first[g] = min(first.get(g, natural(u["titel"])), natural(u["titel"]))
+        uebungen.sort(key=lambda u: (first[u.get("gruppe") or u["titel"]], u.get("gruppe") or "", natural(u["titel"])))
         foerder_ids = online.get("foerder") or []
         foerder = []
         for fid in foerder_ids:
