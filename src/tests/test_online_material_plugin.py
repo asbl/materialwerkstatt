@@ -365,3 +365,93 @@ def test_pdf_ohne_autor_kopiert_unlesbare_datei_unveraendert(tmp_path):
     publication.pdf_ohne_autor(src, ziel)
 
     assert ziel.read_bytes() == b"%PDF-test"
+
+
+# --- Vorab-Freigabe, Klausursperre, Lösungen, Übungen (2026-12-09) ---------------
+
+def test_vorab_veroeffentlicht_vor_dem_datum_nur_mit_haken():
+    flags = {"ab_a.qmd": True}
+    einsatz = {"datum": TODAY, "material": "ab_a.qmd", "vorab": True}
+    assert publication.einsatz_publishable(einsatz, {}, flags, TODAY) is True
+    assert publication.einsatz_publishable({**einsatz, "vorab": "ja"}, {}, flags, TODAY) is False   # nur echtes true
+    assert publication.einsatz_publishable(einsatz, {}, {}, TODAY) is False                          # Häkchen bleibt Pflicht
+    assert publication.einsatz_blocked_reason(einsatz, {}, {}, TODAY) == "Material nicht abgehakt"
+
+
+def _stunde(meta, materials=None):
+    u = unit(data={"titel": "KA 2", "thema": "T", "fertig": True,
+                   "einsatz": [{"datum": "2026-12-03", "lerngruppe": "05C"}]})
+    materials = materials or {name: {"kind": "worksheet"} for name in meta}
+    candidates = publication.collect_candidates([entry(u, materials, meta)], TODAY)
+    return publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T10:00:00+00:00",
+                                      lambda s, datum: f"/klasse-05/apps/{s['datei']}?set={s['id']}&stunde={datum}")
+
+
+def test_klausur_geht_nie_online_auch_mit_online_true():
+    manifest = _stunde({
+        "ab_stationen.qmd": {"titel": "Stationen", "online": True, "pdf": "build/pdf/ab_stationen.pdf"},
+        "ab_klassenarbeit.qmd": {"titel": "Klassenarbeit", "online": True, "pdf": "build/pdf/ka.pdf", "klausur": True,
+                                 "loesung": {"name": "ka-loesung.qmd", "pdf": "build/pdf/ka-loesung.pdf"},
+                                 "uebungen": [{"id": "x", "titel": "X", "datei": "x.html"}]},
+    })
+    stunde = manifest["stunden"][0]
+    assert [m["name"] for m in stunde["material"]] == ["ab_stationen.qmd"]
+    assert stunde["uebungen"] == []
+    text = __import__("json").dumps(manifest)
+    assert "Klassenarbeit" not in text and "ka.pdf" not in text and "ka-loesung" not in text and "klausur" not in text
+
+
+def test_loesung_und_uebung_am_arbeitsblatt():
+    s = {"id": "selbstdiagnose-c8-punktefeld-zerlegen-1", "titel": "Zerlegen", "datei": "c8_punktefeld.html", "pflicht": True}
+    manifest = _stunde({"selbstdiagnose.qmd": {
+        "titel": "Das kann ich", "online": True, "pdf": "build/pdf/sd.pdf",
+        "loesung": {"name": "selbstdiagnose_loesungen.qmd", "pdf": "build/pdf/sd-l.pdf", "lizenz": "eigen"},
+        "uebungen": [s, dict(s)]}})
+    stunde = manifest["stunden"][0]
+    assert [(m["name"], m["titel"], m["pdf"]) for m in stunde["material"]] == [
+        ("selbstdiagnose.qmd", "Das kann ich", "build/pdf/sd.pdf"),
+        ("selbstdiagnose_loesungen.qmd", "Lösungen: Das kann ich", "build/pdf/sd-l.pdf")]
+    assert all("loesung" not in m and "uebungen" not in m for m in stunde["material"])
+    assert stunde["uebungen"] == [{"set": s["id"], "titel": "Zerlegen", "pflicht": True, "app": "c8_punktefeld.html",
+                                   "url": f"/klasse-05/apps/c8_punktefeld.html?set={s['id']}&stunde=2026-12-03"}]  # doppelt nur einmal
+
+
+def test_stage_materials_kopiert_apps_in_den_klassenordner(tmp_path):
+    app = tmp_path / "dist/c8_punktefeld.html"
+    app.parent.mkdir()
+    app.write_text("<html>app</html>", encoding="utf-8")
+    manifest = {"schema": 1, "stunden": []}
+    target = tmp_path / "build/online/klasse-05"
+    copied = publication.stage_materials(tmp_path, target, manifest, {"c8_punktefeld.html": app})
+    assert copied == ["apps/c8_punktefeld.html"]
+    assert (target / "apps/c8_punktefeld.html").read_text(encoding="utf-8") == "<html>app</html>"
+
+
+def test_apps_bereit_erkennt_die_csp_der_app_regel():
+    alt = "HTTP/1.1 404 Not Found\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'self'\r\n"
+    neu = ("HTTP/1.1 404 Not Found\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
+           "style-src 'unsafe-inline'\r\n")
+    assert publication.apps_bereit(alt) is False
+    assert publication.apps_bereit(neu) is True
+    assert publication.apps_bereit("") is False
+
+
+def test_make_package_ohne_uebungen_laesst_apps_und_links_weg(tmp_path):
+    import io, json, zipfile
+    target = tmp_path / "klasse-05"
+    (target / "apps").mkdir(parents=True)
+    (target / "apps/c8_punktefeld.html").write_text("<html>", encoding="utf-8")
+    manifest = {"schema": 1, "stunden": [{"uebungen": [{"set": "x", "url": "/klasse-05/apps/c8_punktefeld.html"}]}]}
+    (target / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert publication.zaehle_uebungen(target) == 1
+    with zipfile.ZipFile(io.BytesIO(publication.make_package(target, ohne_uebungen=True))) as zf:
+        assert zf.namelist() == ["klasse-05/manifest.json"]
+        assert json.loads(zf.read("klasse-05/manifest.json"))["stunden"][0]["uebungen"] == []
+    with zipfile.ZipFile(io.BytesIO(publication.make_package(target))) as zf:
+        assert sorted(zf.namelist()) == ["klasse-05/apps/c8_punktefeld.html", "klasse-05/manifest.json"]
+
+
+def test_uebungen_natuerlich_nach_titel_sortiert():
+    sets = [{"id": f"s{n}", "titel": f"Nr. {n}: X", "datei": "a.html"} for n in (10, 2, 8, 1)]
+    manifest = _stunde({"ab.qmd": {"titel": "AB", "online": True, "pdf": "build/pdf/ab.pdf", "uebungen": sets}})
+    assert [u["titel"] for u in manifest["stunden"][0]["uebungen"]] == ["Nr. 1: X", "Nr. 2: X", "Nr. 8: X", "Nr. 10: X"]

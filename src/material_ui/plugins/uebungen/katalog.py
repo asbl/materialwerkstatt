@@ -1,0 +1,179 @@
+"""Digitale Übungen: Lernapps (mathe-lernapps) an Arbeitsblätter hängen — reine Funktionen.
+
+Eine Übung wird dort angegeben, wo sie fachlich hingehört: im Frontmatter des Arbeitsblatts.
+
+    uebungen:
+      - app: c8_punktefeld        # App-Ordner in mathe-lernapps/apps/ (oder die Kennung, z. B. c8)
+        modus: zerlegen           # Modus aus dem App-Manifest
+        stufe: 1                  # Stufe, die dieser Modus kennt
+        pflicht: true             # optional; Standard: freiwillig
+        titel: Punktefeld         # optional; Standard: Modus und Stufe aus dem Manifest
+        profil: F                 # optional: F, S oder Fuchs (Standard S)
+        runde: 8                  # optional: Aufgaben je Runde (3–30)
+      - c8_punktefeld/ergaenzen/1 # Kurzform app/modus/stufe
+
+Ältere Einheiten mit `online_uebungen.yaml` (Plan, Abschnitt 7) werden in dasselbe Format übersetzt.
+Geprüft wird gegen die Manifeste der Apps; eine ungültige Angabe wird nie still korrigiert,
+sondern als Fehler gemeldet und nicht veröffentlicht.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from urllib.parse import urlencode
+
+from ruamel.yaml import YAML
+
+PROFILE = {"f": "F", "s": "S", "standard": "S", "fuchs": "Fuchs"}
+SET_FILE = "online_uebungen.yaml"
+SLUG = re.compile(r"[^a-z0-9]+")
+ENV = "MATERIAL_LERNAPPS_DIR"
+
+
+def lernapps_dir(env=None) -> Path | None:
+    """Ordner des Lernapps-Repos: Umgebungsvariable, sonst Nachbarordner des Werkzeugrepos."""
+    env = os.environ if env is None else env
+    candidates = []
+    if env.get(ENV):
+        candidates.append(Path(env[ENV]).expanduser())
+    candidates.append(Path(__file__).resolve().parents[4].parent / "mathe-lernapps")
+    for path in candidates:
+        if (path / "apps").is_dir():
+            return path
+    return None
+
+
+def load_katalog(base: Path | None) -> dict:
+    """App-Ordner -> {name, id, datei, titel, modi: {id: {titel, stufen}}, stufen: {id: titel}, gebaut}."""
+    out = {}
+    if base is None:
+        return out
+    for manifest_path in sorted((base / "apps").glob("*/manifest.json")):
+        try:
+            m = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        name = manifest_path.parent.name
+        stufen = {lv["id"]: str(lv.get("title", lv["id"])) for lv in m.get("levels", []) if isinstance(lv, dict) and "id" in lv}
+        modi = {}
+        for mode in m.get("modes", []):
+            if not isinstance(mode, dict) or "id" not in mode or mode.get("free"):
+                continue      # freie Spiele haben keine Runde und melden nichts
+            modi[mode["id"]] = {"titel": str(mode.get("title", mode["id"])), "stufen": list(mode.get("levels") or stufen)}
+        datei = str(m.get("file") or name + ".html")
+        out[name] = {"name": name, "id": m.get("id"), "datei": datei, "titel": str(m.get("title", name)),
+                     "modi": modi, "stufen": stufen, "gebaut": (base / "dist" / datei).is_file()}
+    return out
+
+
+def _app(katalog, value):
+    """App über den Ordnernamen (c8_punktefeld) oder die Kennung (c8) finden."""
+    value = str(value or "").strip()
+    if value in katalog:
+        return katalog[value]
+    return next((a for a in katalog.values() if a["id"] == value), None)
+
+
+def _slug(*parts) -> str:
+    return SLUG.sub("-", "-".join(str(p) for p in parts if p not in (None, "")).lower()).strip("-")
+
+
+def normalize(spec, katalog, quelle, prefix=""):
+    """Eine Übungsangabe prüfen. Rückgabe (set, None) oder (None, Fehlertext)."""
+    if isinstance(spec, str):
+        teile = [t.strip() for t in spec.split("/")]
+        if len(teile) != 3:
+            return None, f"{quelle}: Kurzform heißt app/modus/stufe, nicht {spec!r}"
+        spec = {"app": teile[0], "modus": teile[1], "stufe": teile[2]}
+    if not isinstance(spec, dict):
+        return None, f"{quelle}: Übung muss eine Angabe mit app, modus und stufe sein"
+    app = _app(katalog, spec.get("app"))
+    if app is None:
+        return None, f"{quelle}: App {spec.get('app')!r} gibt es nicht in mathe-lernapps/apps/"
+    modus = str(spec.get("modus") or "").strip()
+    if modus not in app["modi"]:
+        return None, f"{quelle}: {app['name']} kennt den Modus {modus!r} nicht (möglich: {', '.join(app['modi'])})"
+    try:
+        stufe = int(spec.get("stufe"))
+    except (TypeError, ValueError):
+        return None, f"{quelle}: Stufe fehlt oder ist keine Zahl"
+    if stufe not in app["modi"][modus]["stufen"]:
+        moeglich = ", ".join(str(s) for s in app["modi"][modus]["stufen"])
+        return None, f"{quelle}: {app['name']}/{modus} hat keine Stufe {stufe} (möglich: {moeglich})"
+    profil = None
+    if spec.get("profil") not in (None, ""):
+        profil = PROFILE.get(str(spec["profil"]).strip().lower())
+        if profil is None:
+            return None, f"{quelle}: Profil {spec['profil']!r} unbekannt (F, S oder Fuchs)"
+    runde = spec.get("runde")
+    if runde not in (None, ""):
+        if not (isinstance(runde, int) and 3 <= runde <= 30):
+            return None, f"{quelle}: runde muss eine Zahl von 3 bis 30 sein"
+    else:
+        runde = None
+    if not app["gebaut"]:
+        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (python3 build.py {app['name']} in mathe-lernapps)"
+    titel = str(spec.get("titel") or "").strip() or f"{app['modi'][modus]['titel']} – {app['stufen'].get(stufe, 'Stufe ' + str(stufe))}"
+    return {
+        "id": str(spec.get("id") or "").strip() or _slug(prefix, app["name"], modus, stufe),
+        "titel": titel, "app": app["name"], "datei": app["datei"], "modus": modus, "stufe": stufe,
+        "profil": profil, "runde": runde, "pflicht": spec.get("pflicht") is True,
+    }, None
+
+
+def aus_frontmatter(metadata, katalog, quelle, prefix=""):
+    """`uebungen:` aus dem Frontmatter eines Arbeitsblatts -> (sets, fehler)."""
+    raw = (metadata or {}).get("uebungen")
+    if raw in (None, "", []):
+        return [], []
+    if not isinstance(raw, list):
+        raw = [raw]
+    sets, fehler = [], []
+    for spec in raw:
+        s, err = normalize(spec, katalog, quelle, prefix)
+        if err:
+            fehler.append(err)
+        else:
+            sets.append(s)
+    return sets, fehler
+
+
+def aus_einheit(folder, katalog, pflicht=()):
+    """`online_uebungen.yaml` einer Einheit (Format aus dem Klasse-5-Plan) -> (sets, fehler)."""
+    path = Path(folder) / SET_FILE
+    if not path.is_file():
+        return [], []
+    try:
+        data = YAML(typ="safe").load(path.read_text(encoding="utf-8")) or {}
+    except Exception as error:  # noqa: BLE001 - kaputte Datei ist ein Fehler, kein Abbruch
+        return [], [f"{SET_FILE}: nicht lesbar ({error})"]
+    sets, fehler = [], []
+    for item in data.get("sets") or []:
+        if not isinstance(item, dict):
+            continue
+        vorgabe = item.get("vorgabe") if isinstance(item.get("vorgabe"), dict) else {}
+        modi = vorgabe.get("modi") or []
+        spec = {"id": item.get("id"), "titel": item.get("titel"), "app": item.get("app"),
+                "modus": modi[0] if len(modi) == 1 else None, "stufe": vorgabe.get("stufe"),
+                "profil": vorgabe.get("profil"), "runde": vorgabe.get("runde"), "pflicht": item.get("id") in set(pflicht)}
+        s, err = normalize(spec, katalog, f"{SET_FILE}: {item.get('id')}")
+        if err:
+            fehler.append(err)
+        else:
+            sets.append(s)
+    return sets, fehler
+
+
+def url(s, klasse, datum):
+    """Adresse auf dem Server. Die App liegt im Klassenordner, Modus und Stufe sind fest (lock),
+    ohne Profilwahl (embed); set/stunde ordnen die Meldungen im Dashboard zu. Der Code kommt nie hier hinein."""
+    params = {"modus": s["modus"], "stufe": s["stufe"]}
+    if s.get("profil"):
+        params["profil"] = s["profil"]
+    if s.get("runde"):
+        params["runde"] = s["runde"]
+    params.update({"lock": 1, "embed": 1, "set": s["id"], "stunde": datum})
+    return f"/{klasse}/apps/{s['datei']}?{urlencode(params)}"

@@ -1,0 +1,55 @@
+# Digitale Übungen an Arbeitsblättern
+
+Stand: 2026-12-09. Lernapps aus `mathe-lernapps` werden über die Materialwerkstatt an Arbeitsblätter
+gehängt und mit der Ansicht „Online“ auf material.it-teaching.de veröffentlicht. Es gibt keine
+eigene Ansicht dafür: die Angabe steht im Arbeitsblatt, die Vorschau in „Online“ zeigt das Ergebnis.
+
+## Eine Übung anhängen
+
+Im Frontmatter des Arbeitsblatts (das Blatt braucht `online: true`):
+
+```yaml
+online: true
+lizenz: eigen
+uebungen:
+  - app: c8_punktefeld          # Ordner in mathe-lernapps/apps/ oder Kennung (c8)
+    modus: zerlegen             # Modus aus dem App-Manifest
+    stufe: 1                    # Stufe, die der Modus kennt
+    titel: "Nr. 2 a: Punktefeld zerlegen"   # optional
+    pflicht: true               # optional, sonst freiwillig
+    profil: F                   # optional: F, S, Fuchs
+    runde: 8                    # optional: Aufgaben je Runde (3–30)
+  - c8_punktefeld/ergaenzen/1   # Kurzform app/modus/stufe
+```
+
+Die Übung erscheint in der Stunde, in der das Arbeitsblatt erscheint (gleiche Regeln: Einsatz
+vorbei oder `vorab: true`, Häkchen gesetzt). Innerhalb der Stunde sind die Übungen natürlich nach
+Titel sortiert, Titel wie „Nr. 2: …“ ordnen sich also nach der Nummer. Ungültige Angaben (unbekannte App, Modus oder Stufe,
+App nicht gebaut) stehen in der Vorschau unter „Übung wird nicht veröffentlicht“.
+
+Beim Bauen kopiert das Plugin die App-Datei nach `build/online/<klasse>/apps/`. Der Link im
+Zeitstrahl lautet `/<klasse>/apps/<app>.html?modus=…&stufe=…&lock=1&embed=1&set=…&stunde=…`;
+der Zeitstrahl hängt den Schülercode als `#code=` an, die App meldet jeden Versuch an
+`/api/events`. Im Lehrkraftbereich stehen je Code die Sets mit Fehlertypen.
+
+## Plugins
+
+- `uebungen` (eingebaut, ohne Oberfläche): Katalog der Lernapps, Prüfung der Angaben, Adressen.
+  Ordner der Lernapps: `MATERIAL_LERNAPPS_DIR`, sonst `../mathe-lernapps` neben dem Werkzeugrepo.
+- `online`: nimmt Übungen, Lösungen und PDFs ins Manifest auf.
+
+## Lösungen und Klausuren
+
+- Eine Lösung geht mit, wenn das Arbeitsblatt sie mit `loesung:` nennt und die Lösungsdatei selbst
+  `online: true` trägt.
+- Klausuren gehen nie online: Dateien, die die Materialwerkstatt als Klausur erkennt oder die nach
+  Klausur/Klassenarbeit heißen, sind gesperrt, auch mit `online: true`. Material aus einem
+  Klausurordner (Selbstdiagnose, Stationen) braucht `kind: Arbeitsblatt` und `online: true`.
+- `vorab: true` an einem Einsatz in `einheit.yaml` veröffentlicht schon vor dem Datum.
+
+## Server
+
+Die Apps sind eigenständige HTML-Dateien mit Inline-Skript. Die allgemeine CSP des Servers blockiert
+sie; `server_migration/scripts/online_material_install.py` enthält dafür eine eigene Regel für
+`/klasse-*/apps/*.html`. Solange sie nicht ausgerollt ist, erkennt das Plugin das vor dem Hochladen
+und hält die Übungen zurück (die PDFs gehen trotzdem online).
