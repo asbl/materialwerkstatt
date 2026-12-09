@@ -89,6 +89,24 @@ def test_alte_online_uebungen_yaml_wird_uebersetzt(lernapps, tmp_path):
     assert len(fehler) == 1 and "kaputt" in fehler[0]
 
 
+def test_app_paket_liest_eigene_und_kern_apps(lernapps):
+    """App-Paket: apps/ des Pakets plus engine/apps/ (Original als Submodule); Paket gewinnt bei gleichem Namen."""
+    (lernapps / "paket.json").write_text(json.dumps({"name": "test"}), encoding="utf-8")
+    kern = lernapps / "engine/apps/b3_rechenstrich"
+    kern.mkdir(parents=True)
+    (kern / "manifest.json").write_text(json.dumps({"id": "b3", "file": "b3_rechenstrich.html", "title": "Rechenstrich",
+        "modes": [{"id": "strahl", "title": "Strahl"}], "levels": [{"id": 1, "title": "bis 100"}]}), encoding="utf-8")
+    (lernapps / "engine/apps/c8_punktefeld").mkdir()
+    (lernapps / "engine/apps/c8_punktefeld/manifest.json").write_text(json.dumps({"id": "c8", "title": "Kern", "modes": []}), encoding="utf-8")
+    kat = k.load_katalog(lernapps)
+    assert sorted(kat) == ["b3_rechenstrich", "c8_punktefeld"]
+    assert kat["c8_punktefeld"]["titel"] == "Punktefeld"
+    assert kat["b3_rechenstrich"]["gebaut"] is False
+    assert k.kern_dir(lernapps) == lernapps / "engine/core"
+    (lernapps / "paket.json").write_text(json.dumps({"name": "test", "engineApps": False}), encoding="utf-8")
+    assert list(k.load_katalog(lernapps)) == ["c8_punktefeld"]
+
+
 def test_lernapps_dir_aus_umgebung(lernapps, tmp_path):
     assert k.lernapps_dir({k.ENV: str(lernapps)}) == lernapps
     assert Uebungen(lernapps).datei({"datei": "c8_punktefeld.html"}) == lernapps / "dist/c8_punktefeld.html"
@@ -111,13 +129,14 @@ def test_qr_gleich_der_lernapps_fassung():
     import subprocess
     from material_ui.plugins.uebungen import katalog as kat, qr
     base = kat.lernapps_dir()
-    if shutil.which("node") is None or base is None or not (base / "core/qr.js").is_file():
+    qr_js = kat.kern_dir(base) / "qr.js" if base is not None else None
+    if shutil.which("node") is None or qr_js is None or not qr_js.is_file():
         pytest.skip("node oder mathe-lernapps fehlt")
     texts = [["https://example.org/?uebung=Nr.+5", "M"], ["Zahlen ÄÖÜ ß " * 12, "L"], ["x" * 300, "H"]]
     script = ("global.TextEncoder=require('util').TextEncoder;require(process.argv[1]);"
               "const t=JSON.parse(process.argv[2]);console.log(JSON.stringify(t.map(([s,e])=>{const q=LA.qr.encode(s,e);"
               "return Array.from({length:q.size},(_,y)=>Array.from({length:q.size},(_,x)=>q.dark(x,y)?1:0).join(''))})))")
-    out = subprocess.run(["node", "-e", script, str(base / "core/qr.js"), json.dumps(texts)], capture_output=True, text=True, check=True)
+    out = subprocess.run(["node", "-e", script, str(qr_js), json.dumps(texts)], capture_output=True, text=True, check=True)
     for (text, ecl), js in zip(texts, json.loads(out.stdout)):
         assert ["".join("1" if c else "0" for c in row) for row in qr.encode(text, ecl)] == js
 

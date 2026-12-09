@@ -3,7 +3,7 @@
 Eine Übung wird dort angegeben, wo sie fachlich hingehört: im Frontmatter des Arbeitsblatts.
 
     uebungen:
-      - app: c8_punktefeld        # App-Ordner in mathe-lernapps/apps/ (oder die Kennung, z. B. c8)
+      - app: c8_punktefeld        # App-Ordner (oder die Kennung, z. B. c8), siehe app_dirs()
         modus: zerlegen           # Modus aus dem App-Manifest
         stufe: 1                  # Stufe, die dieser Modus kennt
         pflicht: true             # optional; Standard: freiwillig
@@ -34,16 +34,38 @@ ENV = "MATERIAL_LERNAPPS_DIR"
 
 
 def lernapps_dir(env=None) -> Path | None:
-    """Ordner des Lernapps-Repos: Umgebungsvariable, sonst Nachbarordner des Werkzeugrepos."""
+    """Ordner der Lernapps: Umgebungsvariable, sonst Nachbarordner des Werkzeugrepos – zuerst das App-Paket
+    mathe-lernapps-sek (eigene Apps, Original als Submodule engine/), dann das Original mathe-lernapps."""
     env = os.environ if env is None else env
     candidates = []
     if env.get(ENV):
         candidates.append(Path(env[ENV]).expanduser())
-    candidates.append(Path(__file__).resolve().parents[4].parent / "mathe-lernapps")
+    nachbarn = Path(__file__).resolve().parents[4].parent
+    candidates += [nachbarn / "mathe-lernapps-sek", nachbarn / "mathe-lernapps"]
     for path in candidates:
         if (path / "apps").is_dir():
             return path
     return None
+
+
+def app_dirs(base: Path) -> list[Path]:
+    """Ordner mit App-Ordnern: apps/ und bei einem App-Paket (paket.json) zusätzlich die Apps des Kerns
+    (engine/apps/, solange „engineApps“ nicht false ist). Gebaut wird in beiden Fällen nach base/dist/."""
+    dirs = [base / "apps"]
+    pj = base / "paket.json"
+    if pj.is_file():
+        try:
+            cfg = json.loads(pj.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        if cfg.get("engineApps", True) and (base / "engine" / "apps").is_dir():
+            dirs.append(base / "engine" / "apps")
+    return dirs
+
+
+def kern_dir(base: Path) -> Path:
+    """Ordner core/ der Lernapps (im App-Paket unter engine/core)."""
+    return base / "engine" / "core" if (base / "paket.json").is_file() else base / "core"
 
 
 def load_katalog(base: Path | None) -> dict:
@@ -51,12 +73,14 @@ def load_katalog(base: Path | None) -> dict:
     out = {}
     if base is None:
         return out
-    for manifest_path in sorted((base / "apps").glob("*/manifest.json")):
+    for manifest_path in [m for d in app_dirs(base) for m in sorted(d.glob("*/manifest.json"))]:
         try:
             m = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         name = manifest_path.parent.name
+        if name in out:
+            continue      # Paket vor Kern (der Build bricht bei doppelten Namen ohnehin ab)
         stufen = {lv["id"]: str(lv.get("title", lv["id"])) for lv in m.get("levels", []) if isinstance(lv, dict) and "id" in lv}
         modi = {}
         for mode in m.get("modes", []):
@@ -92,7 +116,7 @@ def normalize(spec, katalog, quelle, prefix=""):
         return None, f"{quelle}: Übung muss eine Angabe mit app, modus und stufe sein"
     app = _app(katalog, spec.get("app"))
     if app is None:
-        return None, f"{quelle}: App {spec.get('app')!r} gibt es nicht in mathe-lernapps/apps/"
+        return None, f"{quelle}: App {spec.get('app')!r} gibt es nicht in den Lernapps"
     modus = str(spec.get("modus") or "").strip()
     if modus not in app["modi"]:
         return None, f"{quelle}: {app['name']} kennt den Modus {modus!r} nicht (möglich: {', '.join(app['modi'])})"
@@ -115,7 +139,7 @@ def normalize(spec, katalog, quelle, prefix=""):
     else:
         runde = None
     if not app["gebaut"]:
-        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (python3 build.py {app['name']} in mathe-lernapps)"
+        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (im App-Paket: ./test.sh {app['name']} oder python3 engine/build.py --paket . {app['name']})"
     titel = str(spec.get("titel") or "").strip() or f"{app['modi'][modus]['titel']} – {app['stufen'].get(stufe, 'Stufe ' + str(stufe))}"
     return {
         "id": str(spec.get("id") or "").strip() or _slug(prefix, app["name"], modus, stufe),
