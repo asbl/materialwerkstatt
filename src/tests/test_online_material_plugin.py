@@ -198,22 +198,33 @@ def test_stage_materials_schreibt_web_pfade_ins_manifest(tmp_path):
     src = tmp_path / "build/pdf/unterricht/mathematik/klasse-05/ab_bereinigt_online.pdf"
     src.parent.mkdir(parents=True)
     src.write_bytes(b"%PDF-test")
+    loesung_src = tmp_path / "build/pdf/unterricht/mathematik/klasse-05/ab_bereinigt_loesung.pdf"
+    loesung_src.write_bytes(b"%PDF-loesung")
     u = unit(data={"titel": "A", "thema": "T", "fertig": True,
                    "einsatz": [{"datum": "2026-12-01", "material": "ab_bereinigt.qmd"}]})
     materials = {"ab_bereinigt.qmd": {"kind": "worksheet"}}
-    meta = {"ab_bereinigt.qmd": {"titel": "AB", "online": True, "pdf": src.relative_to(tmp_path).as_posix()}}
+    meta = {"ab_bereinigt.qmd": {"titel": "AB", "online": True, "pdf": src.relative_to(tmp_path).as_posix(),
+                                 "loesung": {"name": "ab_bereinigt-loesung.qmd", "pdf": loesung_src.relative_to(tmp_path).as_posix(),
+                                             "freigabe": "datei"}}}
     candidates = publication.collect_candidates([entry(u, materials, meta)], TODAY)
     manifest = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T10:00:00+00:00")
 
     target = tmp_path / "build/online/klasse-05"
     copied = publication.stage_materials(tmp_path, target, manifest)
 
-    # Manifest verweist auf die ausgelieferte Datei, nicht auf die Build-Quelle.
-    assert manifest["stunden"][0]["material"][0]["pdf"] == copied[0]
+    # Manifest verweist auf die ausgelieferte Datei, nicht auf die Build-Quelle —
+    # auch für die Lösungs-Zeile (kind: loesung, zu: Arbeitsblatt).
+    mats = manifest["stunden"][0]["material"]
+    assert [(m.get("kind"), m["pdf"]) for m in mats] == [
+        ("worksheet", copied[0]), ("loesung", copied[1])]
+    assert mats[1]["zu"] == mats[0]["name"]
     assert copied[0].startswith("material/") and copied[0].endswith("ab_bereinigt_online.pdf")
+    assert copied[1].startswith("material/") and copied[1].endswith("ab_bereinigt_loesung.pdf")
     assert (target / copied[0]).read_bytes() == b"%PDF-test"
+    assert (target / copied[1]).read_bytes() == b"%PDF-loesung"
     written = __import__("json").loads((target / "manifest.json").read_text(encoding="utf-8"))
     assert written["stunden"][0]["material"][0]["pdf"] == copied[0]
+    assert written["stunden"][0]["material"][1]["pdf"] == copied[1]
     # erneutes Staging (mit frischem Manifest, wie die Build-Route es baut) ersetzt das Ziel sauber
     manifest2 = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T11:00:00+00:00")
     assert publication.stage_materials(tmp_path, target, manifest2) == copied
@@ -365,3 +376,237 @@ def test_pdf_ohne_autor_kopiert_unlesbare_datei_unveraendert(tmp_path):
     publication.pdf_ohne_autor(src, ziel)
 
     assert ziel.read_bytes() == b"%PDF-test"
+
+
+# --- Vorab-Freigabe, Klausursperre, Lösungen, Übungen (2026-12-09) ---------------
+
+def test_vorab_veroeffentlicht_vor_dem_datum_nur_mit_haken():
+    flags = {"ab_a.qmd": True}
+    einsatz = {"datum": TODAY, "material": "ab_a.qmd", "vorab": True}
+    assert publication.einsatz_publishable(einsatz, {}, flags, TODAY) is True
+    assert publication.einsatz_publishable({**einsatz, "vorab": "ja"}, {}, flags, TODAY) is False   # nur echtes true
+    assert publication.einsatz_publishable(einsatz, {}, {}, TODAY) is False                          # Häkchen bleibt Pflicht
+    assert publication.einsatz_blocked_reason(einsatz, {}, {}, TODAY) == "Material nicht abgehakt"
+
+
+def _stunde(meta, materials=None):
+    u = unit(data={"titel": "KA 2", "thema": "T", "fertig": True,
+                   "einsatz": [{"datum": "2026-12-03", "lerngruppe": "05C"}]})
+    materials = materials or {name: {"kind": "worksheet"} for name in meta}
+    candidates = publication.collect_candidates([entry(u, materials, meta)], TODAY)
+    return publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T10:00:00+00:00",
+                                      lambda s, datum: f"/klasse-05/apps/{s['datei']}?set={s['id']}&stunde={datum}")
+
+
+def test_klausur_geht_nie_online_auch_mit_online_true():
+    manifest = _stunde({
+        "ab_stationen.qmd": {"titel": "Stationen", "online": True, "pdf": "build/pdf/ab_stationen.pdf"},
+        "ab_klassenarbeit.qmd": {"titel": "Klassenarbeit", "online": True, "pdf": "build/pdf/ka.pdf", "klausur": True,
+                                 "loesung": {"name": "ka-loesung.qmd", "pdf": "build/pdf/ka-loesung.pdf"},
+                                 "uebungen": [{"id": "x", "titel": "X", "datei": "x.html"}]},
+    })
+    stunde = manifest["stunden"][0]
+    assert [m["name"] for m in stunde["material"]] == ["ab_stationen.qmd"]
+    assert stunde["uebungen"] == []
+    text = __import__("json").dumps(manifest)
+    assert "Klassenarbeit" not in text and "ka.pdf" not in text and "ka-loesung" not in text and "klausur" not in text
+
+
+def test_loesung_und_uebung_am_arbeitsblatt():
+    s = {"id": "selbstdiagnose-c8-punktefeld-zerlegen-1", "titel": "Zerlegen", "datei": "c8_punktefeld.html", "pflicht": True}
+    manifest = _stunde({"selbstdiagnose.qmd": {
+        "titel": "Das kann ich", "online": True, "pdf": "build/pdf/sd.pdf",
+        "loesung": {"name": "selbstdiagnose_loesungen.qmd", "pdf": "build/pdf/sd-l.pdf", "lizenz": "eigen"},
+        "uebungen": [s, dict(s)]}})
+    stunde = manifest["stunden"][0]
+    # Die Lösung bleibt eigener Eintrag, verweist aber per `zu` auf das Arbeitsblatt —
+    # der Zeitstrahl stellt beide zusammen dar wie in der Materialwerkstatt.
+    assert [(m["name"], m["titel"], m["pdf"], m.get("zu")) for m in stunde["material"]] == [
+        ("selbstdiagnose.qmd", "Das kann ich", "build/pdf/sd.pdf", None),
+        ("selbstdiagnose_loesungen.qmd", "Lösungen: Das kann ich", "build/pdf/sd-l.pdf", "selbstdiagnose.qmd")]
+    assert all("loesung" not in m and "uebungen" not in m for m in stunde["material"])
+    assert stunde["uebungen"] == [{"set": s["id"], "titel": "Zerlegen", "pflicht": True, "app": "c8_punktefeld.html", "gruppe": "Das kann ich",
+                                   "url": f"/klasse-05/apps/c8_punktefeld.html?set={s['id']}&stunde=2026-12-03"}]  # doppelt nur einmal
+
+
+def test_stage_materials_kopiert_apps_in_den_klassenordner(tmp_path):
+    app = tmp_path / "dist/c8_punktefeld.html"
+    app.parent.mkdir()
+    app.write_text("<html>app</html>", encoding="utf-8")
+    manifest = {"schema": 1, "stunden": []}
+    target = tmp_path / "build/online/klasse-05"
+    copied = publication.stage_materials(tmp_path, target, manifest, {"c8_punktefeld.html": app})
+    assert copied == ["apps/c8_punktefeld.html"]
+    assert (target / "apps/c8_punktefeld.html").read_text(encoding="utf-8") == "<html>app</html>"
+
+
+def test_apps_bereit_erkennt_die_csp_der_app_regel():
+    alt = "HTTP/1.1 404 Not Found\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'self'\r\n"
+    neu = ("HTTP/1.1 404 Not Found\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
+           "style-src 'unsafe-inline'\r\n")
+    assert publication.apps_bereit(alt) is False
+    assert publication.apps_bereit(neu) is True
+    assert publication.apps_bereit("") is False
+
+
+def test_make_package_ohne_uebungen_laesst_apps_und_links_weg(tmp_path):
+    import io, json, zipfile
+    target = tmp_path / "klasse-05"
+    (target / "apps").mkdir(parents=True)
+    (target / "apps/c8_punktefeld.html").write_text("<html>", encoding="utf-8")
+    manifest = {"schema": 1, "stunden": [{"uebungen": [{"set": "x", "url": "/klasse-05/apps/c8_punktefeld.html"}]}]}
+    (target / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert publication.zaehle_uebungen(target) == 1
+    with zipfile.ZipFile(io.BytesIO(publication.make_package(target, ohne_uebungen=True))) as zf:
+        assert zf.namelist() == ["klasse-05/manifest.json"]
+        assert json.loads(zf.read("klasse-05/manifest.json"))["stunden"][0]["uebungen"] == []
+    with zipfile.ZipFile(io.BytesIO(publication.make_package(target))) as zf:
+        assert sorted(zf.namelist()) == ["klasse-05/apps/c8_punktefeld.html", "klasse-05/manifest.json"]
+
+
+def test_uebungen_natuerlich_nach_titel_sortiert():
+    sets = [{"id": f"s{n}", "titel": f"Nr. {n}: X", "datei": "a.html"} for n in (10, 2, 8, 1)]
+    manifest = _stunde({"ab.qmd": {"titel": "AB", "online": True, "pdf": "build/pdf/ab.pdf", "uebungen": sets}})
+    assert [u["titel"] for u in manifest["stunden"][0]["uebungen"]] == ["Nr. 1: X", "Nr. 2: X", "Nr. 8: X", "Nr. 10: X"]
+
+
+def test_uebungen_nach_arbeitsblatt_gruppiert():
+    mk = lambda n, blatt: {"id": f"{blatt}-{n}", "titel": f"Nr. {n}: X", "datei": "a.html"}  # noqa: E731
+    manifest = _stunde({
+        "ab_workout-dividieren.qmd": {"titel": "Workout Dividieren", "online": True, "pdf": "d.pdf", "uebungen": [mk(10, "d"), mk(8, "d")]},
+        "ab_workout-multiplizieren.qmd": {"titel": "Workout Multiplizieren", "online": True, "pdf": "m.pdf", "uebungen": [mk(12, "m"), mk(1, "m")]},
+    })
+    got = [(u["gruppe"], u["titel"]) for u in manifest["stunden"][0]["uebungen"]]
+    assert got == [("Workout Multiplizieren", "Nr. 1: X"), ("Workout Multiplizieren", "Nr. 12: X"),
+                   ("Workout Dividieren", "Nr. 8: X"), ("Workout Dividieren", "Nr. 10: X")]
+
+
+# --- Lösungsfreigabe je Klasse und Notizen ----------------------------------------
+
+def test_loesung_frei_nach_datum_der_klasse():
+    datei = {"pdf": "l.pdf", "freigabe": "datei"}
+    klasse = {"pdf": "l.pdf", "freigabe": "klasse"}
+    assert publication.loesung_frei(datei, "2026-12-08", None) is True          # online: true an der Lösung
+    assert publication.loesung_frei(klasse, "2026-12-08", None) is False        # keine Freigabe
+    assert publication.loesung_frei(klasse, "2026-12-08", "2026-12-08") is True  # einschließlich
+    assert publication.loesung_frei(klasse, "2026-12-09", "2026-12-08") is False
+    assert publication.loesung_frei({"pdf": None, "freigabe": "datei"}, "2026-12-01", "2026-12-08") is False
+
+
+def test_build_manifest_nimmt_loesungen_bis_zur_freigabe_mit():
+    meta = {"ab_a.qmd": {"titel": "A", "online": True, "pdf": "build/pdf/a.pdf",
+                         "loesung": {"name": "ab_a-loesung.qmd", "pdf": "build/pdf/a-l.pdf", "lizenz": "eigen",
+                                     "freigabe": "klasse"}}}
+    u = unit(data={"titel": "E", "thema": "T", "fertig": True,
+                   "einsatz": [{"datum": "2026-12-01"}, {"datum": "2026-12-03"}]})
+    candidates = publication.collect_candidates([entry(u, {"ab_a.qmd": {"kind": "worksheet"}}, meta)], TODAY)
+
+    def loesungen(bis):
+        manifest = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "x", loesungen_bis=bis)
+        return [[(m.get("name"), m.get("zu")) for m in s["material"] if m.get("kind") == "loesung"]
+                for s in manifest["stunden"]]
+
+    assert loesungen(None) == [[], []]
+    assert loesungen({"klasse-05": "2026-12-01"}) == [[("ab_a-loesung.qmd", "ab_a.qmd")], []]
+    assert loesungen({"klasse-10": "2026-12-31"}) == [[], []]   # gilt nur für die eigene Klasse
+
+
+def test_ist_notiz():
+    assert publication.ist_notiz("winterfest-notizen")
+    assert publication.ist_notiz("ab_mini_kopfuebung-2026-12-08-notizen")
+    assert publication.ist_notiz("notiz_winterfest")
+    assert publication.ist_notiz("", "Winterfest Notizen")
+    assert not publication.ist_notiz("ab_notizzettel-vorlage", "Potenzen")
+    assert not publication.ist_notiz(None)
+
+
+def test_preview_loesungsfreigabe_und_notizen_ende_zu_ende(tmp_path):
+    from material_ui.app import create_app
+
+    base = tmp_path / "unterricht/mathematik/klasse-10/potenzen"
+    einheit = base / "01-einfuehrung"
+    notizen = base / "winterfest-notizen"
+    for folder in (einheit, notizen):
+        folder.mkdir(parents=True)
+    (einheit / "einheit.yaml").write_text(
+        "titel: Einführung\nthema: Potenzen\nkurzbeschreibung: x\nfertig: true\neinsatz:\n- datum: '2026-11-03'\n", encoding="utf-8")
+    (einheit / "ab_a.qmd").write_text("---\ntitle: A\nonline: true\nlizenz: eigen\n---\nText\n", encoding="utf-8")
+    (einheit / "ab_a-loesung.qmd").write_text("---\ntitle: Lösung A\nkind: Lösung\n---\nText\n", encoding="utf-8")
+    (einheit / "ab_a-notizen.md").write_text("Privat\n", encoding="utf-8")
+    (notizen / "einheit.yaml").write_text(
+        "titel: Winterfest Notizen\nthema: W\nkurzbeschreibung: ''\neinsatz:\n- datum: '2026-11-04'\n", encoding="utf-8")
+    pdf = tmp_path / "build/pdf/unterricht/mathematik/klasse-10/potenzen/01-einfuehrung"
+    pdf.mkdir(parents=True)
+    (pdf / "ab_a.pdf").write_bytes(b"%PDF-1.4\n")
+    (pdf / "ab_a-loesung.pdf").write_bytes(b"%PDF-1.4\n")
+
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    client = app.test_client()
+    api = "/api/plugins/online-material"
+    try:
+        data = client.get(f"{api}/preview?klasse=10").get_json()
+        assert [s["titel"] for s in data["stunden"]] == ["Einführung"]          # Notiz-Einheit fehlt
+        assert all("Winterfest" not in w["titel"] for w in data["wartet"])
+        assert "ab_a-notizen.md" not in data["not_online"]
+        stunde = data["stunden"][0]
+        assert [m["name"] for m in stunde["material"]] == ["ab_a.qmd"]
+        assert (stunde["loesungen_online"], stunde["loesungen_privat"], data["loesungen_bis"]) == (0, 1, None)
+
+        assert client.post(f"{api}/loesungen", json={"klasse": "10", "bis": "2026-11-03"}).status_code == 200
+        data = client.get(f"{api}/preview?klasse=10").get_json()
+        stunde = data["stunden"][0]
+        assert data["loesungen_bis"] == "2026-11-03"
+        assert [(m["name"], m["titel"], m.get("zu")) for m in stunde["material"]] == [
+            ("ab_a.qmd", "A", None), ("ab_a-loesung.qmd", "Lösungen: A", "ab_a.qmd")]
+        assert (stunde["loesungen_online"], stunde["loesungen_privat"]) == (1, 0)
+
+        assert client.post(f"{api}/loesungen", json={"klasse": "", "bis": "2026-11-03"}).status_code == 400
+        assert client.post(f"{api}/loesungen", json={"klasse": "10", "bis": "morgen"}).status_code == 400
+        assert client.post(f"{api}/loesungen", json={"klasse": "10", "bis": None}).status_code == 200
+        assert client.get(f"{api}/preview?klasse=10").get_json()["loesungen_bis"] is None
+    finally:
+        app.extensions["material_runtime"].close()
+
+
+def test_sortierung_vertraegt_hochgestellte_zahlen_und_sterne_im_titel():
+    titel = ["Nr. 6 ★★ Quadratzahlen bis 30²", "Nr. 6 ★ Quadratzahlen bis 12²", "Nr. 10 ★ Rest", "Nr. 7 ★ Potenz⁴"]
+    sets = [{"id": f"s{i}", "titel": t, "datei": "a.html"} for i, t in enumerate(titel)]
+    manifest = _stunde({"ab.qmd": {"titel": "AB", "online": True, "pdf": "build/pdf/ab.pdf", "uebungen": sets}})
+    assert [u["titel"] for u in manifest["stunden"][0]["uebungen"]] == [
+        "Nr. 6 ★ Quadratzahlen bis 12²", "Nr. 6 ★★ Quadratzahlen bis 30²", "Nr. 7 ★ Potenz⁴", "Nr. 10 ★ Rest"]
+
+
+# --- Selbstdiagnose: Nummern für die Eingabe auf der Einstiegsseite -------------
+
+def test_diagnose_eintraege_aus_tabelle_und_aus_ueberschriften():
+    tabelle = ("---\ntitle: Bogen\n---\n\n::: {.selbstdiagnose}\n| Nr. | Ich kann … | Beispiel | 🙂 | 😕 |\n"
+               "|:---:|:---|:---|:---:|:---:|\n| 1 | … Potenzen berechnen. | $2^6$ | ○ | ○ |\n"
+               "| 2 | … mit [Potenzen]{.loesung} zählen.<br>Mehr | x | ○ | ○ |\n:::\n")
+    assert publication.diagnose_eintraege(tabelle) == [
+        {"nr": "1", "text": "Potenzen berechnen."}, {"nr": "2", "text": "mit Potenzen zählen. Mehr"}]
+    kopf = "---\ntitle: Bogen\n---\n\n## 1 Ergebnisse einschätzen\n\ntext\n\n## 2 Zerlegen\n\n## 2 Zerlegen, Teil 2\n"
+    assert publication.diagnose_eintraege(kopf) == [
+        {"nr": "1", "text": "Ergebnisse einschätzen"}, {"nr": "2", "text": "Zerlegen"}]
+
+
+def test_ist_selbstdiagnose_nach_name_oder_frontmatter():
+    assert publication.ist_selbstdiagnose("selbstdiagnose.qmd")
+    assert not publication.ist_selbstdiagnose("selbstdiagnose_loesungen.qmd")
+    assert publication.ist_selbstdiagnose("ab_check.qmd", {"diagnose": True})
+    assert not publication.ist_selbstdiagnose("selbstdiagnose.qmd", {"diagnose": False})
+
+
+def test_diagnose_landet_im_manifest_aber_nie_bei_klausuren():
+    u = unit(data={"titel": "Klausur", "thema": "Potenzen", "fertig": True,
+                   "einsatz": [{"datum": "2026-12-01", "material": "selbstdiagnose.qmd"}],
+                   "arbeitsblaetter_fertig": {"selbstdiagnose.qmd": True}})
+    items = [{"nr": "1", "text": "Potenzen berechnen."}]
+    meta = {"selbstdiagnose.qmd": {"titel": "Bogen", "online": True, "pdf": "b.pdf", "diagnose": items},
+            "klausur.qmd": {"titel": "Klausur", "online": True, "pdf": "k.pdf", "klausur": True, "diagnose": items}}
+    c = publication.collect_candidates([entry(u, {"selbstdiagnose.qmd": {}, "klausur.qmd": {}}, meta)], TODAY)
+    by = {m["name"]: m for m in c[0]["materials"]}
+    assert by["selbstdiagnose.qmd"]["diagnose"] == items
+    assert "diagnose" not in by["klausur.qmd"]
+    manifest = publication.build_manifest("klasse-05", c, {}, {}, {}, "jetzt")
+    assert manifest["stunden"][0]["material"][0]["diagnose"] == items

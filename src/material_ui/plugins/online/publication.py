@@ -29,6 +29,27 @@ SET_FILE = "online_uebungen.yaml"
 FREE_LICENSES = {"eigen", "cc0", "ofl"}
 
 
+NOTIZ_RE = re.compile(r"(?i)(?:^|[-_\s])notiz(?:en)?(?:$|[-_\s.])")
+
+
+def ist_notiz(*texte) -> bool:
+    """Notizen gehen nie online — Datei- oder Ordnername bzw. Titel mit „Notiz“/„Notizen“."""
+    return any(NOTIZ_RE.search(str(t or "")) for t in texte)
+
+
+def loesung_frei(loesung, datum, bis) -> bool:
+    """Lösung einer Stunde veröffentlichen?
+
+    `freigabe: "datei"` (die Lösung trägt selbst `online: true`) gilt immer; sonst entscheidet die
+    Freigabe der Klasse: alle Lösungen von Stunden bis einschließlich `bis` (Datum) gehen mit.
+    """
+    if not loesung or not loesung.get("pdf"):
+        return False
+    if loesung.get("freigabe", "datei") == "datei":
+        return True
+    return bool(bis) and str(datum) <= str(bis)
+
+
 def lizenz_frei(lizenz) -> bool:
     """eigen/CC0/OFL (auch mit Versionsanhang wie cc0-1.0) sind online-fähig; leer gilt als nicht frei."""
     value = str(lizenz or "").strip().lower()
@@ -59,6 +80,40 @@ def ausliefer_pdf(meta) -> str | None:
     return candidate if online_datei_ok(candidate) else None
 
 
+_SD_ZEILE = re.compile(r"^\|\s*(\d{1,3})\s*\|\s*(.+?)\s*\|", re.M)
+_SD_KOPF = re.compile(r"^##\s+(\d{1,3})(?:\s+und\s+\d{1,3})?\s+(.+?)\s*$", re.M)
+
+
+def ist_selbstdiagnose(name, metadata=None) -> bool:
+    """Selbstdiagnosebogen: `diagnose: true` im Frontmatter oder Dateiname mit „selbstdiagnose“ (ohne Lösung)."""
+    metadata = metadata or {}
+    if metadata.get("diagnose") is not None:
+        return metadata.get("diagnose") is True
+    stem = Path(str(name)).stem.lower()
+    return "selbstdiagnose" in stem and "loesung" not in stem and "lösung" not in stem
+
+
+def diagnose_eintraege(text) -> list[dict]:
+    """Nummern eines Selbstdiagnosebogens für die Online-Eingabe: [{"nr": "3", "text": "…"}].
+
+    Zwei Formen: Tabellenzeilen `| 3 | … Ich-kann-Satz | …` (kompakter Bogen) oder Überschriften
+    `## 3 Thema` (Bogen mit Abschnitten). Doppelte Nummern zählen einmal, Reihenfolge wie im Bogen."""
+    body = str(text or "")
+    if body.startswith("---"):
+        ende = body.find("\n---", 3)
+        body = body[ende + 4:] if ende >= 0 else body
+    treffer = [(m[1], m[2]) for m in _SD_ZEILE.finditer(body)] or [(m[1], m[2]) for m in _SD_KOPF.finditer(body)]
+    out, seen = [], set()
+    for nr, satz in treffer:
+        if nr in seen:
+            continue
+        seen.add(nr)
+        satz = re.sub(r"^(\.\.\.|…)\s*", "", satz.replace("<br>", " ")).strip()
+        satz = re.sub(r"\[([^\]]*)\]\{[^}]*\}", r"\1", satz)          # [Text]{.klasse} -> Text
+        out.append({"nr": nr, "text": satz[:160]})
+    return out
+
+
 def lizenz_gesperrt(meta) -> bool:
     """Publish-Sperre: online freigegeben, aber Lizenz nicht frei und keine bereinigte Datei."""
     return bool(meta.get("online")) and ausliefer_pdf(meta) is None
@@ -77,10 +132,16 @@ def material_done_flags(unit_data, materials):
     return flags
 
 
+def vorab(einsatz) -> bool:
+    """`vorab: true` am Einsatz: schon vor dem Datum veröffentlichen (bewusste Entscheidung der Lehrkraft,
+    z. B. ein Selbstdiagnosebogen, der am selben Tag als Hausaufgabe gebraucht wird)."""
+    return einsatz.get("vorab") is True
+
+
 def einsatz_publishable(einsatz, unit_data, done_flags, today):
-    """Einsatz in der Vergangenheit + Häkchen (Material des Einsatzes, sonst Einheit)."""
+    """Einsatz in der Vergangenheit (oder `vorab`) + Häkchen (Material des Einsatzes, sonst Einheit)."""
     datum = str(einsatz.get("datum") or "")
-    if not DATE_RE.fullmatch(datum) or datum >= today:
+    if not DATE_RE.fullmatch(datum) or (datum >= today and not vorab(einsatz)):
         return False
     material = einsatz.get("material")
     if material:
@@ -94,7 +155,7 @@ def einsatz_blocked_reason(einsatz, unit_data, done_flags, today):
     Künftige und undatierte Einsätze sind kein offener Punkt: sie kommen später von selbst.
     """
     datum = str(einsatz.get("datum") or "")
-    if not DATE_RE.fullmatch(datum) or datum >= today:
+    if not DATE_RE.fullmatch(datum) or (datum >= today and not vorab(einsatz)):
         return None
     material = einsatz.get("material")
     if material:
@@ -142,10 +203,17 @@ def collect_candidates(entries, today, klasse=None):
         materials = []
         for name, material in (entry.get("materials") or {}).items():
             m = meta.get(name, {})
+            klausur = bool(m.get("klausur"))
             materials.append({
                 "name": name, "titel": m.get("titel") or name, "kind": material.get("kind", ""),
-                "fertig": done.get(name, False), "online": bool(m.get("online")), "pdf": m.get("pdf"),
-                "lizenz": str(m.get("lizenz") or ""), "lizenz_gesperrt": bool(m.get("lizenz_gesperrt")),
+                "fertig": done.get(name, False),
+                # Klausuren gehen nie online, auch nicht mit online: true (harte Sperre).
+                "online": bool(m.get("online")) and not klausur, "pdf": None if klausur else m.get("pdf"),
+                "lizenz": str(m.get("lizenz") or ""), "lizenz_gesperrt": bool(m.get("lizenz_gesperrt")) and not klausur,
+                "klausur": klausur,
+                "loesung": None if klausur else m.get("loesung"),
+                "uebungen": [] if klausur else list(m.get("uebungen") or []),
+                **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
             })
         for einsatz in data.get("einsatz", []):
             if not einsatz_publishable(einsatz, data, done, today):
@@ -263,7 +331,7 @@ def pdf_ohne_autor(src, dst) -> None:
         shutil.copy2(src, dst)
 
 
-def stage_materials(root, target, manifest):
+def stage_materials(root, target, manifest, apps=None):
     """PDFs ins Build-Ziel kopieren, Manifest-PDF-Pfade auf die Web-Pfade umschreiben, manifest.json schreiben.
 
     `pdf` im Manifest zeigt danach auf die ausgelieferte Datei (material/<einheit>/<datei>.pdf),
@@ -284,37 +352,123 @@ def stage_materials(root, target, manifest):
             pdf_ohne_autor(src, dst)
             m["pdf"] = dst.relative_to(target).as_posix()
             copied.append(m["pdf"])
+    # Lernapps: eigenständige HTML-Dateien, eine Kopie je benutzter App im Klassenordner (apps/<datei>).
+    for name, src in sorted((apps or {}).items()):
+        dst = target / "apps" / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied.append(dst.relative_to(target).as_posix())
     (target / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return copied
 
 
-def make_package(target):
+def make_package(target, ohne_uebungen=False):
     """build/online/<klasse>/ als ZIP (Bytes) — für POST /api/publish auf den Server.
 
     Nur reguläre Dateien, flache relative Pfade; das Server-Ende validiert erneut (Zip-Slip).
+    ohne_uebungen: Lernapps (apps/) weglassen und die Übungen aus dem Manifest nehmen — solange der
+    Server die Apps noch nicht ausliefern kann (siehe apps_bereit).
     """
     target = Path(target)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(target.rglob("*")):
-            if path.is_file():
-                zf.write(path, path.relative_to(target.parent).as_posix())
+            if not path.is_file():
+                continue
+            rel = path.relative_to(target)
+            if ohne_uebungen and rel.parts[0] == "apps":
+                continue
+            if ohne_uebungen and rel.as_posix() == "manifest.json":
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                for stunde in manifest.get("stunden", []):
+                    stunde["uebungen"] = []
+                zf.writestr(path.relative_to(target.parent).as_posix(),
+                            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+                continue
+            zf.write(path, path.relative_to(target.parent).as_posix())
     return buffer.getvalue()
 
 
-def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated):
-    """Manifest Schema 1 für eine Klasse. Nur bereinigte Materialien (online + PDF) kommen hinein."""
+def zaehle_uebungen(target) -> int:
+    """Anzahl der Übungen im gebauten Manifest."""
+    try:
+        manifest = json.loads((Path(target) / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    return sum(len(s.get("uebungen") or []) for s in manifest.get("stunden", []))
+
+
+def apps_bereit(headers: str) -> bool:
+    """Liefert der Server unter <klasse>/apps/ eine CSP aus, mit der die Lernapps laufen?
+
+    Die Apps sind eigenständige HTML-Dateien mit Inline-Skript; die allgemeine CSP des Servers
+    (default-src 'self') blockiert sie. Erkannt an den Kopfzeilen einer Probe-Anfrage (auch 404)."""
+    for line in str(headers or "").splitlines():
+        name, _, value = line.partition(":")
+        if name.strip().lower() == "content-security-policy":
+            for directive in value.split(";"):
+                parts = directive.split()
+                if parts and parts[0] == "script-src" and "'unsafe-inline'" in parts:
+                    return True
+    return False
+
+
+def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, url_for=None, loesungen_bis=None):
+    """Manifest Schema 1 für eine Klasse. Nur bereinigte Materialien (online + PDF) kommen hinein.
+
+    Zu einem veröffentlichten Arbeitsblatt kommt seine Lösung als eigener Eintrag mit `zu: <name>`
+    (Verweis auf das Arbeitsblatt), wenn die Lösung selbst `online: true` trägt oder die Klasse sie
+    freigibt — der Zeitstrahl stellt beide zusammen wie in der Materialwerkstatt. Dazu die Übungen aus
+    dem Frontmatter. url_for(set, datum) baut die Übungsadresse (Plugin @uebungen); ohne url_for gilt
+    das alte Format aus online_uebungen.yaml. loesungen_bis: {klasse: Datum} — siehe loesung_frei.
+    """
+    loesungen_bis = loesungen_bis or {}
+    url_for = url_for or (lambda s, datum: set_url(s["app"], s["id"], datum))
     stunden = []
     for c in candidates:
         datum = c["datum"]
         online = c.get("online") or {}
         pflicht = set(online.get("pflicht") or [])
-        sets = sets_by_unit.get(c["einheit"], [])
-        uebungen = [{
-            "set": s["id"], "titel": s["titel"], "url": set_url(s["app"], s["id"], datum),
-            "pflicht": s["id"] in pflicht,
-        } for s in sets]
+        material, sets = [], []
+        for m in c["materials"]:
+            if not (m["online"] and m["pdf"]):
+                continue
+            # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
+            # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
+            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur")}
+            material.append(item)
+            loesung = m.get("loesung")
+            if loesung_frei(loesung, datum, loesungen_bis.get(c.get("klasse"))):
+                # Eigener Eintrag mit Verweis auf das Arbeitsblatt (`zu`); der Zeitstrahl stellt
+                # Lösung und Arbeitsblatt zusammen dar wie in der Einheiten-Ansicht. Ohne das
+                # neue zeitstrahl.js erscheint einfach die Zeile „Lösungen: …“ wie bisher.
+                material.append({"name": loesung["name"], "titel": "Lösungen: " + m["titel"], "kind": "loesung",
+                                 "zu": m["name"],
+                                 "fertig": True, "online": True, "pdf": loesung["pdf"], "lizenz": loesung.get("lizenz", ""),
+                                 "lizenz_gesperrt": False})
+            sets.extend(dict(x, gruppe=m["titel"]) for x in m.get("uebungen") or [])
+        sets.extend(sets_by_unit.get(c["einheit"], []))
+        uebungen, seen = [], set()
+        for s in sets:
+            if s["id"] in seen:
+                continue
+            seen.add(s["id"])
+            uebung = {"set": s["id"], "titel": s["titel"], "url": url_for(s, datum),
+                      "pflicht": s["id"] in pflicht or s.get("pflicht") is True}
+            if s.get("datei"):
+                uebung["app"] = s["datei"]
+            if s.get("gruppe"):
+                uebung["gruppe"] = s["gruppe"]      # Arbeitsblatt, zu dem die Übung gehört (Zeitstrahl gruppiert)
+            uebungen.append(uebung)
+        # Gruppiert nach Arbeitsblatt, Gruppen nach ihrer kleinsten Übung, darin natürlich nach Titel
+        # („Nr. 2 …“ vor „Nr. 10 …“), damit Kinder die Nummer ihres roten Smileys finden.
+        natural = lambda text: [int(t) if t.isdecimal() else t.lower() for t in re.split(r"(\d+)", text)]  # noqa: E731
+        first = {}
+        for u in uebungen:
+            g = u.get("gruppe") or u["titel"]
+            first[g] = min(first.get(g, natural(u["titel"])), natural(u["titel"]))
+        uebungen.sort(key=lambda u: (first[u.get("gruppe") or u["titel"]], u.get("gruppe") or "", natural(u["titel"])))
         foerder_ids = online.get("foerder") or []
         foerder = []
         for fid in foerder_ids:
@@ -326,9 +480,6 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated):
         stunden.append({
             "datum": datum, "lerngruppe": c["lerngruppe"], "titel": c["titel"], "thema": c["thema"],
             "einheit": c["einheit"], "due": ends.get(datum, f"{datum}T23:59:00"),
-            # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
-            # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
-            "material": [dict(m) for m in c["materials"] if m["online"] and m["pdf"]],
-            "uebungen": uebungen, "foerder": foerder,
+            "material": material, "uebungen": uebungen, "foerder": foerder,
         })
     return {"schema": SCHEMA, "generated": generated, "klasse": klasse, "stunden": stunden}

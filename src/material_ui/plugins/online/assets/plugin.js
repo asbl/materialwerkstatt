@@ -109,14 +109,17 @@ export function register(ctx) {
         if (data.not_online.length) warn.push('Nicht zum Online-Stellen freigegeben (online: true fehlt im QMD): ' + data.not_online.join(', '));
         if (data.missing_pdf.length) warn.push('Freigegeben, aber PDF fehlt oder ist veraltet: ' + data.missing_pdf.join(', '));
         if (data.lizenz_gesperrt.length) warn.push('Lizenz nicht frei und keine bereinigte Datei — Veröffentlichen gesperrt: ' + data.lizenz_gesperrt.join(', '));
+        if ((data.uebungen_fehler || []).length) warn.push('Übung wird nicht veröffentlicht: ' + data.uebungen_fehler.join(' · '));
         const warnHtml = warn.length ? `<p class="om-warn">${warn.map(esc).join('<br>')}</p>` : '';
+        const klausur = (data.klausur_gesperrt || []).length
+          ? `<p class="om-note">Klausuren bleiben immer privat: ${esc(data.klausur_gesperrt.join(', '))}</p>` : '';
         const wartet = data.wartet || [];
         const scoped = data.klasse === 'alle' ? '' : ` in Klasse ${String(data.klasse).replace(/^klasse-/, '')}`;
         const hint = zielHinweis(data.ziel);
         if (!data.stunden.length) {
           // Wartet etwas auf ein Häkchen, ist das die Antwort — nicht die allgemeine Erklärung.
           result.innerHTML = `${warnHtml}${wartet.length
-            ? `<p class="om-summary">Nichts zu veröffentlichen${esc(scoped)} · Stand ${datum(data.today)}</p>${renderWartet(wartet)}`
+            ? `<p class="om-summary">Nichts zu veröffentlichen${esc(scoped)} · Stand ${datum(data.today)}</p>${renderWartet(wartet)}${klausur}`
             : `<p class="om-empty">Nichts zu veröffentlichen${esc(scoped)} (Stand ${datum(data.today)}).
                 Stunden erscheinen hier, sobald in einer Einheit unter „einsatz“ ein Datum in der
                 Vergangenheit steht und das Material abgehakt ist.</p>`}${hint}`;
@@ -125,7 +128,7 @@ export function register(ctx) {
         result.innerHTML = `${warnHtml}
           <p class="om-summary">${data.stunden.length === 1 ? '1 Stunde würde veröffentlicht' : `${data.stunden.length} Stunden würden veröffentlicht`}${esc(scoped)} · Stand ${datum(data.today)}</p>
           <ul class="om-list">${data.stunden.map(stunde).join('')}</ul>
-          ${renderWartet(wartet)}${hint}`;
+          ${renderWartet(wartet)}${klausur}${hint}`;
       }
 
       section.querySelector('[data-om="preview"]').onclick = async () => {
@@ -141,10 +144,24 @@ export function register(ctx) {
       };
       section.querySelector('[data-om="publish"]').onclick = async () => {
         try {
-          const data = await call('publish', { klasse: klasse(), dry_run: true });
-          status.textContent = data.dry_run
-            ? `Probelauf, nichts übertragen: ${data.command || data.hinweis || data.url}`
-            : `Veröffentlicht nach ${data.published || data.url}`;
+          const probe = await call('publish', { klasse: klasse(), dry_run: true });
+          if (!probe.url) {
+            status.textContent = `Probelauf, nichts übertragen: ${probe.command || probe.hinweis || ''}`;
+            return;
+          }
+          status.textContent = '';
+          const go = document.createElement('button');
+          go.type = 'button';
+          go.textContent = `Jetzt nach ${new URL(probe.url).host} übertragen`;
+          go.onclick = async () => {
+            go.disabled = true;
+            try {
+              const data = await call('publish', { klasse: klasse(), dry_run: false });
+              status.textContent = `Veröffentlicht: ${data.response || data.url}${data.hinweis ? ' — ' + data.hinweis : ''}`;
+              go.remove();
+            } catch { go.disabled = false; }
+          };
+          status.replaceChildren(document.createTextNode('Bereit zum Übertragen. '), go);
         } catch { /* Status steht schon */ }
       };
 

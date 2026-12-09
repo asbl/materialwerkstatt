@@ -1,0 +1,9 @@
+{
+  "id": "uebungen",
+  "name": "Digitale Übungen: Lernapps an Arbeitsblättern",
+  "version": "0.1.0",
+  "minAppApi": 3,
+  "capabilities": ["repo-read"],
+  "provides": ["uebungen"],
+  "pythonEntry": "register"
+}

@@ -274,6 +274,8 @@ class UnitService:
             for key in ('lerngruppe', 'notiz', 'material'):
                 if key in use and not isinstance(use[key], str):
                     raise InvalidInput(f'{key} muss Text sein.')
+            if 'vorab' in use and not isinstance(use['vorab'], bool):
+                raise InvalidInput('vorab muss true oder false sein.')
             if 'status' in use and use['status'] not in USE_STATUSES:
                 raise InvalidInput('Einsatzstatus muss „geplant“ oder „verwendet“ sein.')
             if use.get('material') and use['material'] not in linked:
