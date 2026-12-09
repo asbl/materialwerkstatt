@@ -264,6 +264,42 @@ def test_stage_materials_schreibt_web_pfade_ins_manifest(tmp_path):
     assert (target / "manifest.json").is_file()
 
 
+
+def test_rolle_aus_frontmatter():
+    assert publication.rolle({}) == "unterricht"
+    assert publication.rolle({"rolle": "foerder"}) == "foerder"
+    assert publication.rolle({"rolle": "Förder"}) == "foerder"
+    assert publication.rolle({"foerder": True}) == "foerder"
+    assert publication.rolle({"rolle": "unterricht"}) == "unterricht"
+
+
+def test_stage_materials_vorschaubild_und_rolle(tmp_path):
+    # Echte PDF: erste Seite wird als JPEG neben das Blatt gelegt (nicht für Lösungen), `rolle` geht ins Manifest.
+    import pymupdf
+
+    src = tmp_path / "build/pdf/ab.pdf"
+    src.parent.mkdir(parents=True)
+    with pymupdf.open() as dokument:
+        dokument.new_page().insert_text((72, 72), "Workout")
+        dokument.save(src)
+    loesung_src = tmp_path / "build/pdf/ab-loesung.pdf"
+    loesung_src.write_bytes(src.read_bytes())
+    u = unit(data={"titel": "A", "thema": "T", "fertig": True,
+                   "einsatz": [{"datum": "2026-12-01", "material": "ab.qmd"}]})
+    meta = {"ab.qmd": {"titel": "Workout", "online": True, "pdf": "build/pdf/ab.pdf", "rolle": "foerder",
+                       "loesung": {"name": "ab-loesung.qmd", "pdf": "build/pdf/ab-loesung.pdf", "freigabe": "datei"}}}
+    candidates = publication.collect_candidates([entry(u, {"ab.qmd": {"kind": "worksheet"}}, meta)], TODAY)
+    manifest = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T10:00:00+00:00")
+    target = tmp_path / "build/online/klasse-05"
+    copied = publication.stage_materials(tmp_path, target, manifest)
+
+    blatt, loesung = manifest["stunden"][0]["material"]
+    assert blatt["rolle"] == "foerder"
+    assert blatt["thumb"] == blatt["pdf"][:-4] + ".jpg" and blatt["thumb"] in copied
+    assert (target / blatt["thumb"]).read_bytes()[:2] == b"\xff\xd8"      # JPEG
+    assert "thumb" not in loesung and "rolle" not in loesung
+
+
 # --- online-Block in einheit.yaml ----------------------------------------------
 
 @pytest.fixture

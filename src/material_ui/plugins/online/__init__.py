@@ -167,6 +167,8 @@ def register(ctx) -> None:
                     # Selbstdiagnosebogen: Nummern für die Eingabe der eigenen Einschätzung auf der Einstiegsseite
                     "diagnose": (publication.diagnose_eintraege(path.read_text(encoding="utf-8"))
                                  if online and publication.ist_selbstdiagnose(name, metadata) else []),
+                    # Fördermaterial (`rolle: foerder`) steht auf der Einstiegsseite in einem eigenen Bereich.
+                    "rolle": publication.rolle(metadata),
                 }
             unit_sets = []
             if uebungen is not None:

@@ -94,6 +94,35 @@ def ist_selbstdiagnose(name, metadata=None) -> bool:
     return "selbstdiagnose" in stem and "loesung" not in stem and "lösung" not in stem
 
 
+def rolle(metadata=None) -> str:
+    """Rolle eines Blatts auf der Einstiegsseite: 'foerder' (Fördermaterial, eigener Bereich) oder
+    'unterricht' (gehört zur Stunde). Frontmatter `rolle: foerder` (auch `förder`) oder `foerder: true`."""
+    metadata = metadata or {}
+    wert = str(metadata.get("rolle") or "").strip().lower()
+    if wert in ("foerder", "förder", "foerdermaterial", "fördermaterial") or metadata.get("foerder") is True:
+        return "foerder"
+    return "unterricht"
+
+
+THUMB_BREITE = 240
+
+
+def vorschaubild(pdf, ziel, breite=THUMB_BREITE) -> bool:
+    """Erste Seite als JPEG (Breite in Pixeln) für die Vorschau auf der Einstiegsseite. False bei Fehler."""
+    try:
+        import pymupdf
+        with pymupdf.open(pdf) as dokument:
+            if not dokument.page_count:
+                return False
+            seite = dokument[0]
+            zoom = breite / max(seite.rect.width, 1)
+            pix = seite.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+            pix.save(str(ziel), output="jpg", jpg_quality=72)
+        return True
+    except Exception:  # noqa: BLE001 - ohne Vorschau zeigt die Seite einen Platzhalter
+        return False
+
+
 def diagnose_eintraege(text) -> list[dict]:
     """Nummern eines Selbstdiagnosebogens für die Online-Eingabe: [{"nr": "3", "text": "…"}].
 
@@ -215,6 +244,7 @@ def collect_candidates(entries, today, klasse=None):
                 "loesung": None if klausur else m.get("loesung"),
                 "uebungen": [] if klausur else list(m.get("uebungen") or []),
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
+                "rolle": m.get("rolle") or "unterricht",
             })
         # Termine der Klausur dieser Einheit (Einsatz einer gesperrten Klausurdatei): Eine Stunde
         # mit Selbstdiagnosebogen davor bleibt bis zum Vortag „Heute dran“ (siehe build_manifest).
@@ -365,6 +395,12 @@ def stage_materials(root, target, manifest, apps=None):
             pdf_ohne_autor(src, dst)
             m["pdf"] = dst.relative_to(target).as_posix()
             copied.append(m["pdf"])
+            # Vorschaubild der ersten Seite (nicht für Lösungen): erkennt man auf der Einstiegsseite wieder.
+            if m.get("kind") != "loesung":
+                bild = dst.with_suffix(".jpg")
+                if vorschaubild(dst, bild):
+                    m["thumb"] = bild.relative_to(target).as_posix()
+                    copied.append(m["thumb"])
     # Lernapps: eigenständige HTML-Dateien, eine Kopie je benutzter App im Klassenordner (apps/<datei>).
     for name, src in sorted((apps or {}).items()):
         dst = target / "apps" / name
