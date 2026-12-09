@@ -215,9 +215,15 @@ def collect_candidates(entries, today, klasse=None):
                 "uebungen": [] if klausur else list(m.get("uebungen") or []),
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
             })
+        seen_dates = set()
         for einsatz in data.get("einsatz", []):
             if not einsatz_publishable(einsatz, data, done, today):
                 continue
+            # Mehrere Einsätze derselben Einheit am selben Tag (z. B. je Arbeitsblatt)
+            # ergeben eine Stunde im Manifest — sonst erscheint das Kapitel doppelt.
+            if einsatz["datum"] in seen_dates:
+                continue
+            seen_dates.add(einsatz["datum"])
             out.append({
                 "einheit": unit["path"], "klasse": unit.get("klasse"), "fach": unit.get("fach"),
                 "titel": data.get("titel", ""), "thema": data.get("thema", ""),
