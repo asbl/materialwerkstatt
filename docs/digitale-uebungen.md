@@ -1,6 +1,6 @@
 # Digitale Übungen an Arbeitsblättern
 
-Stand: 2026-12-09. Lernapps aus `mathe-lernapps` werden über die Materialwerkstatt an Arbeitsblätter
+Stand: 2026-12-09. Lernapps aus `mathe-apps-apps` werden über die Materialwerkstatt an Arbeitsblätter
 gehängt und mit der Ansicht „Online“ auf material.it-teaching.de veröffentlicht. Es gibt keine
 eigene Ansicht dafür: die Angabe steht im Arbeitsblatt, die Vorschau in „Online“ zeigt das Ergebnis.
 
@@ -12,7 +12,7 @@ Im Frontmatter des Arbeitsblatts (das Blatt braucht `online: true`):
 online: true
 lizenz: eigen
 uebungen:
-  - app: c8_punktefeld          # Ordner in mathe-lernapps/apps/ oder Kennung (c8)
+  - app: c8_punktefeld          # App-Ordner oder Kennung (c8)
     modus: zerlegen             # Modus aus dem App-Manifest
     stufe: 1                    # Stufe, die der Modus kennt
     titel: "Nr. 2 a: Punktefeld zerlegen"   # optional
@@ -36,8 +36,20 @@ der Zeitstrahl hängt den Schülercode als `#code=` an, die App meldet jeden Ver
 ## Plugins
 
 - `uebungen` (eingebaut, ohne Oberfläche): Katalog der Lernapps, Prüfung der Angaben, Adressen.
-  Ordner der Lernapps: `MATERIAL_LERNAPPS_DIR`, sonst `../mathe-lernapps` neben dem Werkzeugrepo.
+  Der Katalog liest die Manifeste aus dem Apps-Submodul des Containers
+  (`apps/grundschule/apps/` und `apps/sek/apps/`) und die gebauten HTML-Dateien aus `dist/`.
+  Die Materialwerkstatt sucht den Container unter `../mathe-apps-container` und
+  `../mathe-apps-refactored/mathe-apps-container`. Für andere Pfade `MATERIAL_LERNAPPS_DIR`
+  auf den Container-Stammordner setzen.
 - `online`: nimmt Übungen, Lösungen und PDFs ins Manifest auf.
+
+Die Apps einmal vor der ersten Veröffentlichung und nach Änderungen im Container bauen:
+
+```sh
+git clone --recurse-submodules https://github.com/asbl/mathe-apps-container.git
+cd mathe-apps-container
+python3 tools/sammlung.py bauen
+```
 
 ## Lösungen und Klausuren
 

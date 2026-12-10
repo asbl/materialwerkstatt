@@ -89,6 +89,22 @@ def test_alte_online_uebungen_yaml_wird_uebersetzt(lernapps, tmp_path):
     assert len(fehler) == 1 and "kaputt" in fehler[0]
 
 
+def test_lernapps_dir_findet_container_im_projektordner(tmp_path, monkeypatch):
+    werkzeug = tmp_path / "materialwerkstatt"
+    monkeypatch.setattr(k, "__file__", str(werkzeug / "src/material_ui/plugins/uebungen/katalog.py"))
+    for base in (tmp_path / "mathe-apps-container", tmp_path / "mathe-apps", tmp_path / "mathe-apps-refactored/mathe-apps-container"):
+        (base / "apps/sek/apps").mkdir(parents=True)
+        (base / "sammlung.json").write_text(json.dumps({"apps_pfad": "apps", "bereiche": {"sek": {}}}))
+    neuer_container = tmp_path / "mathe-apps-refactored/mathe-apps-container"
+    for base in (tmp_path / "mathe-apps", neuer_container):
+        app = base / "apps/sek/apps/c8_punktefeld"
+        app.mkdir()
+        (app / "manifest.json").write_text('{"id": "c8"}')
+
+    assert k.lernapps_dir({}) == neuer_container
+    assert list(k.load_katalog(neuer_container)) == ["c8_punktefeld"]
+
+
 def test_lernapps_dir_aus_umgebung(lernapps, tmp_path):
     assert k.lernapps_dir({k.ENV: str(lernapps)}) == lernapps
     assert Uebungen(lernapps).datei({"datei": "c8_punktefeld.html"}) == lernapps / "dist/c8_punktefeld.html"
@@ -111,13 +127,14 @@ def test_qr_gleich_der_lernapps_fassung():
     import subprocess
     from material_ui.plugins.uebungen import katalog as kat, qr
     base = kat.lernapps_dir()
-    if shutil.which("node") is None or base is None or not (base / "core/qr.js").is_file():
-        pytest.skip("node oder mathe-lernapps fehlt")
+    qr_js = kat.kern_dir(base) / "qr.js" if base is not None else None
+    if shutil.which("node") is None or qr_js is None or not qr_js.is_file():
+        pytest.skip("node oder QR-Modul der Sek-Engine fehlt")
     texts = [["https://example.org/?uebung=Nr.+5", "M"], ["Zahlen ÄÖÜ ß " * 12, "L"], ["x" * 300, "H"]]
     script = ("global.TextEncoder=require('util').TextEncoder;require(process.argv[1]);"
               "const t=JSON.parse(process.argv[2]);console.log(JSON.stringify(t.map(([s,e])=>{const q=LA.qr.encode(s,e);"
               "return Array.from({length:q.size},(_,y)=>Array.from({length:q.size},(_,x)=>q.dark(x,y)?1:0).join(''))})))")
-    out = subprocess.run(["node", "-e", script, str(base / "core/qr.js"), json.dumps(texts)], capture_output=True, text=True, check=True)
+    out = subprocess.run(["node", "-e", script, str(qr_js), json.dumps(texts)], capture_output=True, text=True, check=True)
     for (text, ecl), js in zip(texts, json.loads(out.stdout)):
         assert ["".join("1" if c else "0" for c in row) for row in qr.encode(text, ecl)] == js
 
