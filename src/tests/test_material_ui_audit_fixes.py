@@ -200,6 +200,27 @@ def test_catalog_shares_discovery_and_metadata_after_a_save(application_without_
     assert len(walks) == 2
 
 
+@pytest.mark.parametrize("relative_dir", [".", "nested"])
+def test_catalog_detects_file_created_during_scan(tmp_path, monkeypatch, relative_dir):
+    import material_ui.catalog as catalog_module
+
+    folder = tmp_path / relative_dir
+    folder.mkdir(exist_ok=True)
+    source = folder / "new.md"
+    catalog = catalog_module.SourceCatalog(AppConfig(tmp_path))
+    walk = catalog_module.os.walk
+
+    def walk_with_new_file(root):
+        for directory, children, filenames in walk(root):
+            if Path(directory) == folder and not source.is_symlink():
+                source.symlink_to(folder / "absent.md")
+            yield directory, children, filenames
+
+    monkeypatch.setattr(catalog_module.os, "walk", walk_with_new_file)
+    assert catalog.sources(".md") == []
+    assert catalog.sources(".md") == [source]
+
+
 def test_managed_generator_preserves_data_output_and_stdin(tmp_path):
     from excalideck.processes import process_scope, run_process
     runner = ProcessRunner(tail_bytes=64)
