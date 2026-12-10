@@ -1,9 +1,9 @@
-"""Digitale Übungen: Lernapps (mathe-lernapps) an Arbeitsblätter hängen — reine Funktionen.
+"""Digitale Übungen: Lernapps an Arbeitsblätter hängen — reine Funktionen.
 
 Eine Übung wird dort angegeben, wo sie fachlich hingehört: im Frontmatter des Arbeitsblatts.
 
     uebungen:
-      - app: c8_punktefeld        # App-Ordner in mathe-lernapps/apps/ (oder die Kennung, z. B. c8)
+      - app: c8_punktefeld        # App-Ordner (oder die Kennung, z. B. c8)
         modus: zerlegen           # Modus aus dem App-Manifest
         stufe: 1                  # Stufe, die dieser Modus kennt
         pflicht: true             # optional; Standard: freiwillig
@@ -51,19 +51,28 @@ def app_dirs(base: Path) -> list[Path]:
 
 
 def lernapps_dir(env=None) -> Path | None:
-    """Ordner des Lernapps-Repos: Umgebungsvariable, sonst Nachbarordner des Werkzeugrepos."""
+    """Ermittelt den Container mit den App-Manifesten und dem lokalen Build."""
     env = os.environ if env is None else env
-    candidates = []
-    if env.get(ENV):
-        candidates.append(Path(env[ENV]).expanduser())
     nachbarn = Path(__file__).resolve().parents[4].parent
-    candidates += [nachbarn / "mathe-apps-container",   # Container mit apps-Submodul (aktuell)
-                   nachbarn / "mathe-apps",            # alte App-Sammlung (Legacy)
-                   nachbarn / "mathe-lernapps"]        # Original
+    candidates = [
+        nachbarn / "mathe-apps-container",
+        nachbarn / "mathe-apps-refactored" / "mathe-apps-container",
+    ]
+    if env.get(ENV):
+        candidates.insert(0, Path(env[ENV]).expanduser())
     for path in candidates:
-        if any(d.glob("*/manifest.json") for d in app_dirs(path)):
+        if any(manifest.is_file() for folder in app_dirs(path) for manifest in folder.glob("*/manifest.json")):
             return path
     return None
+
+
+def kern_dir(base: Path) -> Path:
+    """Ordner core/ der Lernapps (in der App-Sammlung: die Engine mit eigener Adresse, sonst die erste)."""
+    engines = _sammlung(base).get("engines") or {}
+    if engines:
+        eng = next((e for e in engines.values() if e.get("web")), next(iter(engines.values())))
+        return base / eng["pfad"] / "core"
+    return base / "core"
 
 
 def load_katalog(base: Path | None) -> dict:
