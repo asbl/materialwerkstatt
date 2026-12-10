@@ -622,3 +622,31 @@ def test_diagnose_landet_im_manifest_aber_nie_bei_klausuren():
     assert "diagnose" not in by["klausur.qmd"]
     manifest = publication.build_manifest("klasse-05", c, {}, {}, {}, "jetzt")
     assert manifest["stunden"][0]["material"][0]["diagnose"] == items
+
+
+# --- Klartext: keine LaTeX-/Markdown-Reste auf der Einstiegsseite -----------------
+
+def test_klartext_formeln_und_auszeichnung():
+    from material_ui.plugins.online.klartext import klartext
+    assert klartext("berechnen, wie sich eine Vergrößerung von $x$ auf $y$ auswirkt.") == \
+        "berechnen, wie sich eine Vergrößerung von x auf y auswirkt."
+    assert klartext(r"Berechne $2^6$ und $\text{0,1}^3$.") == "Berechne 2⁶ und 0,1³."
+    assert klartext(r"$\left(\frac34\right)^{-1}$") == "(3/4)⁻¹"
+    assert klartext(r"$125^{2/3}$ und $\sqrt[3]{54}$") == "125^(2/3) und ³√54"
+    assert klartext(r"$y=-3(x+2)^3-1$") == "y = -3(x + 2)³ - 1"
+    assert klartext(r"$x\ne0$, $a_n$, $45^\circ$, $\mathbb{R}$") == "x ≠ 0, aₙ, 45°, ℝ"
+    assert klartext(r"**a)** [Potenzen]{.loesung} `self`<br>mehr") == "a) Potenzen self mehr"
+    assert klartext("Preis 3 $ und 4 $") == "Preis 3 $ und 4 $"          # kein Mathe-Paar: bleibt
+    assert klartext("Nr. 7 ★★ Terme") == "Nr. 7 ★★ Terme"
+
+
+def test_diagnose_und_manifest_in_klartext():
+    bogen = "| 20 | … berechnen, wie $x$ auf $y$ wirkt. | $y=a\\cdot x^2$ | ○ | ○ |\n"
+    assert publication.diagnose_eintraege(bogen) == [{"nr": "20", "text": "berechnen, wie x auf y wirkt."}]
+    u = unit(data={"titel": "Potenzen $a^n$", "thema": "Potenzen", "fertig": True,
+                   "einsatz": [{"datum": "2026-12-01", "material": "ab.qmd"}], "arbeitsblaetter_fertig": {"ab.qmd": True}})
+    meta = {"ab.qmd": {"titel": "Rechnen mit $10^{-3}$", "online": True, "pdf": "a.pdf"}}
+    c = publication.collect_candidates([entry(u, {"ab.qmd": {}}, meta)], TODAY)
+    manifest = publication.build_manifest("klasse-10", c, {}, {}, {}, "jetzt")
+    assert manifest["stunden"][0]["material"][0]["titel"] == "Rechnen mit 10⁻³"
+    assert "$" not in str(manifest)

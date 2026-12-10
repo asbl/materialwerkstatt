@@ -21,6 +21,8 @@ from pathlib import Path
 
 from ruamel.yaml import YAML
 
+from material_ui.plugins.online.klartext import klartext, klartext_manifest
+
 SCHEMA = 1
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SET_FILE = "online_uebungen.yaml"
@@ -108,8 +110,7 @@ def diagnose_eintraege(text) -> list[dict]:
         if nr in seen:
             continue
         seen.add(nr)
-        satz = re.sub(r"^(\.\.\.|…)\s*", "", satz.replace("<br>", " ")).strip()
-        satz = re.sub(r"\[([^\]]*)\]\{[^}]*\}", r"\1", satz)          # [Text]{.klasse} -> Text
+        satz = re.sub(r"^(\.\.\.|…)\s*", "", klartext(satz)).strip()   # LaTeX/Markdown -> lesbarer Text
         out.append({"nr": nr, "text": satz[:160]})
     return out
 
@@ -488,4 +489,5 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
             "einheit": c["einheit"], "due": ends.get(datum, f"{datum}T23:59:00"),
             "material": material, "uebungen": uebungen, "foerder": foerder,
         })
-    return {"schema": SCHEMA, "generated": generated, "klasse": klasse, "stunden": stunden}
+    # Einstiegsseite und Dashboard zeigen reinen Text: keine $Formeln$, **Auszeichnung** oder [Text]{.klasse}.
+    return klartext_manifest({"schema": SCHEMA, "generated": generated, "klasse": klasse, "stunden": stunden})
