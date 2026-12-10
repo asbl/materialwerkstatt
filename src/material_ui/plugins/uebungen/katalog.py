@@ -40,7 +40,8 @@ def lernapps_dir(env=None) -> Path | None:
     if env.get(ENV):
         candidates.append(Path(env[ENV]).expanduser())
     nachbarn = Path(__file__).resolve().parents[4].parent
-    candidates.append(nachbarn / "mathe-apps")
+    candidates.append(nachbarn / "mathe-apps-container")   # Container mit apps-Submodul (aktuell)
+    candidates.append(nachbarn / "mathe-apps")              # alte App-Sammlung (Legacy)
     for path in candidates:
         if app_dirs(path):
             return path
@@ -55,10 +56,13 @@ def _sammlung(base: Path) -> dict:
 
 
 def app_dirs(base: Path) -> list[Path]:
-    """Ordner mit App-Ordnern: in der App-Sammlung (sammlung.json) <bereich>/apps je Bereich, sonst apps/.
+    """Ordner mit App-Ordnern: in der App-Sammlung (sammlung.json) <apps_pfad>/<bereich>/apps je Bereich
+    (apps_pfad = apps-Submodul des Containers, sonst „."), sonst apps/.
     Die fertigen Dateien liegen in beiden Fällen in base/dist/."""
-    bereiche = _sammlung(base).get("bereiche")
-    dirs = [base / b / "apps" for b in bereiche] if bereiche else [base / "apps"]
+    s = _sammlung(base)
+    bereiche = s.get("bereiche")
+    prefix = s.get("apps_pfad", ".")
+    dirs = [base / prefix / b / "apps" for b in bereiche] if bereiche else [base / "apps"]
     return [d for d in dirs if d.is_dir()]
 
 
@@ -142,7 +146,7 @@ def normalize(spec, katalog, quelle, prefix=""):
     else:
         runde = None
     if not app["gebaut"]:
-        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (in mathe-apps: python3 tools/sammlung.py bauen {app['name']})"
+        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (im Container: python3 tools/sammlung.py bauen {app['name']})"
     titel = str(spec.get("titel") or "").strip() or f"{app['modi'][modus]['titel']} – {app['stufen'].get(stufe, 'Stufe ' + str(stufe))}"
     return {
         "id": str(spec.get("id") or "").strip() or _slug(prefix, app["name"], modus, stufe),
