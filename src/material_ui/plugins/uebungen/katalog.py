@@ -34,38 +34,41 @@ ENV = "MATERIAL_LERNAPPS_DIR"
 
 
 def lernapps_dir(env=None) -> Path | None:
-    """Ordner der Lernapps: Umgebungsvariable, sonst Nachbarordner des Werkzeugrepos – zuerst das App-Paket
-    mathe-lernapps-sek (eigene Apps, Original als Submodule engine/), dann das Original mathe-lernapps."""
+    """Ordner der Lernapps: Umgebungsvariable, sonst die App-Sammlung mathe-apps neben dem Werkzeugrepo."""
     env = os.environ if env is None else env
     candidates = []
     if env.get(ENV):
         candidates.append(Path(env[ENV]).expanduser())
     nachbarn = Path(__file__).resolve().parents[4].parent
-    candidates += [nachbarn / "mathe-lernapps-sek", nachbarn / "mathe-lernapps"]
+    candidates.append(nachbarn / "mathe-apps")
     for path in candidates:
-        if (path / "apps").is_dir():
+        if app_dirs(path):
             return path
     return None
 
 
+def _sammlung(base: Path) -> dict:
+    try:
+        return json.loads((base / "sammlung.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def app_dirs(base: Path) -> list[Path]:
-    """Ordner mit App-Ordnern: apps/ und bei einem App-Paket (paket.json) zusätzlich die Apps des Kerns
-    (engine/apps/, solange „engineApps“ nicht false ist). Gebaut wird in beiden Fällen nach base/dist/."""
-    dirs = [base / "apps"]
-    pj = base / "paket.json"
-    if pj.is_file():
-        try:
-            cfg = json.loads(pj.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            cfg = {}
-        if cfg.get("engineApps", True) and (base / "engine" / "apps").is_dir():
-            dirs.append(base / "engine" / "apps")
-    return dirs
+    """Ordner mit App-Ordnern: in der App-Sammlung (sammlung.json) <bereich>/apps je Bereich, sonst apps/.
+    Die fertigen Dateien liegen in beiden Fällen in base/dist/."""
+    bereiche = _sammlung(base).get("bereiche")
+    dirs = [base / b / "apps" for b in bereiche] if bereiche else [base / "apps"]
+    return [d for d in dirs if d.is_dir()]
 
 
 def kern_dir(base: Path) -> Path:
-    """Ordner core/ der Lernapps (im App-Paket unter engine/core)."""
-    return base / "engine" / "core" if (base / "paket.json").is_file() else base / "core"
+    """Ordner core/ der Lernapps (in der App-Sammlung: die Engine mit eigener Adresse, sonst die erste)."""
+    engines = _sammlung(base).get("engines") or {}
+    if engines:
+        eng = next((e for e in engines.values() if e.get("web")), next(iter(engines.values())))
+        return base / eng["pfad"] / "core"
+    return base / "core"
 
 
 def load_katalog(base: Path | None) -> dict:
@@ -80,7 +83,7 @@ def load_katalog(base: Path | None) -> dict:
             continue
         name = manifest_path.parent.name
         if name in out:
-            continue      # Paket vor Kern (der Build bricht bei doppelten Namen ohnehin ab)
+            continue      # erster Bereich gewinnt (der Build bricht bei doppelten Namen ohnehin ab)
         stufen = {lv["id"]: str(lv.get("title", lv["id"])) for lv in m.get("levels", []) if isinstance(lv, dict) and "id" in lv}
         modi = {}
         for mode in m.get("modes", []):
@@ -139,7 +142,7 @@ def normalize(spec, katalog, quelle, prefix=""):
     else:
         runde = None
     if not app["gebaut"]:
-        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (im App-Paket: ./test.sh {app['name']} oder python3 engine/build.py --paket . {app['name']})"
+        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (in mathe-apps: python3 tools/sammlung.py bauen {app['name']})"
     titel = str(spec.get("titel") or "").strip() or f"{app['modi'][modus]['titel']} – {app['stufen'].get(stufe, 'Stufe ' + str(stufe))}"
     return {
         "id": str(spec.get("id") or "").strip() or _slug(prefix, app["name"], modus, stufe),
