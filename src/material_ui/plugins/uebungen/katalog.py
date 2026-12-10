@@ -33,15 +33,35 @@ SLUG = re.compile(r"[^a-z0-9]+")
 ENV = "MATERIAL_LERNAPPS_DIR"
 
 
+def _sammlung(base: Path) -> dict:
+    try:
+        return json.loads((base / "sammlung.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def app_dirs(base: Path) -> list[Path]:
+    """Ordner mit App-Ordnern: Container/App-Sammlung (sammlung.json) <apps_pfad>/<bereich>/apps je Bereich
+    (apps_pfad = apps-Submodul des Containers, sonst „."), sonst base/apps."""
+    s = _sammlung(base)
+    bereiche = s.get("bereiche")
+    prefix = s.get("apps_pfad", ".")
+    dirs = [base / prefix / b / "apps" for b in bereiche] if bereiche else [base / "apps"]
+    return [d for d in dirs if d.is_dir()]
+
+
 def lernapps_dir(env=None) -> Path | None:
     """Ordner des Lernapps-Repos: Umgebungsvariable, sonst Nachbarordner des Werkzeugrepos."""
     env = os.environ if env is None else env
     candidates = []
     if env.get(ENV):
         candidates.append(Path(env[ENV]).expanduser())
-    candidates.append(Path(__file__).resolve().parents[4].parent / "mathe-lernapps")
+    nachbarn = Path(__file__).resolve().parents[4].parent
+    candidates += [nachbarn / "mathe-apps-container",   # Container mit apps-Submodul (aktuell)
+                   nachbarn / "mathe-apps",            # alte App-Sammlung (Legacy)
+                   nachbarn / "mathe-lernapps"]        # Original
     for path in candidates:
-        if (path / "apps").is_dir():
+        if any(d.glob("*/manifest.json") for d in app_dirs(path)):
             return path
     return None
 
@@ -51,21 +71,22 @@ def load_katalog(base: Path | None) -> dict:
     out = {}
     if base is None:
         return out
-    for manifest_path in sorted((base / "apps").glob("*/manifest.json")):
-        try:
-            m = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        name = manifest_path.parent.name
-        stufen = {lv["id"]: str(lv.get("title", lv["id"])) for lv in m.get("levels", []) if isinstance(lv, dict) and "id" in lv}
-        modi = {}
-        for mode in m.get("modes", []):
-            if not isinstance(mode, dict) or "id" not in mode or mode.get("free"):
-                continue      # freie Spiele haben keine Runde und melden nichts
-            modi[mode["id"]] = {"titel": str(mode.get("title", mode["id"])), "stufen": list(mode.get("levels") or stufen)}
-        datei = str(m.get("file") or name + ".html")
-        out[name] = {"name": name, "id": m.get("id"), "datei": datei, "titel": str(m.get("title", name)),
-                     "modi": modi, "stufen": stufen, "gebaut": (base / "dist" / datei).is_file()}
+    for d in app_dirs(base):
+        for manifest_path in sorted(d.glob("*/manifest.json")):
+            try:
+                m = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            name = manifest_path.parent.name
+            stufen = {lv["id"]: str(lv.get("title", lv["id"])) for lv in m.get("levels", []) if isinstance(lv, dict) and "id" in lv}
+            modi = {}
+            for mode in m.get("modes", []):
+                if not isinstance(mode, dict) or "id" not in mode or mode.get("free"):
+                    continue      # freie Spiele haben keine Runde und melden nichts
+                modi[mode["id"]] = {"titel": str(mode.get("title", mode["id"])), "stufen": list(mode.get("levels") or stufen)}
+            datei = str(m.get("file") or name + ".html")
+            out[name] = {"name": name, "id": m.get("id"), "datei": datei, "titel": str(m.get("title", name)),
+                         "modi": modi, "stufen": stufen, "gebaut": (base / "dist" / datei).is_file()}
     return out
 
 
@@ -115,7 +136,7 @@ def normalize(spec, katalog, quelle, prefix=""):
     else:
         runde = None
     if not app["gebaut"]:
-        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (python3 build.py {app['name']} in mathe-lernapps)"
+        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (im Lernapps-Ordner bauen, z. B. Container: python3 tools/sammlung.py bauen {app['name']})"
     titel = str(spec.get("titel") or "").strip() or f"{app['modi'][modus]['titel']} – {app['stufen'].get(stufe, 'Stufe ' + str(stufe))}"
     return {
         "id": str(spec.get("id") or "").strip() or _slug(prefix, app["name"], modus, stufe),
