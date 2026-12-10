@@ -52,13 +52,16 @@ class SourceCatalog:
         paths = {".qmd": [], ".md": [], ".excalidraw": []}
         directories = {}
         root = self.config.root
+        pending = {}
+        try:
+            pending[root] = fingerprint(root)
+        except OSError:
+            pass
         for directory, children, filenames in os.walk(root):
             parent = Path(directory)
-            # Record before listing descendants; concurrent changes cause another scan.
-            try:
-                directories[parent] = fingerprint(parent)
-            except OSError:
-                continue
+            stamp = pending.pop(parent, None)
+            if stamp is not None:
+                directories[parent] = stamp
             excluded = {"node_modules", "build", "h5p", "libraries"}
             if parent == root:
                 # _eingang/ressourcen/wissen sind getrennte Pipelines/Repos (siehe CLAUDE.md)
@@ -67,6 +70,14 @@ class SourceCatalog:
                 excluded.update({"archiv", "foerderempfehlungen", "_eingang", "ressourcen", "wissen"})
             children[:] = [name for name in children if not name.startswith(".") and name not in excluded
                            and self.scan_result_visible(parent / name)]
+            # os.walk lists a directory before yielding it. Capture the stamps
+            # for the next level now so changes during listing trigger a rescan.
+            for name in children:
+                child = parent / name
+                try:
+                    pending[child] = fingerprint(child)
+                except OSError:
+                    pass
             for name in filenames:
                 if name.startswith((".", "material-ui-render-")):
                     continue
@@ -84,7 +95,7 @@ class SourceCatalog:
         self.directories = directories
         if changed:
             self.generation += 1
-        self.expires = time.monotonic() + self.config.qmd_cache_ttl
+        self.expires = time.monotonic() + self.config.qmd_cache_ttl if root in directories else 0.0
         live = set().union(*self.paths.values())
         for path in list(self.texts):
             if path not in live:
