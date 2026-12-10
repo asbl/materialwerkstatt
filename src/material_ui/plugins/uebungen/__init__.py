@@ -2,7 +2,7 @@
 
 Keine eigene Ansicht — die Übungen stehen im Frontmatter der Arbeitsblätter und erscheinen in der
 Vorschau der Ansicht „Online“. Das Plugin `online` fragt dieses Interface beim Veröffentlichen.
-Ordner der Lernapps: Umgebungsvariable MATERIAL_LERNAPPS_DIR, sonst ../mathe-lernapps neben dem Werkzeugrepo.
+Ordner der Lernapps: Umgebungsvariable MATERIAL_LERNAPPS_DIR, sonst ../mathe-apps-container (bzw. ../mathe-apps, ../mathe-lernapps) neben dem Werkzeugrepo.
 """
 
 from __future__ import annotations
