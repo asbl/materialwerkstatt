@@ -1,4 +1,4 @@
-"""Digitale Übungen: Lernapps (mathe-lernapps) an Arbeitsblätter hängen — reine Funktionen.
+"""Digitale Übungen: Lernapps an Arbeitsblätter hängen — reine Funktionen.
 
 Eine Übung wird dort angegeben, wo sie fachlich hingehört: im Frontmatter des Arbeitsblatts.
 
@@ -34,16 +34,17 @@ ENV = "MATERIAL_LERNAPPS_DIR"
 
 
 def lernapps_dir(env=None) -> Path | None:
-    """Ordner der Lernapps: Umgebungsvariable, sonst die App-Sammlung mathe-apps neben dem Werkzeugrepo."""
+    """Ermittelt den Container mit den App-Manifesten und dem lokalen Build."""
     env = os.environ if env is None else env
-    candidates = []
-    if env.get(ENV):
-        candidates.append(Path(env[ENV]).expanduser())
     nachbarn = Path(__file__).resolve().parents[4].parent
-    candidates.append(nachbarn / "mathe-apps-container")   # Container mit apps-Submodul (aktuell)
-    candidates.append(nachbarn / "mathe-apps")              # alte App-Sammlung (Legacy)
+    candidates = [
+        nachbarn / "mathe-apps-container",
+        nachbarn / "mathe-apps-refactored" / "mathe-apps-container",
+    ]
+    if env.get(ENV):
+        candidates.insert(0, Path(env[ENV]).expanduser())
     for path in candidates:
-        if app_dirs(path):
+        if any(manifest.is_file() for folder in app_dirs(path) for manifest in folder.glob("*/manifest.json")):
             return path
     return None
 

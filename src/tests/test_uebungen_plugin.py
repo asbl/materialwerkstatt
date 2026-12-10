@@ -112,6 +112,22 @@ def test_app_sammlung_liest_alle_bereiche(lernapps):
     assert k.lernapps_dir({k.ENV: str(lernapps)}) == lernapps
 
 
+def test_lernapps_dir_findet_container_im_projektordner(tmp_path, monkeypatch):
+    werkzeug = tmp_path / "materialwerkstatt"
+    monkeypatch.setattr(k, "__file__", str(werkzeug / "src/material_ui/plugins/uebungen/katalog.py"))
+    for base in (tmp_path / "mathe-apps-container", tmp_path / "mathe-apps", tmp_path / "mathe-apps-refactored/mathe-apps-container"):
+        (base / "apps/sek/apps").mkdir(parents=True)
+        (base / "sammlung.json").write_text(json.dumps({"apps_pfad": "apps", "bereiche": {"sek": {}}}))
+    neuer_container = tmp_path / "mathe-apps-refactored/mathe-apps-container"
+    for base in (tmp_path / "mathe-apps", neuer_container):
+        app = base / "apps/sek/apps/c8_punktefeld"
+        app.mkdir()
+        (app / "manifest.json").write_text('{"id": "c8"}')
+
+    assert k.lernapps_dir({}) == neuer_container
+    assert list(k.load_katalog(neuer_container)) == ["c8_punktefeld"]
+
+
 def test_lernapps_dir_aus_umgebung(lernapps, tmp_path):
     assert k.lernapps_dir({k.ENV: str(lernapps)}) == lernapps
     assert Uebungen(lernapps).datei({"datei": "c8_punktefeld.html"}) == lernapps / "dist/c8_punktefeld.html"
