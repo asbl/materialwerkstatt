@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import zipfile
+from datetime import date, timedelta
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -216,6 +217,11 @@ def collect_candidates(entries, today, klasse=None):
                 "uebungen": [] if klausur else list(m.get("uebungen") or []),
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
             })
+        # Termine der Klausur dieser Einheit (Einsatz einer gesperrten Klausurdatei): Eine Stunde
+        # mit Selbstdiagnosebogen davor bleibt bis zum Vortag „Heute dran“ (siehe build_manifest).
+        klausur_namen = {m["name"] for m in materials if m["klausur"]}
+        klausur_termine = sorted({str(e.get("datum") or "") for e in data.get("einsatz", [])
+                                  if e.get("material") in klausur_namen and DATE_RE.fullmatch(str(e.get("datum") or ""))})
         seen_dates = set()
         for einsatz in data.get("einsatz", []):
             if not einsatz_publishable(einsatz, data, done, today):
@@ -233,6 +239,7 @@ def collect_candidates(entries, today, klasse=None):
                 "fertig": bool(data.get("fertig", False)),
                 "online": data.get("online") if isinstance(data.get("online"), dict) else {},
                 "materials": materials,
+                "klausur_datum": next((d for d in klausur_termine if d > einsatz["datum"]), None),
             })
     out.sort(key=lambda c: (c["datum"], c["einheit"]))
     return out
@@ -476,6 +483,13 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
             g = u.get("gruppe") or u["titel"]
             first[g] = min(first.get(g, natural(u["titel"])), natural(u["titel"]))
         uebungen.sort(key=lambda u: (first[u.get("gruppe") or u["titel"]], u.get("gruppe") or "", natural(u["titel"])))
+        due = ends.get(datum, f"{datum}T23:59:00")
+        # Klausurvorbereitung: Mit Selbstdiagnosebogen gilt die Frist bis zum Vortag der Klausur —
+        # so bleibt die Stunde auf der Schülerseite „Heute dran“, und das Dashboard zählt das Üben
+        # bis zur Klausur als „vor due“.
+        if c.get("klausur_datum") and any(m.get("diagnose") for m in material):
+            vortag = (date.fromisoformat(c["klausur_datum"]) - timedelta(days=1)).isoformat()
+            due = max(due, f"{vortag}T23:59:00")
         foerder_ids = online.get("foerder") or []
         foerder = []
         for fid in foerder_ids:
@@ -486,7 +500,7 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
             foerder.append({"id": fid, "titel": angebot["titel"], "pdf": angebot.get("pdf")})
         stunden.append({
             "datum": datum, "lerngruppe": c["lerngruppe"], "titel": c["titel"], "thema": c["thema"],
-            "einheit": c["einheit"], "due": ends.get(datum, f"{datum}T23:59:00"),
+            "einheit": c["einheit"], "due": due,
             "material": material, "uebungen": uebungen, "foerder": foerder,
         })
     # Einstiegsseite und Dashboard zeigen reinen Text: keine $Formeln$, **Auszeichnung** oder [Text]{.klasse}.

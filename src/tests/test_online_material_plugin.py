@@ -192,6 +192,27 @@ def test_build_manifest_due_faellt_auf_tagesende():
     assert manifest["stunden"][0]["due"] == "2026-12-01T23:59:00"
 
 
+def test_build_manifest_selbstdiagnose_frist_bis_vortag_der_klausur():
+    """Stunde mit Selbstdiagnosebogen in einer Klausureinheit: due = Vortag der Klausur."""
+    u = unit(data={"titel": "Vorbereitung", "thema": "T", "fertig": True, "einsatz": [
+        {"datum": "2026-12-01", "material": "selbstdiagnose.qmd"},
+        {"datum": "2026-12-15", "material": "klassenarbeit-a.qmd"}]})
+    materials = {"selbstdiagnose.qmd": {"kind": "worksheet"}, "klassenarbeit-a.qmd": {"kind": "exam"}}
+    meta = {"selbstdiagnose.qmd": {"titel": "Das kann ich", "online": True, "pdf": "s.pdf",
+                                   "diagnose": [{"nr": "1", "text": "Ich kann"}]},
+            "klassenarbeit-a.qmd": {"titel": "KA", "online": True, "pdf": "k.pdf", "klausur": True}}
+    candidates = publication.collect_candidates([entry(u, materials, meta)], TODAY)
+    manifest = publication.build_manifest("klasse-05", candidates, {"2026-12-01": "2026-12-01T13:00:00"}, {}, {},
+                                          "2026-12-04T10:00:00+00:00")
+    assert manifest["stunden"][0]["due"] == "2026-12-14T23:59:00"
+    # Ohne Selbstdiagnosebogen bleibt es beim Stundenende.
+    del meta["selbstdiagnose.qmd"]["diagnose"]
+    candidates = publication.collect_candidates([entry(u, materials, meta)], TODAY)
+    manifest = publication.build_manifest("klasse-05", candidates, {"2026-12-01": "2026-12-01T13:00:00"}, {}, {},
+                                          "2026-12-04T10:00:00+00:00")
+    assert manifest["stunden"][0]["due"] == "2026-12-01T13:00:00"
+
+
 def test_make_package_zip_mit_relativen_pfaden(tmp_path):
     target = tmp_path / "build/online/klasse-05"
     (target / "material/x").mkdir(parents=True)

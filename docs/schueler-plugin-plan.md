@@ -1,8 +1,11 @@
 # Plugin `schueler`: Schülerdaten, schnelle Erfassung, Kompetenzlücken und Förderung
 
-Plan vom 2026-12-06. **Stand (2026-12-06, abends): umgesetzt im privaten Repo `material-ui-schuelerdaten`** (M1–M3, M5–M7 sowie
+Plan vom 2026-12-06. **Stand (2026-12-09): umgesetzt im privaten Repo `material-ui-schuelerdaten`** (M1–M7 sowie
 Verlauf, Verwaltung, Sicherungen, Schuljahreswechsel; Audit-Befunde behoben, siehe dort `docs/audit-2026-12-06.md` und
-`docs/loeschkonzept.md`). **Offen: M4 (Android-App und Sync-Listener), bewusst zuletzt.** Abweichungen vom Plan: Schutz der Daten
+`docs/loeschkonzept.md`). **M4 umgesetzt (2026-12-09):** eigener Sync-Listener (`sync.py`, default localhost:8791,
+TLS-Pflicht außerhalb localhost) + Companion-PWA (`schuelerdaten/companion/`), Pairing per Einmaltoken mit QR,
+minimale Datenhaltung auf dem Handy (persistent nur UUID+Kürzel, Namen flüchtig mit no-store), idempotente
+Ereignisse, Undo je Gerät, Widerruf mit lokalem Wipe. Details siehe README des privaten Repos. Abweichungen vom Plan: Schutz der Daten
 über eine an das Entsperren gebundene Sitzung statt Host-Token; Capability `personal-data` ist im Host eingeführt (`network-inbound`
 folgt mit der App); Portal-Import ist streng abgesichert und sperrt bei Layoutwechsel.
 
