@@ -318,6 +318,9 @@ def test_qmd_sources_follow_quarto_render_policy(tmp_path, monkeypatch):
     direct = _write(tmp_path / "unterricht/mathematik/klasse-05/direkt.qmd")
     _write(tmp_path / "unterricht/mathematik/klasse-05/thema/blatt-old.qmd")
     _write(tmp_path / "unterricht/mathematik/klasse-05/thema/blatt-entwurf.qmd")
+    _write(included.with_name("blatt-draft.qmd"))
+    _write(included.with_name("blatt-loesungen-draft.qmd"))
+    _write(included.with_name("blatt-draft-loesungen.qmd"))
     _write(tmp_path / "unterricht/mathematik/klasse-05/thema/material-ui-render-snapshot.qmd")
     _write(tmp_path / "wissen/mathematik/karten/aufgaben/karte.qmd")
 
@@ -662,6 +665,8 @@ def test_setup_builds_presentation_in_the_program_checkout(tmp_path, monkeypatch
 def test_portsuche_ohne_lsof_ueberspringt_fremde_prozesse(monkeypatch):
     import socket
 
+    from material_ui.desktop import _listening_pids_from_proc
+
     real = Path.iterdir
 
     def guarded(path):
@@ -673,7 +678,7 @@ def test_portsuche_ohne_lsof_ueberspringt_fremde_prozesse(monkeypatch):
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
         server.listen()
-        assert os.getpid() in project_tasks._listening_pids_from_proc(server.getsockname()[1])
+        assert os.getpid() in _listening_pids_from_proc(server.getsockname()[1])
 
 
 def test_sichern_lehnt_ein_ziel_auf_derselben_platte_ab(tmp_path, monkeypatch):
