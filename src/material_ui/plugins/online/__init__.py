@@ -3,7 +3,8 @@
 Routen (alle unter /api/plugins/online-material/):
   GET  preview?klasse=05    publish-fähige Stunden mit Material-/Set-Status (Vorschau)
   POST build   {klasse}     Manifest + PDFs nach build/online/<klasse>/ schreiben
-  POST publish {klasse, dry_run}  per rsync auf den Server (OM_PUBLISH_TARGET); dry_run ist Default
+  POST prepare {klasse}    Klassenpaket bauen und mit dem veröffentlichten Stand vergleichen
+  POST publish {klasse, dry_run, revision}  Probelauf oder bestätigtes Paket übertragen
   POST loesungen {klasse, bis}    Lösungen aller Stunden bis einschließlich `bis` freigeben (null: keine)
 
 Veröffentlichungsregel und Manifest-Format: publication.py bzw. Plan-Doku
@@ -12,10 +13,24 @@ materialwerkstatt/docs/online-material-eigener-server-plan.md Abschnitt 3.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
+import json
 import os
-import subprocess
+import re
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from functools import cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from werkzeug.exceptions import Conflict
+
+from material_core.filesystem import atomic_write_text
+from material_core.metadata import is_material_draft
+from material_ui.errors import InvalidInput
 
 # Blueprints werden ohne url_prefix registriert; jedes Plugin trägt seinen Pfad selbst
 # (vgl. context.PluginContext.register_routes).
@@ -24,19 +39,55 @@ API = "/api/plugins/online-material"
 
 def _normalize_klasse(value):
     """'05' oder 'klasse-05' -> 'klasse-05'; leer -> None (alle Klassen)."""
+    if value is not None and not isinstance(value, str):
+        raise InvalidInput("Klasse im Format 05 oder klasse-05 erwartet.")
     value = (value or "").strip()
     if not value:
         return None
-    return value if value.startswith("klasse-") else "klasse-" + value
+    klasse = value if value.startswith("klasse-") else "klasse-" + value
+    if not re.fullmatch(r"klasse-[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*", klasse):
+        raise InvalidInput("Ungültige Klasse (z. B. 05).")
+    return klasse
+
+
+@contextmanager
+def _package_lock(target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with (target.parent / f".{target.name}.lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+@dataclass
+class PublicationPlan:
+    today: str
+    entries: list
+    candidates: list
+    manifest: dict
+    bis: dict
+    pending: dict[Path, str]
+    apps: dict[str, Path]
+
+    def revision(self, root):
+        from material_ui.plugins.online.publication import file_hash
+
+        source = {key: value for key, value in self.manifest.items() if key != "generated"}
+        pdfs = {item["pdf"] for day in source["stunden"] for item in day["material"]}
+        source["pdfs"] = {name: file_hash(root / name) for name in pdfs}
+        source["apps"] = {name: file_hash(path) for name, path in self.apps.items()}
+        return hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
+
+
+def _source_record(target):
+    return target.parent / f".{target.name}.source.json"
 
 
 def register(ctx) -> None:
     from flask import Blueprint, request
 
     from material_core.lernstand import pdf_path
-    from material_ui.errors import InvalidInput
     from material_ui.metadata import read_metadata
-    from material_ui.plugins.online import publication
+    from material_ui.plugins.online import delivery, publication
     from material_ui.units import is_exam_name, is_solution_file
     from material_ui.worksheet_routes import solution_key
 
@@ -52,8 +103,14 @@ def register(ctx) -> None:
             return None
 
     def _pdf_rel(path):
-        pdf = pdf_path(path, root)
-        return pdf.relative_to(root).as_posix() if pdf.is_file() else None
+        return pdf_path(path, root).relative_to(root).as_posix()
+
+    def _online_datei(metadata):
+        value = metadata.get("online_datei")
+        if not publication.online_datei_ok(value):
+            return None
+        name = value.strip()
+        return name if ctx.config.safe_path(name).is_file() else None
 
     def _read_meta(path):
         try:
@@ -61,9 +118,14 @@ def register(ctx) -> None:
         except (OSError, ValueError, UnicodeError):
             return {}
 
-    def _klausur(path, entry):
+    def _klausur(path, entry, metadata):
         """Harte Sperre: als Klausur erkannte Dateien (Erkennung der Materialwerkstatt) und alles, was
-        nach Klausur heißt, gehen nie online. Nicht der Titel: „Das kann ich vor Klassenarbeit 2“ ist Vorbereitung."""
+        nach Klausur heißt, gehen nie online. Nicht der Titel: „Das kann ich vor Klassenarbeit 2“ ist Vorbereitung.
+
+        Ausnahme: eine Probeklausur als Vorbereitungsmaterial, die im Frontmatter ausdrücklich
+        `online: true` und `online_klausur: true` trägt (publication.online_klausur_freigabe)."""
+        if publication.online_klausur_freigabe(metadata):
+            return False
         return bool(entry.get("exam")) or is_exam_name(path.stem)
 
     loesungen_datei = ctx.storage.shared_path("loesungen.json")
@@ -100,27 +162,27 @@ def register(ctx) -> None:
         """Lösung zum Arbeitsblatt. `online: true` an der Lösung gibt sie immer frei, `online: false`
         sperrt sie; sonst entscheidet die Lösungsfreigabe der Klasse (Datum, siehe publication.loesung_frei)."""
         candidate = _loesung_pfad(path, metadata, links)
-        if candidate is None:
+        if candidate is None or is_material_draft(candidate):
             return None
         candidate = candidate.resolve()
-        if (not candidate.is_file() or not candidate.is_relative_to(root.resolve()) or candidate.suffix != ".qmd"
-                or candidate == path.resolve()):
+        if (is_material_draft(candidate) or not candidate.is_file() or not candidate.is_relative_to(root.resolve())
+                or candidate.suffix != ".qmd" or candidate == path.resolve()):
             return None
         meta = _read_meta(candidate)
-        if meta.get("online") is False or is_exam_name(candidate.stem) or publication.ist_notiz(candidate.stem):
+        if (meta.get("online") is False or publication.ist_notiz(candidate.stem)
+                or (is_exam_name(candidate.stem) and not publication.online_klausur_freigabe(meta))):
             return None
         # Ohne eigene Lizenzangabe erbt die Lösung eine freie Lizenz ihres Arbeitsblatts — nie eine fremde.
         lizenz = meta.get("lizenz") or (metadata.get("lizenz") if publication.lizenz_frei(metadata.get("lizenz")) else None)
         lizenz_meta = {"online": True, "lizenz": lizenz, "pdf": _pdf_rel(candidate),
-                       "online_datei": meta.get("online_datei") if publication.online_datei_ok(meta.get("online_datei")) else None}
+                       "online_datei": _online_datei(meta)}
         pdf = publication.ausliefer_pdf(lizenz_meta)
         name = candidate.relative_to(folder.resolve()).as_posix() if candidate.is_relative_to(folder.resolve()) else candidate.name
-        return {"name": name, "pdf": pdf, "lizenz": str(lizenz or ""), "titel": worksheet_title,
+        return {"name": name, "quelle": candidate, "pdf": pdf, "lizenz": str(lizenz or ""), "titel": worksheet_title,
                 "freigabe": "datei" if meta.get("online") is True else "klasse"}
 
-    def _entries(klasse):
+    def _entries(klasse, auswahl):
         sources = service.documents.qmd_sources() if service.documents is not None else None
-        uebungen = _uebungen_service()
         links = _solution_links()
         entries = []
         for unit in service.scheduled_units():
@@ -141,15 +203,13 @@ def register(ctx) -> None:
                 pdf_rel = _pdf_rel(path)
                 online = metadata.get("online") is True       # nur bereinigte Versionen dürfen ins Netz
                 lizenz = metadata.get("lizenz")
-                online_datei = metadata.get("online_datei")
-                if not publication.online_datei_ok(online_datei) or not (root / str(online_datei).strip()).is_file():
-                    online_datei = None
+                online_datei = _online_datei(metadata)
                 lizenz_meta = {"online": online, "lizenz": lizenz, "pdf": pdf_rel, "online_datei": online_datei}
                 titel = entry.get("title") or name
                 sets, set_fehler = ([], [])
-                if uebungen is not None and online:
-                    sets, set_fehler = uebungen.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
-                elif metadata.get("uebungen"):
+                if auswahl is not None and online:
+                    sets, set_fehler = auswahl.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
+                elif online and metadata.get("uebungen"):
                     set_fehler = [f"{unit['path']}/{name}: Übungen angegeben, aber das Plugin „uebungen“ ist nicht geladen"]
                 fehler.extend(set_fehler)
                 meta[name] = {
@@ -157,11 +217,9 @@ def register(ctx) -> None:
                     "online": online,
                     # Auszuliefernde Datei: bei nicht freier Lizenz nur die bereinigte online_datei.
                     "pdf": publication.ausliefer_pdf(lizenz_meta),
-                    "pdf_quelle": pdf_rel,
                     "lizenz": str(lizenz or ""),
-                    "online_datei": online_datei,
                     "lizenz_gesperrt": publication.lizenz_gesperrt(lizenz_meta),
-                    "klausur": _klausur(path, entry),
+                    "klausur": _klausur(path, entry, metadata),
                     "loesung": _loesung(folder, path, metadata, titel, links) if online else None,
                     "uebungen": sets,
                     # Selbstdiagnosebogen: Nummern für die Eingabe der eigenen Einschätzung auf der Einstiegsseite
@@ -171,9 +229,9 @@ def register(ctx) -> None:
                     "rolle": publication.rolle(metadata),
                 }
             unit_sets = []
-            if uebungen is not None:
+            if auswahl is not None:
                 pflicht = ((unit.get("data") or {}).get("online") or {}).get("pflicht") or []
-                unit_sets, unit_fehler = uebungen.aus_einheit(folder, pflicht)
+                unit_sets, unit_fehler = auswahl.aus_einheit(folder, pflicht)
                 fehler.extend(unit_fehler)
             entries.append({"unit": unit, "materials": materials, "material_meta": meta,
                             "sets": unit_sets, "fehler": fehler})
@@ -188,12 +246,41 @@ def register(ctx) -> None:
             events = []
         return publication.lesson_ends(events)
 
-    def _payload(klasse):
+    def _check_pdfs(candidates, bis):
+        pending = {}
+
+        @cache
+        def current(source, pdf):
+            if not ctx.config.safe_path(pdf).is_file():
+                pending[source] = "PDF fehlt"
+            else:
+                state = ctx.builds.pdf_is_current(source)
+                if state is not True:
+                    pending[source] = "PDF veraltet" if state is False else "Render-Nachweis fehlt"
+            return source not in pending
+
+        for day in candidates:
+            for item in day["materials"]:
+                if not item["online"]:
+                    continue
+                if (item["pdf"] and publication.lizenz_frei(item["lizenz"])
+                        and not current(root / day["einheit"] / item["name"], item["pdf"])):
+                    item["pdf"] = None
+                solution = item.get("loesung")
+                if (publication.loesung_frei(solution, day["datum"], bis.get(day["klasse"]))
+                        and publication.lizenz_frei(solution["lizenz"])
+                        and not current(solution["quelle"], solution["pdf"])):
+                    solution["pdf"] = None
+        return pending
+
+    def _payload(klasse, auswahl=None):
         today = date.today().isoformat()
-        entries = _entries(klasse)
+        uebungen = _uebungen_service()
+        if uebungen is not None and auswahl is None:
+            auswahl = uebungen.durchlauf()
+        entries = _entries(klasse, auswahl)
         candidates = publication.collect_candidates(entries, today, klasse)
         ends = _lesson_ends(today)
-        uebungen = _uebungen_service()
         if uebungen is not None:
             sets = {e["unit"]["path"]: e["sets"] for e in entries}
             klasse_dir = klasse or "alle"
@@ -205,14 +292,26 @@ def register(ctx) -> None:
         angebote = publication.find_angebote(root, foerder_ids)
         for angebot in angebote.values():
             if angebot.get("quelle"):
-                pdf = pdf_path(Path(angebot["quelle"]), root)
-                angebot["pdf"] = pdf.relative_to(root).as_posix() if pdf.is_file() else None
+                source = Path(angebot["quelle"])
+                if source.is_file() and ctx.builds.pdf_is_current(source) is True:
+                    angebot["pdf"] = _pdf_rel(source)
         generated = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        bis = _loesungen_bis()
+        pending = _check_pdfs(candidates, bis)
         manifest = publication.build_manifest(klasse or "alle", candidates, ends, sets, angebote, generated, url_for,
-                                              loesungen_bis=_loesungen_bis())
+                                              loesungen_bis=bis)
         for stunde, c in zip(manifest["stunden"], candidates):
             stunde["einheit_titel"] = c["titel"]
-        return today, entries, candidates, manifest
+        apps = {}
+        if uebungen is not None:
+            used = {u["app"] for day in manifest["stunden"] for u in day["uebungen"] if u.get("app")}
+            for entry in entries:
+                for spec in entry["sets"] + [spec for item in entry["material_meta"].values() for spec in item["uebungen"]]:
+                    if spec["datei"] in used and spec["datei"] not in apps:
+                        path = uebungen.datei(spec)
+                        if path is not None:
+                            apps[spec["datei"]] = path
+        return PublicationPlan(today, entries, candidates, manifest, bis, pending, apps)
 
     def _lizenz_gesperrt(candidates):
         return sorted({f"{c['einheit']}:{m['name']}" for c in candidates for m in c["materials"] if m.get("lizenz_gesperrt")})
@@ -223,11 +322,8 @@ def register(ctx) -> None:
         rsync = bool(os.environ.get("OM_PUBLISH_TARGET"))
         return {"https": https, "rsync": rsync, "bereit": https or rsync}
 
-    @bp.get(f"{API}/preview")
-    def preview():
-        klasse = _normalize_klasse(request.args.get("klasse", ""))
-        today, entries, candidates, manifest = _payload(klasse)
-        bis = _loesungen_bis()
+    def _preview(klasse, data):
+        today, entries, candidates, manifest, bis = data.today, data.entries, data.candidates, data.manifest, data.bis
         stunden = []
         for stunde, c in zip(manifest["stunden"], candidates):
             # Lösungen je Stunde: online bzw. noch privat (für die Markierung „Lösungen bis hier“).
@@ -241,7 +337,9 @@ def register(ctx) -> None:
             "count": len(candidates), "stunden": stunden,
             "loesungen_bis": bis.get(klasse) if klasse else None,
             "not_online": sorted({m["name"] for c in candidates for m in c["materials"] if not m["online"]}),
-            "missing_pdf": sorted({m["name"] for c in candidates for m in c["materials"] if m["online"] and not m["pdf"]}),
+            "missing_pdf": sorted({path.name for path in data.pending}),
+            "pdf_probleme": [{"quelle": path.relative_to(root).as_posix(), "grund": reason}
+                             for path, reason in data.pending.items()],
             "lizenz_gesperrt": _lizenz_gesperrt(candidates),
             "klausur_gesperrt": sorted({m["name"] for c in candidates for m in c["materials"] if m.get("klausur")}),
             "uebungen_fehler": sorted({f for e in entries for f in e["fehler"]}),
@@ -249,6 +347,11 @@ def register(ctx) -> None:
             "wartet": publication.collect_blocked(entries, today, klasse),
             "ziel": _publish_ziel(),
         }
+
+    @bp.get(f"{API}/preview")
+    def preview():
+        klasse = _normalize_klasse(request.args.get("klasse", ""))
+        return _preview(klasse, _payload(klasse))
 
     @bp.post(f"{API}/loesungen")
     def loesungen():
@@ -261,7 +364,7 @@ def register(ctx) -> None:
         bis = payload.get("bis")
         if bis is not None and (not isinstance(bis, str) or not publication.DATE_RE.fullmatch(bis)):
             raise InvalidInput("Datum im Format JJJJ-MM-TT oder null erwartet.")
-        with ctx.storage.lock:
+        with _package_lock(_package_dir(klasse)), ctx.storage.lock:
             data = ctx.storage.read_json(loesungen_datei, default={})
             data = data if isinstance(data, dict) else {}
             if bis:
@@ -271,83 +374,140 @@ def register(ctx) -> None:
             ctx.storage.write_json(loesungen_datei, data)
         return {"klasse": klasse, "loesungen_bis": bis}
 
-    @bp.post(f"{API}/build")
-    def build():
+    def _request_payload():
         payload = request.get_json(force=True)
         if not isinstance(payload, dict):
             raise InvalidInput("JSON-Body fehlt.")
-        klasse = _normalize_klasse(payload.get("klasse"))
-        today, entries, candidates, manifest = _payload(klasse)
-        gesperrt = _lizenz_gesperrt(candidates)
+        return payload, _normalize_klasse(payload.get("klasse"))
+
+    def _package_dir(klasse):
+        return root / "build/online" / (klasse or "alle")
+
+    def _require_licenses(data):
+        gesperrt = _lizenz_gesperrt(data.candidates)
         if gesperrt:
             raise InvalidInput(
                 "Publish gesperrt — Lizenz nicht frei (erlaubt: eigen/cc0/ofl) und keine bereinigte "
                 "online_datei im QMD-Frontmatter: " + ", ".join(gesperrt))
+
+    def _ready_plan(klasse):
         uebungen = _uebungen_service()
-        apps = {}
-        if uebungen is not None:
-            for e in entries:
-                for s in e["sets"] + [x for m in e["material_meta"].values() for x in m["uebungen"]]:
-                    path = uebungen.datei(s)
-                    if path is not None:
-                        apps[s["datei"]] = path
-        used = {u.get("app") for st in manifest["stunden"] for u in st["uebungen"]}
-        target = root / "build/online" / (klasse or "alle")
-        copied = publication.stage_materials(root, target, manifest, {k: v for k, v in apps.items() if k in used})
+        auswahl = uebungen.durchlauf() if uebungen is not None else None
+        data = _payload(klasse, auswahl)
+        _require_licenses(data)
+        if not data.pending:
+            return data
+        for source in data.pending:
+            try:
+                ctx.builds.build_document(source)
+            except (OSError, ValueError) as error:
+                raise InvalidInput(f"PDF-Neubau fehlgeschlagen: {source.relative_to(root)}: {error}") from error
+        data = _payload(klasse, auswahl)
+        _require_licenses(data)
+        if data.pending:
+            paths = ", ".join(str(path.relative_to(root)) for path in data.pending)
+            raise InvalidInput(f"PDF nach Neubau nicht aktuell: {paths}. Veröffentlichung erneut prüfen.")
+        return data
+
+    def _build_package(target, data):
+        source_revision = data.revision(root)
+        manifest = deepcopy(data.manifest)
+        with TemporaryDirectory(dir=target.parent) as folder:
+            stage = Path(folder) / target.name
+            copied = publication.stage_materials(root, stage, manifest, data.apps)
+            if source_revision != data.revision(root):
+                raise Conflict("Dateien wurden während des Paketbaus geändert. Veröffentlichung erneut prüfen.")
+            previous = Path(folder) / "previous"
+            if target.exists():
+                target.rename(previous)
+            try:
+                stage.rename(target)
+            except OSError:
+                if previous.exists():
+                    previous.rename(target)
+                raise
+        atomic_write_text(_source_record(target), json.dumps([
+            source_revision, publication.file_hash(target / "manifest.json"),
+        ]))
         return {"target": target.relative_to(root).as_posix(), "stunden": len(manifest["stunden"]),
                 "pdfs": copied, "manifest": manifest}
 
+    def _package_review(src, target, release_date):
+        manifest_path = src / "manifest.json"
+        if not manifest_path.is_file():
+            raise InvalidInput("Kein Paket vorhanden. Zuerst die Veröffentlichung prüfen.")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        previous, expected = delivery.published_manifest(target, src.name)
+        count = sum(len(st.get("uebungen") or []) for st in manifest["stunden"])
+        without_apps = bool(count and not delivery.apps_supported(target, src.name))
+        if without_apps:
+            for stunde in manifest["stunden"]:
+                stunde["uebungen"] = []
+        transport, _, _ = target
+        try:
+            changes = publication.manifest_changes(previous, manifest)
+        except (AttributeError, TypeError) as error:
+            raise InvalidInput("Das veröffentlichte Manifest enthält ungültige Einträge.") from error
+        return {
+            "dry_run": True,
+            "klasse": src.name,
+            "ziel": transport,
+            "stand": "veroeffentlicht" if previous else ("leer" if transport else "kein_ziel"),
+            "revision": delivery.revision(src, target, expected, without_apps, release_date),
+            "aenderungen": changes,
+            "uebungen_zurueckgehalten": count if without_apps else 0,
+        }, expected
+
+    def _check_source(src, klasse):
+        data = _payload(klasse)
+        try:
+            record = json.loads(_source_record(src).read_text(encoding="utf-8"))
+            if (not data.pending and not _lizenz_gesperrt(data.candidates)
+                    and record == [data.revision(root), publication.file_hash(src / "manifest.json")]):
+                return
+        except (OSError, ValueError):
+            pass
+        raise Conflict("Die freigegebenen Inhalte haben sich geändert. Veröffentlichung erneut prüfen.")
+
+    @bp.post(f"{API}/build")
+    def build():
+        _, klasse = _request_payload()
+        src = _package_dir(klasse)
+        with _package_lock(src):
+            return _build_package(src, _ready_plan(klasse))
+
+    @bp.post(f"{API}/prepare")
+    def prepare():
+        _, klasse = _request_payload()
+        if not klasse:
+            raise InvalidInput("Klasse für die Veröffentlichung wählen.")
+        target = delivery.target_for(klasse)
+        src = _package_dir(klasse)
+        with _package_lock(src):
+            data = _ready_plan(klasse)
+            vorschau = _preview(klasse, data)
+            _build_package(src, data)
+            review, _ = _package_review(src, target, vorschau["loesungen_bis"])
+            return {**review, "vorschau": vorschau}
+
     @bp.post(f"{API}/publish")
     def publish():
-        payload = request.get_json(force=True)
-        if not isinstance(payload, dict):
-            raise InvalidInput("JSON-Body fehlt.")
-        klasse = _normalize_klasse(payload.get("klasse"))
+        payload, klasse = _request_payload()
         if not klasse:
             raise InvalidInput("klasse fehlt (z. B. 05).")
         dry_run = payload.get("dry_run", True) is not False
-        src = root / "build/online" / klasse
-        if not (src / "manifest.json").is_file():
-            raise InvalidInput("Kein Build vorhanden — zuerst /build aufrufen.")
-        # Bevorzugt: HTTPS-POST ans Server-API (OM_PUBLISH_URL + OM_PUBLISH_KEY); sonst rsync.
-        publish_url = os.environ.get("OM_PUBLISH_URL", "").rstrip("/")
-        publish_key = os.environ.get("OM_PUBLISH_KEY", "")
-        if publish_url and publish_key:
+        target = delivery.target_for(klasse)
+        src = _package_dir(klasse)
+        if not dry_run and not (target[0] and payload.get("revision")):
+            raise InvalidInput("Für die Übertragung sind ein Ziel und eine bestätigte Vorschau erforderlich.")
+        with _package_lock(src):
+            review, expected = _package_review(src, target, _loesungen_bis().get(klasse))
+            if not dry_run and payload["revision"] != review["revision"]:
+                return {"error": {"code": "publication_changed", "message":
+                                  "Das Paket oder der Online-Stand wurde geändert. Veröffentlichung erneut prüfen."}}, 409
+            _check_source(src, klasse)
             if dry_run:
-                return {"dry_run": True, "url": f"{publish_url}/api/publish?klasse={klasse}",
-                        "method": "POST application/zip (Roh-Body), Bearer OM_PUBLISH_KEY"}
-            import tempfile
-            # Übungen nur mitschicken, wenn der Server die Lernapps ausliefern kann (nginx-Regel für
-            # <klasse>/apps/, server_migration/scripts/online_material_install.py) — sonst kaputte Links.
-            uebungen = publication.zaehle_uebungen(src)
-            bereit = True
-            if uebungen:
-                probe = subprocess.run(["curl", "-sS", "-I", "--max-time", "20", f"{publish_url}/{klasse}/apps/probe.html"],
-                                       capture_output=True, text=True)
-                bereit = probe.returncode == 0 and publication.apps_bereit(probe.stdout)
-            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-                tmp.write(publication.make_package(src, ohne_uebungen=not bereit))
-                tmp_path = tmp.name
-            try:
-                response = subprocess.run(
-                    ["curl", "-sS", "-X", "POST", "-H", f"Authorization: Bearer {publish_key}",
-                     "-H", "Content-Type: application/zip", "--data-binary", f"@{tmp_path}",
-                     "--max-time", "600", f"{publish_url}/api/publish?klasse={klasse}"],
-                    capture_output=True, text=True, check=True)
-            finally:
-                os.unlink(tmp_path)
-            result = {"dry_run": False, "url": publish_url, "response": response.stdout.strip()}
-            if not bereit:
-                result["uebungen_zurueckgehalten"] = uebungen
-                result["hinweis"] = ("Übungen zurückgehalten: Der Server liefert die Lernapps noch nicht aus "
-                                     "(nginx-Regel fehlt). Installer ausführen, dann erneut veröffentlichen.")
-            return result
-        target_env = os.environ.get("OM_PUBLISH_TARGET", "")
-        command = ["rsync", "-a", "--delete", str(src) + "/", target_env or "<OM_PUBLISH_TARGET>"]
-        if dry_run or not target_env:
-            return {"dry_run": True, "command": " ".join(command),
-                    "hinweis": "OM_PUBLISH_URL+OM_PUBLISH_KEY (HTTPS) oder OM_PUBLISH_TARGET (rsync, z. B. andreas@169.58.201.195:/srv/online-material/html/) setzen und dry_run:false für echtes Publish."}
-        subprocess.run(command, check=True)
-        return {"dry_run": False, "published": target_env, "from": src.relative_to(root).as_posix()}
+                return review
+            return delivery.upload(src, target, bool(review["uebungen_zurueckgehalten"]), expected)
 
     ctx.register_routes(bp)

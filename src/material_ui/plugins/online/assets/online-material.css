@@ -24,26 +24,34 @@
   flex-wrap: wrap;
 }
 
-.om-steps {
-  list-style: none;
-  margin: 1.25rem 0 0;
-  padding: 0;
+.om-actions {
   display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.om-steps li {
-  display: flex;
-  align-items: baseline;
   gap: 0.5rem;
   flex-wrap: wrap;
+  margin-bottom: 0.75rem;
 }
 
-.om-steps span {
-  font-size: 0.8rem;
-  line-height: 1.3;
-  color: var(--text-muted, #666);
+.om-review {
+  border-bottom: 1px solid var(--border, #ddd);
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+}
+
+.om-change-group {
+  margin-bottom: 0.5rem;
+}
+
+.om-change-group > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.om-change-group > .om-list {
+  margin-top: 0.35rem;
+}
+
+.om-confirm {
+  margin-top: 0.5rem;
 }
 
 .om-filter input {
@@ -100,8 +108,11 @@
 }
 
 .om-list li {
-  border-left: 2px solid var(--border, #ddd);
-  padding: 0.15rem 0 0.15rem 0.6rem;
+  /* Karte mit Linie links; eckig, damit die Linie gerade bleibt. */
+  border-left: 3px solid var(--border, #ddd);
+  border-radius: 0;
+  background: var(--panel, #f6f7f8);
+  padding: 0.4rem 0.6rem;
   overflow-wrap: anywhere;
 }
 
@@ -136,4 +147,53 @@
 .om-help p {
   margin: 0.4rem 0 0;
   line-height: 1.4;
+}
+
+/* Lösungsfreigabe: freigegebene Stunden mit Akzentlinie, Trennlinie hinter der letzten. */
+.om-list li.om-frei {
+  border-left-color: var(--accent, #226b7b);
+}
+
+.om-list li.om-marker {
+  border-left: none;
+  background: none;
+  border-top: 2px dashed var(--accent, #226b7b);
+  padding: 0.3rem 0 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent, #226b7b);
+}
+
+.om-loesung-online {
+  color: var(--accent, #226b7b);
+}
+
+.om-mark {
+  margin-left: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.om-uebungen {
+  margin-top: 0.2rem;
+  font-size: 0.85rem;
+  color: var(--muted, #5b6770);
+}
+
+.om-uebungen summary {
+  cursor: pointer;
+  color: var(--accent, #226b7b);
+}
+
+.om-marker-btn {
+  all: unset;
+  cursor: pointer;
+}
+
+.om-marker-btn:hover,
+.om-marker-btn:focus-visible {
+  text-decoration: underline;
+}
+
+.om-uebungen div {
+  padding-left: 1rem;
 }

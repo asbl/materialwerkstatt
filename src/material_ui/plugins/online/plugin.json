@@ -11,7 +11,7 @@
     {
       "key": "rsync",
       "binaries": ["rsync"],
-      "purpose": "Publish nach build/online/<klasse>/ auf den Server (nur bei dry_run:false)",
+      "purpose": "Online-Stand vergleichen und Klassenpakete per rsync übertragen",
       "packages": {"apt": ["rsync"], "dnf": ["rsync"], "pacman": ["rsync"], "zypper": ["rsync"]}
     }
   ]
