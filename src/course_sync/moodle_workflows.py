@@ -7,6 +7,7 @@ import html
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import (
     Any,
@@ -41,6 +42,76 @@ def _normalize_verification_text(value: str) -> str:
     value = re.sub(r"[`*_#>\-]+", " ", html.unescape(value))
     value = re.sub(r"\s+", " ", value).strip()
     return re.sub(r"\s+([.,:;!?()])", r"\1", value).casefold()
+
+
+def _same_h5p_content(local: Any, remote: Any, path: tuple[str, ...] = ()) -> bool:
+    """Compare rendered parameters with the package, allowing Moodle's filtering."""
+    if isinstance(local, dict) and isinstance(remote, dict):
+        def optional_default(key: str, value: Any) -> bool:
+            if path == ("advancedOptions",) and (key.endswith("CdnUrl") or key == "sqlJsUrl"):
+                return value == ""
+            if path in {("editorSettings", "options"), ("contents", "*", "options")}:
+                return key in {"defaultImages", "sourceFiles"} and value == []
+            if not path and key == "pyodideOptions":
+                return isinstance(value, dict) and all(
+                    (name == "packages" and item == []) or (name == "pyodideCdnUrl" and item == "")
+                    for name, item in value.items()
+                )
+            return False
+
+        left = {key: value for key, value in local.items() if not optional_default(key, value)}
+        right = {key: value for key, value in remote.items() if not optional_default(key, value)}
+        return left.keys() == right.keys() and all(
+            _same_h5p_content(value, right[key], (*path, key)) for key, value in left.items()
+        )
+    if isinstance(local, list) and isinstance(remote, list):
+        return len(local) == len(remote) and all(
+            _same_h5p_content(left, right, (*path, "*")) for left, right in zip(local, remote)
+        )
+    if isinstance(local, str) and isinstance(remote, str) and path and path[-1] in {"code", "startingCode"}:
+        return local == remote or local == html.unescape(remote)
+    return type(local) is type(remote) and local == remote
+
+
+def _read_h5p_player(page: Any, timeout_ms: int) -> tuple[bool, list[dict], str]:
+    from playwright.sync_api import Error as PlaywrightError
+
+    deadline = time.monotonic() + min(timeout_ms or 6_000, 6_000) / 1000
+    ready = False
+    while True:
+        frames = page.frames
+        for frame in frames:
+            try:
+                ready = frame.evaluate("() => Boolean(window.H5P?.instances?.length)")
+            except PlaywrightError:
+                continue
+            if ready:
+                break
+        if ready or time.monotonic() >= deadline:
+            break
+        page.wait_for_timeout(100)
+
+    contents = []
+    texts = []
+    for frame in frames:
+        try:
+            snapshot = frame.evaluate("""() => ({
+                payloads: Object.values(window.H5PIntegration?.contents || {})
+                    .map(item => item.jsonContent).filter(Boolean),
+                text: document.body?.innerText || '',
+            })""")
+        except PlaywrightError:
+            continue
+        if frame != page.main_frame:
+            texts.append(snapshot["text"])
+        for payload in snapshot["payloads"]:
+            try:
+                parsed = json.loads(payload) if isinstance(payload, str) else payload
+            except json.JSONDecodeError:
+                continue
+            if isinstance(parsed, dict):
+                contents.append(parsed)
+    return ready, contents, "\n".join(texts)
 
 
 class ChapterPlanItem(NamedTuple):
@@ -331,15 +402,22 @@ class MoodleWorkflows:
         return f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else course_url.rstrip("/")
 
 
-    def _remote_verification_expectations(self, course_dir: Path, target: str | None = None) -> list[dict[str, object]]:
+    def _remote_verification_expectations(
+        self, course_dir: Path, target: str | None = None, *, chapter: str | None = None,
+    ) -> list[dict[str, object]]:
         metadata = self.application._SYNC_METADATA_STORE.load(course_dir)
         target_ids = self.application._load_target_activity_ids(course_dir, target) if target else {}
         secret_replacements = self._secret_replacements(course_dir, target)
         expectations: list[dict[str, object]] = []
-        for chapter in self.application._course_chapter_plan(course_dir, synced_only=True):
-            packages = self.application.collect_h5p_upload_packages(course_dir, chapter.slug)
+        chapters = self.application._course_chapter_plan(course_dir, synced_only=chapter is None)
+        if chapter is not None:
+            chapters = [item for item in chapters if item.slug == chapter]
+            if not chapters:
+                raise ValueError(f"Unbekanntes Moodle-Kapitel: {chapter}")
+        for item in chapters:
+            packages = self.application.collect_h5p_upload_packages(course_dir, item.slug)
             if secret_replacements:
-                packages = self._sanitize_packages_for_target(course_dir, chapter.slug, packages, secret_replacements, target)
+                packages = self._sanitize_packages_for_target(course_dir, item.slug, packages, secret_replacements, target)
             for package in packages:
                 activity_id = target_ids.get(package.identifier)
                 if activity_id is None and metadata is not None and package.identifier in metadata.entries:
@@ -746,6 +824,8 @@ class MoodleWorkflows:
         timeout_ms: int = 30_000,
         target: str | None = None,
         missing_ids_only: bool = False,
+        *,
+        chapter: str | None = None,
     ) -> list[dict[str, object]]:
         if missing_ids_only and not target:
             raise ValueError("--missing-ids-only benoetigt ein benanntes --target.")
@@ -757,7 +837,9 @@ class MoodleWorkflows:
         use_credentials = self.application._target_auth_uses_credentials(target_config)
         resolved_username = username or (self.application._target_env_value(course_dir, target, "USERNAME", "MOODLE_USERNAME") if use_credentials else None)
         resolved_password = password or (self.application._target_env_value(course_dir, target, "PASSWORD", "MOODLE_PASSWORD") if use_credentials else None)
-        expected = self.application._remote_verification_expectations(course_dir, target)
+        expected = self.application._remote_verification_expectations(
+            course_dir, target, **({"chapter": chapter} if chapter is not None else {}),
+        )
 
         try:
             from playwright.sync_api import sync_playwright
@@ -826,33 +908,21 @@ class MoodleWorkflows:
                 activity_id = int(item.get("activityId") or recovered.get(identifier) or 0)
                 signals = [str(signal) for signal in item.get("signals", []) if str(signal).strip()]
                 if activity_id <= 0:
-                    results.append({"identifier": identifier, "activityId": activity_id, "ok": False, "message": "Keine Remote-Activity-ID bekannt."})
+                    results.append({
+                        "identifier": identifier, "activityId": activity_id, "ok": False,
+                        "message": "Keine Remote-Activity-ID bekannt.", "verification": "missing_activity",
+                        "identityConfirmed": False,
+                    })
                     continue
                 page.goto(f"{self.application._moodle_base_url(resolved_course_url)}/mod/h5pactivity/view.php?id={activity_id}", wait_until="domcontentloaded")
-                page.wait_for_timeout(4_000)
-                frame_texts: list[str] = []
-                for frame in page.frames:
-                    if frame == page.main_frame:
-                        continue
-                    try:
-                        frame_texts.append(frame.locator("body").inner_text(timeout=1_500))
-                    except Exception:
-                        pass
-                combined = "\n".join(frame_texts)
-                remote_contents = []
-                for frame in page.frames:
-                    try:
-                        payloads = frame.evaluate("""() => Object.values(window.H5PIntegration?.contents || {})
-                            .map(item => item.jsonContent).filter(Boolean)""")
-                        for payload in payloads:
-                            remote_contents.append(json.loads(payload) if isinstance(payload, str) else payload)
-                    except Exception:
-                        pass
+                ready, remote_contents, combined = _read_h5p_player(page, timeout_ms)
                 local_content = None
                 if item.get("packagePath"):
                     with ZipFile(str(item["packagePath"])) as archive:
                         local_content = json.loads(archive.read("content/content.json"))
-                content_equal = local_content is not None and local_content in remote_contents
+                content_equal = ready and local_content is not None and any(
+                    _same_h5p_content(local_content, content) for content in remote_contents
+                )
                 searchable = combined + "\n" + "\n".join(json.dumps(content, ensure_ascii=False) for content in remote_contents)
                 normalized_searchable = _normalize_verification_text(searchable)
                 matched = [signal for signal in signals if (
@@ -861,11 +931,19 @@ class MoodleWorkflows:
                 )]
                 normalized_title = normalize_moodle_identifier(re.sub(r"^test:\s*", "", str(item.get("title") or "").strip(), flags=re.IGNORECASE))
                 title_in_content = bool(normalized_title) and f"-{normalized_title}-" in f"-{normalize_moodle_identifier(combined)}-"
-                ok = content_equal or (bool(matched) and (identifier not in content_only_recovered or title_in_content))
-                message = "H5P-Inhalt stimmt vollstaendig ueberein." if content_equal else (
-                    f"matched={matched[0]}" if matched else "Kein erwartetes Textsignal im H5P-Inhalt gefunden.")
-                identity_confirmed = ok
-                if not ok and identifier in recovered and identifier not in content_only_recovered and combined.strip():
+                if content_equal:
+                    verification, message = "verified", "H5P-Inhalt stimmt mit dem geprüften Paket überein."
+                elif ready and local_content is not None and remote_contents:
+                    verification, message = "mismatch", "H5P-Inhalt weicht vom geprüften Paket ab."
+                elif matched:
+                    verification, message = "text_only", "Textsignal gefunden. Der H5P-Inhalt ist nicht bestätigt."
+                else:
+                    verification, message = "unavailable", "Der H5P-Player lieferte keinen vergleichbaren Inhalt."
+                ok = content_equal
+                identity_confirmed = ok or (
+                    bool(matched) and (identifier not in content_only_recovered or title_in_content)
+                )
+                if not identity_confirmed and identifier in recovered and identifier not in content_only_recovered and combined.strip():
                     try:
                         headings = page.locator("h1, h2").all_text_contents()
                         title_key = lambda value: normalize_moodle_identifier(re.sub(r"^test:\s*", "", value.strip(), flags=re.IGNORECASE))
@@ -877,7 +955,11 @@ class MoodleWorkflows:
                     confirmed[identifier] = activity_id
                     message += "; Remote-ID bestaetigt" + (" und Inhalt geprueft" if ok else "; Inhaltsstand nicht bestaetigt")
                 print(f"{'OK' if ok else 'FEHLER'}: {identifier} (ID {activity_id})", flush=True)
-                results.append({"identifier": identifier, "activityId": activity_id, "ok": ok, "message": message, "chars": len(combined), "contentEqual": content_equal})
+                results.append({
+                    "identifier": identifier, "activityId": activity_id, "ok": ok, "message": message,
+                    "chars": len(combined), "contentEqual": content_equal, "verification": verification,
+                    "identityConfirmed": identity_confirmed,
+                })
             if target and confirmed:
                 # A presence check does not prove an upload of the current local revision.
                 # Preserve existing hashes and do not invent a sync timestamp or content hash.
