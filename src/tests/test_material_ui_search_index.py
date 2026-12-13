@@ -34,6 +34,30 @@ def test_search_ranks_all_sources_and_decks_before_limiting(application, tmp_pat
     assert [item['path'] for item in results[:2]] == ['last.excalidraw', '050.qmd']
 
 
+@pytest.mark.parametrize(("query", "title"), [
+    ("Brüche addieren", "Brüche addieren"),
+    ("groessen umrechnen", "Größen umrechnen"),
+    ("Potenzen multiplizieren", "Potenzen multiplizieren"),
+    ("Prozentwert berechnen", "Prozentwert berechnen"),
+    ("lineare Funktionen", "Lineare Funktionen"),
+    ("negative Zahlen", "Negative Zahlen"),
+    ("Winkel messen", "Winkel messen"),
+    ("Terme vereinfachen", "Terme vereinfachen"),
+    ("Dreiecke konstruieren", "Dreiecke konstruieren"),
+    ("Zufall und Wahrscheinlichkeit", "Zufall und Wahrscheinlichkeit"),
+])
+def test_search_prioritizes_title_and_tags_over_body_frequency(application, tmp_path, query, title):
+    prefix = "unterricht/mathe/klasse-06/"
+    write_source(tmp_path, prefix + "sammlung.qmd", (query + " ") * 100, "title: Aufgabensammlung")
+    write_source(tmp_path, prefix + "tag.qmd", query, f"title: Wiederholung\ntags: [{title}]")
+    write_source(tmp_path, prefix + "ab.qmd", "Aufgaben", f"title: {title}")
+    write_source(tmp_path, "unterricht/mathe/klasse-07/ab.qmd", "Aufgaben", f"title: {title}")
+    results = application.test_client().get("/api/search", query_string={"q": query, "grade": "klasse-06"}).json["results"]
+    assert [item["path"] for item in results] == [
+        prefix + "ab.qmd", prefix + "tag.qmd", prefix + "sammlung.qmd",
+    ]
+
+
 def test_index_reuses_text_and_metadata_and_tracks_external_changes(application, tmp_path, monkeypatch):
     first = write_source(tmp_path, 'a.qmd', 'Wurzel')
     second = write_source(tmp_path, 'b.qmd', 'Wurzel')
@@ -148,6 +172,28 @@ def test_search_snippet_positions_survive_umlaut_expansion(application, tmp_path
     assert 'Wurzel' in result['snippet']
 
 
+def test_search_updates_normalized_text_in_existing_index(tmp_path, monkeypatch):
+    body = "a\u0308" * 200 + " Bru\u0308che"
+    write_source(tmp_path, "a.qmd", body, "title: Blatt")
+    from material_ui import search, search_index
+
+    with monkeypatch.context() as old:
+        old.setattr(search_index, "NORMALIZATION_VERSION", 1)
+        old.setattr(search, "normalize_query", lambda text: text.casefold().replace("\u0308", ""))
+        app = create_app(config=AppConfig(tmp_path))
+        try:
+            assert app.test_client().get("/api/search?q=brueche").json["results"] == []
+        finally:
+            _runtime(app).close()
+
+    app = create_app(config=AppConfig(tmp_path))
+    try:
+        [result] = app.test_client().get("/api/search?q=brueche").json["results"]
+        assert "Bru\u0308che" in result["snippet"]
+    finally:
+        _runtime(app).close()
+
+
 def write_original_pdf(root, name, *pages):
     path = root / 'wissen' / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +202,29 @@ def write_original_pdf(root, name, *pages):
             pdf.new_page().insert_text((72, 72), text)
         pdf.save(path)
     return path
+
+
+@pytest.mark.parametrize("query, word", [("BRUECHE", "Brüche"), ("GROESSE", "Größe"), ("CAFE", "Café")])
+def test_original_pdf_normalization_matches_in_ui_and_chat(application, tmp_path, query, word):
+    from material_core.material_suche import baue_index
+    from material_ui.plugins.chat.tools import search_wissen
+
+    pdf_name = "quelle.pdf"
+    text = "\n".join(["ä" * 50] * 4 + ["Brüche, Größe und Café"])
+    write_original_pdf(tmp_path, pdf_name, text)
+    wissen = tmp_path / "wissen"
+    (wissen / "_pdf-erschliessung.json").write_text(json.dumps({
+        "eintraege": {"known": {"pfad": pdf_name}},
+    }))
+    baue_index(wissen)
+
+    response = application.test_client().get("/api/search", query_string={"q": query})
+    [ui_hit] = response.json["results"]
+    [chat_hit] = search_wissen(AppConfig(tmp_path), query)
+    assert ui_hit["path"] == f'wissen/{chat_hit["pfad"]}' == f"wissen/{pdf_name}"
+    assert ui_hit["page"] == chat_hit["seite"] == 1
+    assert word in ui_hit["snippet"]
+    assert word in chat_hit["ausschnitt"]
 
 
 def test_original_pdfs_share_search_and_link_to_best_page(application, tmp_path):

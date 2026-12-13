@@ -7,6 +7,8 @@ import logging
 import sqlite3
 import stat
 
+from material_core.search_text import NORMALIZATION_VERSION
+
 
 SCHEMA = """
     PRAGMA foreign_keys = ON;
@@ -36,7 +38,7 @@ FTS_SCHEMA = """
 
 
 def file_stamp(info):
-    return f"{info.st_dev}:{info.st_ino}:{info.st_mtime_ns}:{info.st_ctime_ns}:{info.st_size}"
+    return f"{NORMALIZATION_VERSION}:{info.st_dev}:{info.st_ino}:{info.st_mtime_ns}:{info.st_ctime_ns}:{info.st_size}"
 
 
 class SearchIndex:

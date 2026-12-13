@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-import material_suche
+from material_core import material_suche
 from material_ui.config import AppConfig
 from material_ui.errors import InvalidInput
 
@@ -22,23 +22,24 @@ KNOWLEDGE_ROOTS = {"wissen", "unterricht"}
 MAX_READ_BYTES = 20_000
 DEFAULT_SEARCH_LIMIT = 10
 
-_index_cache: dict[Path, tuple[float, dict]] = {}
+_index_cache: dict[Path, tuple[tuple[int, int, int], dict]] = {}
 
 
 def _load_index_cached(root: Path) -> dict | None:
     """Wie material_suche.lade_index, aber ueber die Dauer einer Chat-Sitzung (ein MCP-Server-
-    Prozess pro Sitzung) gecacht - mtime-basiert, damit ein neu gebauter Index sofort greift."""
+    Prozess pro Sitzung) gecacht. Auch ein atomar ersetzter Index wird erkannt."""
     index_path = material_suche.index_pfad(root)
     try:
-        mtime = index_path.stat().st_mtime
+        info = index_path.stat()
     except OSError:
         return None
+    stamp = (info.st_ino, info.st_mtime_ns, info.st_size)
     cached = _index_cache.get(root)
-    if cached is not None and cached[0] == mtime:
+    if cached is not None and cached[0] == stamp:
         return cached[1]
     index = material_suche.lade_index(root)
     if index is not None:
-        _index_cache[root] = (mtime, index)
+        _index_cache[root] = (stamp, index)
     return index
 
 
