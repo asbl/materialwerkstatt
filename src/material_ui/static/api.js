@@ -54,6 +54,7 @@ export async function api(url, options = {}) {
         response = await send(meta.content);
       }
     }
+    if (response.status === 304 && headers["If-None-Match"]) return null;
     if (!response.ok) {
       if ([403, 426].includes(response.status)) resetCompatibility();
       const error = await response.json().catch(() => null);

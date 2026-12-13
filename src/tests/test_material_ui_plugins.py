@@ -442,7 +442,7 @@ def test_plugin_routes_require_token_outside_testing(plugin_dirs, material_repo)
         app.extensions["material_runtime"].close()
 
 
-def test_browser_shows_plugin_view_in_rail_and_persists_choice(plugin_dirs, material_repo):
+def test_browser_shows_plugin_view_in_rail_but_does_not_persist_it(plugin_dirs, material_repo):
     if sync_playwright is None:
         pytest.skip("Playwright ist nicht installiert")
     write_plugin(plugin_dirs)
@@ -465,11 +465,18 @@ def test_browser_shows_plugin_view_in_rail_and_persists_choice(plugin_dirs, mate
             page.wait_for_selector("[data-plugin-hello]")
             assert page.locator("#viewSection-hello").is_visible()
             assert page.locator("#folderEntries").is_hidden()
-            assert page.evaluate("localStorage.getItem('material-ui:active-view')") == "hello"
+            # Menüartige Plugin-Ansichten werden nicht als aktive Ansicht persistiert:
+            # sie erscheinen nicht von selbst nach Neuladen oder in anderen Tabs.
+            assert page.evaluate("localStorage.getItem('material-ui:active-view')") != "hello"
             page.reload(wait_until="networkidle")
-            # Die Plugin-Ansicht wird nach dem Neuladen wiederhergestellt.
+            # Nach dem Neuladen ist die Plugin-Ansicht nicht von selbst wieder da.
+            page.wait_for_selector("#viewButton-hello", state="attached")
+            assert page.locator("#viewSection-hello").is_hidden()
+            assert page.evaluate("localStorage.getItem('material-ui:active-view')") != "hello"
+            # Die Ansicht bleibt aber über die Rail erreichbar.
+            page.locator("#viewButton-hello").click()
             page.wait_for_selector("[data-plugin-hello]")
-            assert page.locator("#folderEntries").is_hidden()
+            assert page.locator("#viewSection-hello").is_visible()
             # Ordneransicht bleibt erreichbar.
             page.locator("#folderViewButton").click()
             page.wait_for_function("document.querySelector('#folderEntries').offsetParent !== null")

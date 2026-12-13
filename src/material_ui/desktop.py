@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -16,12 +17,10 @@ import urllib.request
 from pathlib import Path
 
 
-CODE = Path(__file__).resolve().parents[2]
-SRC = CODE / "src"
-# Der GNOME-Launcher startet dieses Skript als `python -I <pfad>/desktop.py`:
-# Dabei landen weder PYTHONPATH noch das Arbeitsverzeichnis auf sys.path, nur das
-# Skriptverzeichnis (src/material_ui). Damit `import material_ui...` in jedem Zweig
-# (Launcher, --server, --serve) funktioniert, src/ explizit vormerken.
+SRC = Path(__file__).resolve().parents[1]
+CODE = SRC.parent
+# Der GNOME-Launcher startet dieses Skript mit `python -I`. Damit Python die
+# benachbarten Pakete findet, src/ bzw. site-packages explizit ergänzen.
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
@@ -143,10 +142,91 @@ def server_ready(url: str = BASE_URL) -> bool:
 
 
 def stop_existing_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
-    sys.path.insert(0, str(SRC))
-    from project_tasks import _restart_existing_material_ui
+    pids = _listening_pids(port)
+    if not pids:
+        return
+    own_pids = [pid for pid in pids if _is_material_ui_process(pid)]
+    unknown_pids = sorted(set(pids) - set(own_pids))
+    if unknown_pids:
+        rendered = ", ".join(str(pid) for pid in unknown_pids)
+        raise SystemExit(f"Port {host}:{port} ist durch einen fremden Prozess belegt: {rendered}")
+    for pid in sorted(set(own_pids)):
+        print(f"Beende laufende Material-UI auf {host}:{port} (PID {pid}) ...")
+        _terminate_process(pid)
 
-    _restart_existing_material_ui(host, port)
+
+def _listening_pids(port: int) -> list[int]:
+    if shutil.which("lsof"):
+        result = subprocess.run(
+            ["lsof", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        return [int(line) for line in result.stdout.splitlines() if line.strip().isdigit()]
+    return _listening_pids_from_proc(port)
+
+
+def _listening_pids_from_proc(port: int) -> list[int]:
+    inodes: set[str] = set()
+    port_hex = f"{port:04X}"
+    for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
+        if not table.exists():
+            continue
+        for line in table.read_text(encoding="utf-8").splitlines()[1:]:
+            columns = line.split()
+            if len(columns) < 10:
+                continue
+            local_address, state, inode = columns[1], columns[3], columns[9]
+            if state == "0A" and local_address.rsplit(":", 1)[-1] == port_hex:
+                inodes.add(inode)
+    if not inodes:
+        return []
+    pids: set[int] = set()
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            # Fremde Prozesse (andere Benutzer) lassen ihre Dateideskriptoren nicht lesen.
+            descriptors = list((proc / "fd").iterdir())
+        except OSError:
+            continue
+        for fd in descriptors:
+            try:
+                target = fd.readlink()
+            except OSError:
+                continue
+            match = re.fullmatch(r"socket:\[(\d+)\]", str(target))
+            if match and match.group(1) in inodes:
+                pids.add(int(proc.name))
+                break
+    return sorted(pids)
+
+
+def _is_material_ui_process(pid: int) -> bool:
+    proc = Path("/proc") / str(pid)
+    try:
+        cwd = proc.joinpath("cwd").resolve()
+        command = proc.joinpath("cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return False
+    # Der eigene Server ist an seinem Pfad erkennbar, auch mit frueher anderem Inhaltsordner.
+    if str(Path(__file__).resolve()) in command:
+        return True
+    if cwd not in {ROOT, CODE}:
+        return False
+    return "material-ui" in command or "material_ui.app" in command
+
+
+def _terminate_process(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    for _ in range(20):
+        if not (Path("/proc") / str(pid)).exists():
+            return
+        time.sleep(0.1)
+    os.kill(pid, signal.SIGKILL)
 
 
 def manage_server(action: str, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
@@ -343,7 +423,6 @@ def main() -> None:
         install()
         return
     if arguments.serve:
-        sys.path.insert(0, str(SRC))
         # Der Serverprozess laeuft mit -I (isoliert: ignoriert cwd und env-Variablen
         # wie PYTHONPATH als Haertung gegen Pfad-Injektion). -I blendet dabei auch
         # das User-Site-Verzeichnis aus, in das pyproject-Abhaengigkeiten wie
@@ -353,7 +432,6 @@ def main() -> None:
         import site
 
         sys.path.insert(0, site.getusersitepackages())
-        import signal
         workspace.activate(strict=False)
         from material_ui.app import run
 
@@ -374,7 +452,6 @@ def main() -> None:
         ensure_server()
         parameters = {}
         if path and Path(path).is_absolute():
-            sys.path.insert(0, str(SRC))
             from material_ui.qmd_imports import stage_import
 
             parameters["import"] = stage_import(Path(path))

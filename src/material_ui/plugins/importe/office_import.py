@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import pdf_erschliessung
+from material_core import pdf_erschliessung
 from material_core.filesystem import atomic_write_bytes, atomic_write_text
 from material_core.import_helpers import pdf_pages, slugify
 from material_ui.assets import yaml_string

@@ -257,6 +257,7 @@ def build_arg_parser(default_port: int) -> argparse.ArgumentParser:
         help="Prueft Remote-H5P-Aktivitaeten eines Kurses gegen lokale Erwartungen.",
     )
     verify_parser.add_argument("course", help="Kursordner unter unterricht/kurse/, zum Beispiel python-2026")
+    verify_parser.add_argument("--chapter", help="Prüft nur das angegebene Kapitel.")
     verify_parser.add_argument("--course-url", help="Moodle-Kurs-URL. Standard: .course-sync.json.")
     verify_parser.add_argument("--target", help="Benanntes Moodle-Ziel aus .env, z.B. staging oder schule2.")
     verify_parser.add_argument("--username", help="Moodle-Login. Faellt sonst auf MOODLE_USERNAME zurueck.")

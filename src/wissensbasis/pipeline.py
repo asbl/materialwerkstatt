@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from contextlib import contextmanager
 
-from . import assets, index, komprimieren, ordnung, pages
+from . import assets, index, komprimieren, ordnung, pages, textebene
 from .config import CACHE, Fach, discover
 from .extract import OCR_FORMATS, extract_missing, load_pages, needs_ocr_language_refresh, ocr_document
 from .notes import check, load_notes, release_clean
@@ -66,14 +66,14 @@ def _ensure_config(fach: Fach, log) -> None:
 
 
 def update(only: str | None = None, reindex: bool = True, ocr_all: bool = False, compress: bool = False,
-           extract_images: bool = False,
+           extract_images: bool = False, text_layer: bool = False,
            log=print) -> None:
-    """Scan, extract, optionally OCR and then compress (in this order), finally refresh the search index."""
+    """Scan, extract, optionally OCR, compress and embed the text layer (in this order), finally refresh the index."""
     with exclusive_run():
-        _update(only, reindex, ocr_all, compress, extract_images, log)
+        _update(only, reindex, ocr_all, compress, extract_images, log, text_layer)
 
 
-def _update(only, reindex, ocr_all, compress, extract_images, log) -> None:
+def _update(only, reindex, ocr_all, compress, extract_images, log, text_layer=False) -> None:
     if reindex and only is None:
         index.purge_missing([fach.name for fach in discover()])
     for fach in discover(only):
@@ -81,6 +81,7 @@ def _update(only, reindex, ocr_all, compress, extract_images, log) -> None:
         log(f"[{fach.name}] Scan von {fach.quellen.name}/ …")
         previous = load_manifest(fach)
         komprimieren.recover(fach, previous, log)
+        textebene.recover(fach, previous, log)
         manifest, changes = scan(fach, previous)
         komprimieren.relink(fach, manifest, log)
         counts = extract_missing(manifest["dokumente"])
@@ -91,6 +92,8 @@ def _update(only, reindex, ocr_all, compress, extract_images, log) -> None:
             ocr_pending(fach, manifest, log=log)
         if compress:
             counts.update({f"kompr_{key}": value for key, value in komprimieren.run(fach, manifest, log=log).items()})
+        if text_layer:
+            counts.update({f"textebene_{key}": value for key, value in textebene.run(fach, manifest, log=log).items()})
         save_manifest(fach, manifest)
         if reindex:
             counts.update({f"index_{key}": value for key, value in index.sync(fach, manifest).items()})
@@ -188,6 +191,19 @@ def compress(only: str | None = None, match: str | None = None, limit: int | Non
             if not dry_run:
                 index.sync(fach, manifest)
             log(f"[{fach.name}] Komprimierung{' (Trockenlauf)' if dry_run else ''}: "
+                + ", ".join(f"{key} {value}" for key, value in counts.items()))
+
+
+def text_layer(only: str | None = None, match: str | None = None, limit: int | None = None,
+               dry_run: bool = False, again: bool = False, log=print) -> None:
+    """Embed an invisible text layer into scanned PDFs (after OCR and compression) and migrate the hash."""
+    with exclusive_run():
+        for fach in discover(only):
+            manifest = load_manifest(fach)
+            counts = textebene.run(fach, manifest, match, limit, dry_run, again, log=log)
+            if not dry_run:
+                index.sync(fach, manifest)
+            log(f"[{fach.name}] Textebene{' (Trockenlauf)' if dry_run else ''}: "
                 + ", ".join(f"{key} {value}" for key, value in counts.items()))
 
 

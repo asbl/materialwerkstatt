@@ -179,6 +179,10 @@ assert.deepEqual(groups.map(group => group.entry.path), ['unit/ab_mini.qmd', 'un
 assert.deepEqual(groups.map(group => group.solutions.map(entry => entry.path)), [['unit/ab_loesungen.qmd'], ['unit/ab_loesungen.qmd'], ['unit/ab_zehner-loesungen.qmd'], []]);
 const automatic = pairMaterialEntries([{path:'ab_x.qmd'}, {path:'ab_x-loesung.qmd', solution:true}, {path:'ab_x_loesungen.qmd', solution:true}]);
 assert.equal(automatic[0].solutions.length, 2);
+const versions = pairMaterialEntries([{path:'ab_x.qmd'}, {path:'ab_x-draft.qmd'},
+  {path:'ab_x-loesungen-draft.qmd', solution:true}, {path:'ab_x-loesungen.qmd', solution:true}]);
+assert.deepEqual(versions.map(group => group.solutions.map(entry => entry.path)),
+  [['ab_x-loesungen.qmd'], ['ab_x-loesungen-draft.qmd']]);
 const missing = pairMaterialEntries([{path:'ab_x.qmd', loesung:'missing.qmd'}, {path:'ab_x-loesung.qmd', solution:true}]);
 assert.equal(missing[0].solutions.length, 1);
 '''.replace('MODULE', json.dumps((STATIC / 'ui-utils.js').as_uri())))

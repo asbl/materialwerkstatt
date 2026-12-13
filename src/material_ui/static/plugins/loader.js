@@ -89,11 +89,13 @@ export async function loadPlugins({ api, views, ui, state, units, workspace, doc
       onStatus(`Plugin „${plugin.name}“ ist fehlgeschlagen: ${error.message}`, "error");
     }
   }
-  // Eine gespeicherte Plugin-Ansicht wird erst jetzt registriert gehabt haben; nachziehen.
+  // Eine gespeicherte Ansicht wird erst jetzt registriert gehabt haben; nachziehen.
   // Ohne gespeicherte Auswahl bleibt die vom Kern gewählte Startansicht bestehen.
+  // Menüartige Plugin-Ansichten (z. B. „Drucker“) werden nicht nachgezogen: Sie sollen
+  // nicht von selbst erscheinen, sondern nur, solange man ihren Tab klickt.
   const preference = loadActiveViewPreference();
   const savedView = preference ? views.resolve(preference) : "";
-  if (savedView && savedView !== views.activeId() && views.has(savedView)) {
+  if (savedView && savedView !== views.activeId() && views.has(savedView) && !views.isMenuView(savedView)) {
     await views.switchTo(savedView, { persistChoice: false, skipGuard: true });
   }
   return plugins;

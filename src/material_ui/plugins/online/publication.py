@@ -11,16 +11,20 @@ Version) und vorhandener, aktueller PDF.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import re
 import shutil
 import zipfile
+from datetime import date, timedelta
 from pathlib import Path
 
 from ruamel.yaml import YAML
 
+from material_core.metadata import is_material_draft
+from material_ui.metadata import online_material_role as rolle
 from material_ui.plugins.online.klartext import klartext, klartext_manifest
 
 SCHEMA = 1
@@ -65,7 +69,7 @@ def online_datei_ok(value) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
     p = Path(value.strip())
-    return not p.is_absolute() and ".." not in p.parts and p.suffix.lower() == ".pdf"
+    return not p.is_absolute() and ".." not in p.parts and p.suffix.lower() == ".pdf" and not is_material_draft(p)
 
 
 def ausliefer_pdf(meta) -> str | None:
@@ -77,7 +81,8 @@ def ausliefer_pdf(meta) -> str | None:
     if not meta.get("online"):
         return None
     if lizenz_frei(meta.get("lizenz")):
-        return meta.get("pdf")
+        pdf = meta.get("pdf")
+        return None if pdf and is_material_draft(pdf) else pdf
     candidate = meta.get("online_datei")
     return candidate if online_datei_ok(candidate) else None
 
@@ -93,6 +98,25 @@ def ist_selbstdiagnose(name, metadata=None) -> bool:
         return metadata.get("diagnose") is True
     stem = Path(str(name)).stem.lower()
     return "selbstdiagnose" in stem and "loesung" not in stem and "lösung" not in stem
+
+
+THUMB_BREITE = 240
+
+
+def vorschaubild(pdf, ziel, breite=THUMB_BREITE) -> bool:
+    """Erste Seite als JPEG (Breite in Pixeln) für die Vorschau auf der Einstiegsseite. False bei Fehler."""
+    try:
+        import pymupdf
+        with pymupdf.open(pdf) as dokument:
+            if not dokument.page_count:
+                return False
+            seite = dokument[0]
+            zoom = breite / max(seite.rect.width, 1)
+            pix = seite.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+            pix.save(str(ziel), output="jpg", jpg_quality=72)
+        return True
+    except Exception:  # noqa: BLE001 - ohne Vorschau zeigt die Seite einen Platzhalter
+        return False
 
 
 def diagnose_eintraege(text) -> list[dict]:
@@ -117,7 +141,17 @@ def diagnose_eintraege(text) -> list[dict]:
 
 def lizenz_gesperrt(meta) -> bool:
     """Publish-Sperre: online freigegeben, aber Lizenz nicht frei und keine bereinigte Datei."""
-    return bool(meta.get("online")) and ausliefer_pdf(meta) is None
+    return bool(meta.get("online")) and not lizenz_frei(meta.get("lizenz")) and ausliefer_pdf(meta) is None
+
+
+def online_klausur_freigabe(meta) -> bool:
+    """Ausdrückliche Freigabe einer erkannten Klausur fürs Online-Material.
+
+    Klausuren bleiben grundsätzlich gesperrt — auch mit `online: true`. Eine Probeklausur
+    als Vorbereitungsmaterial braucht zusätzlich `online_klausur: true` im Frontmatter.
+    """
+    meta = meta or {}
+    return meta.get("online") is True and meta.get("online_klausur") is True
 
 
 def material_done_flags(unit_data, materials):
@@ -199,12 +233,17 @@ def collect_candidates(entries, today, klasse=None):
         if klasse and unit.get("klasse") != klasse:
             continue
         data = unit.get("data", {})
-        done = material_done_flags(data, entry.get("materials") or {})
+        available = {name: material for name, material in (entry.get("materials") or {}).items()
+                     if not is_material_draft(name)}
+        done = material_done_flags(data, available)
         meta = entry.get("material_meta") or {}
         materials = []
-        for name, material in (entry.get("materials") or {}).items():
+        for name, material in available.items():
             m = meta.get(name, {})
             klausur = bool(m.get("klausur"))
+            solution = m.get("loesung")
+            if solution and is_material_draft(solution["name"]):
+                solution = None
             materials.append({
                 "name": name, "titel": m.get("titel") or name, "kind": material.get("kind", ""),
                 "fertig": done.get(name, False),
@@ -212,27 +251,38 @@ def collect_candidates(entries, today, klasse=None):
                 "online": bool(m.get("online")) and not klausur, "pdf": None if klausur else m.get("pdf"),
                 "lizenz": str(m.get("lizenz") or ""), "lizenz_gesperrt": bool(m.get("lizenz_gesperrt")) and not klausur,
                 "klausur": klausur,
-                "loesung": None if klausur else m.get("loesung"),
+                "loesung": None if klausur else solution,
                 "uebungen": [] if klausur else list(m.get("uebungen") or []),
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
+                "rolle": m.get("rolle") or "unterricht",
             })
-        seen_dates = set()
-        for einsatz in data.get("einsatz", []):
-            if not einsatz_publishable(einsatz, data, done, today):
-                continue
-            # Mehrere Einsätze derselben Einheit am selben Tag (z. B. je Arbeitsblatt)
-            # ergeben eine Stunde im Manifest — sonst erscheint das Kapitel doppelt.
-            if einsatz["datum"] in seen_dates:
-                continue
-            seen_dates.add(einsatz["datum"])
+        # Termine der Klausur dieser Einheit (Einsatz einer gesperrten Klausurdatei): Eine Stunde
+        # mit Selbstdiagnosebogen davor bleibt bis zum Vortag „Heute dran“ (siehe build_manifest).
+        klausur_namen = {m["name"] for m in materials if m["klausur"]}
+        klausur_termine = sorted({str(e.get("datum") or "") for e in data.get("einsatz", [])
+                                  if e.get("material") in klausur_namen and DATE_RE.fullmatch(str(e.get("datum") or ""))})
+        uses = data.get("einsatz", [])
+        scheduled = {use["material"] for use in uses if use.get("material")}
+        unused = set(data.get("nicht_verwendet", []))
+        by_date = {}
+        for use in uses:
+            if einsatz_publishable(use, data, done, today):
+                by_date.setdefault(use["datum"], []).append(use)
+        for datum, day in by_date.items():
+            einsatz = day[0]
+            selected = {use.get("material") for use in day if use.get("material")}
+            if any(not use.get("material") for use in day):
+                selected.update(name for name, ready in done.items() if ready and name not in scheduled)
+            selected.difference_update(unused)
             out.append({
                 "einheit": unit["path"], "klasse": unit.get("klasse"), "fach": unit.get("fach"),
                 "titel": data.get("titel", ""), "thema": data.get("thema", ""),
-                "datum": einsatz["datum"], "lerngruppe": einsatz.get("lerngruppe", ""),
+                "datum": datum, "lerngruppe": einsatz.get("lerngruppe", ""),
                 "material": einsatz.get("material") or None, "notiz": einsatz.get("notiz", ""),
                 "fertig": bool(data.get("fertig", False)),
                 "online": data.get("online") if isinstance(data.get("online"), dict) else {},
-                "materials": materials,
+                "materials": [item for item in materials if item["name"] in selected],
+                "klausur_datum": next((d for d in klausur_termine if d > datum), None),
             })
     out.sort(key=lambda c: (c["datum"], c["einheit"]))
     return out
@@ -295,6 +345,8 @@ def find_angebote(root, ids):
         if isinstance(data.get("id"), str) and data["id"] in wanted:
             aufgaben = data.get("aufgaben") or []
             quelle = aufgaben[0].get("quelle") if aufgaben and isinstance(aufgaben[0], dict) else None
+            if quelle and is_material_draft(quelle):
+                continue
             found[data["id"]] = {
                 "id": data["id"], "titel": str(data.get("titel") or data["id"]),
                 "quelle": str(path.parent / quelle) if quelle else None,
@@ -333,7 +385,7 @@ def pdf_ohne_autor(src, dst) -> None:
             dokument.set_metadata(meta)
             if _XMP_CREATOR.search(xmp):
                 dokument.del_xml_metadata()
-            dokument.save(dst, garbage=3, deflate=True)
+            dokument.save(dst, garbage=3, deflate=True, no_new_id=True)
     except Exception:  # noqa: BLE001 - Kopie ist besser als ein Abbruch
         shutil.copy2(src, dst)
 
@@ -358,16 +410,73 @@ def stage_materials(root, target, manifest, apps=None):
             dst.parent.mkdir(parents=True, exist_ok=True)
             pdf_ohne_autor(src, dst)
             m["pdf"] = dst.relative_to(target).as_posix()
+            m["sha256"] = file_hash(dst)
             copied.append(m["pdf"])
+            # Vorschaubild der ersten Seite (nicht für Lösungen): erkennt man auf der Einstiegsseite wieder.
+            if m.get("kind") != "loesung":
+                bild = dst.with_suffix(".jpg")
+                if vorschaubild(dst, bild):
+                    m["thumb"] = bild.relative_to(target).as_posix()
+                    copied.append(m["thumb"])
     # Lernapps: eigenständige HTML-Dateien, eine Kopie je benutzter App im Klassenordner (apps/<datei>).
     for name, src in sorted((apps or {}).items()):
         dst = target / "apps" / name
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         copied.append(dst.relative_to(target).as_posix())
+    app_hashes = {name: file_hash(target / "apps" / name) for name in (apps or {})}
+    for stunde in manifest["stunden"]:
+        for uebung in stunde.get("uebungen", []):
+            checksum = app_hashes.get(uebung.get("app"))
+            if checksum:
+                uebung["sha256"] = checksum
     (target / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return copied
+
+
+def file_hash(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def manifest_changes(previous, current):
+    """Vergleicht Arbeitsblätter, Lösungen, Übungen und Förderangebote je Einsatz."""
+    def entries(manifest):
+        indexed = {}
+        for stunde in manifest.get("stunden", []):
+            slot = (stunde.get("datum"), stunde.get("lerngruppe"), stunde.get("einheit"))
+            for kind, items, identity in (
+                ("Material", stunde.get("material", []), "name"),
+                ("Übung", stunde.get("uebungen", []), "set"),
+                ("Förderangebot", stunde.get("foerder", []), "id"),
+            ):
+                for item in items:
+                    if kind == "Material" and not item.get("pdf"):
+                        continue
+                    item_kind = "Lösung" if item.get("kind") == "loesung" else kind
+                    key = (*slot, item_kind, item.get(identity), item.get("zu"))
+                    details = {field: item.get(field) for field in
+                               ("titel", "pdf", "rolle", "lizenz", "url", "pflicht", "gruppe", "diagnose")}
+                    details.update(due=stunde.get("due"), stunde=stunde.get("titel"))
+                    label = {"datum": slot[0], "lerngruppe": slot[1], "stunde": stunde.get("titel"),
+                             "art": item_kind, "titel": item.get("titel") or item.get(identity)}
+                    indexed[key] = (details, item.get("sha256"), label)
+        return indexed
+
+    before, after = entries(previous), entries(current)
+    changes = {key: [] for key in ("neu", "ersetzt", "entfaellt", "dateistand_unbekannt")}
+    for key, (details, checksum, label) in after.items():
+        if key not in before:
+            changes["neu"].append(label)
+            continue
+        old_details, old_checksum, _ = before[key]
+        if details != old_details or (checksum and old_checksum and checksum != old_checksum):
+            changes["ersetzt"].append(label)
+        elif checksum and not old_checksum:
+            changes["dateistand_unbekannt"].append(label)
+    changes["entfaellt"] = [label for key, (_, _, label) in before.items() if key not in after]
+    return changes
 
 
 def make_package(target, ohne_uebungen=False):
@@ -476,6 +585,13 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
             g = u.get("gruppe") or u["titel"]
             first[g] = min(first.get(g, natural(u["titel"])), natural(u["titel"]))
         uebungen.sort(key=lambda u: (first[u.get("gruppe") or u["titel"]], u.get("gruppe") or "", natural(u["titel"])))
+        due = ends.get(datum, f"{datum}T23:59:00")
+        # Klausurvorbereitung: Mit Selbstdiagnosebogen gilt die Frist bis zum Vortag der Klausur —
+        # so bleibt die Stunde auf der Schülerseite „Heute dran“, und das Dashboard zählt das Üben
+        # bis zur Klausur als „vor due“.
+        if c.get("klausur_datum") and any(m.get("diagnose") for m in material):
+            vortag = (date.fromisoformat(c["klausur_datum"]) - timedelta(days=1)).isoformat()
+            due = max(due, f"{vortag}T23:59:00")
         foerder_ids = online.get("foerder") or []
         foerder = []
         for fid in foerder_ids:
@@ -485,8 +601,9 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
                 continue
             foerder.append({"id": fid, "titel": angebot["titel"], "pdf": angebot.get("pdf")})
         stunden.append({
+            "id": "std2-" + hashlib.sha256(json.dumps([datum, c["einheit"]], ensure_ascii=False).encode()).hexdigest()[:24],
             "datum": datum, "lerngruppe": c["lerngruppe"], "titel": c["titel"], "thema": c["thema"],
-            "einheit": c["einheit"], "due": ends.get(datum, f"{datum}T23:59:00"),
+            "einheit": c["einheit"], "due": due,
             "material": material, "uebungen": uebungen, "foerder": foerder,
         })
     # Einstiegsseite und Dashboard zeigen reinen Text: keine $Formeln$, **Auszeichnung** oder [Text]{.klasse}.

@@ -82,6 +82,13 @@ Das Plugin zeigt in der Planungsansicht je vergangener Stunde den Publish-Status
 **Vorschau vor dem Veröffentlichen** (Liste der betroffenen Stunden/Materialien). Nichts wird ohne
 diese Vorschau hochgeladen.
 
+Als Klausur erkannte Dateien (also auch „Probeklausur“) bleiben gesperrt, selbst mit `online: true`.
+Für Probeklausuren als Vorbereitungsmaterial gibt es eine ausdrückliche Freigabe: `online: true`
+**und** `online_klausur: true` im QMD-Frontmatter (`publication.online_klausur_freigabe`). Die
+zugehörige Musterlösung braucht dieselben beiden Schalter, sonst bleibt sie privat. Echte Klausuren
+und Klassenarbeiten werden dadurch nicht freigegeben; die Vorschau listet weiter gesperrte Dateien
+unter `klausur_gesperrt`.
+
 ### 3.2 Bereinigte Versionen bei problematischen Lizenzen
 
 - Pro Material wird die Lizenz im QMD-Frontmatter erfasst (`lizenz: eigen|cc0|ofl|…`,
@@ -100,6 +107,18 @@ diese Vorschau hochgeladen.
   (CC BY 4.0 mit Namensnennung — `build.py` bettet die Nennung ein, bleibt also online zulässig).
 
 ### 3.3 Zeitstrahl und Publish-Format
+
+Im Tab **Online** eine Klasse auswählen und **Veröffentlichung prüfen** anklicken.
+Die Vorschau vergleicht das vorbereitete Paket mit dem Manifest am Ziel. Sie zeigt,
+welche Materialien, Lösungen, Übungen und Förderangebote hinzukommen, ersetzt werden oder entfallen.
+Bei älteren Veröffentlichungen ohne Prüfsumme ist der Dateistand separat gekennzeichnet.
+**Klasse jetzt veröffentlichen** prüft die Freigaben nochmals und überträgt das
+geprüfte Paket. Eine Änderung am Paket, an den freigegebenen Inhalten oder am
+veröffentlichten Stand erfordert eine neue Vorschau. HTTPS verwendet dafür
+`PUT /api/publish` und benötigt den passenden Stand des Online-Servers.
+Bei rsync zeigt `OM_PUBLISH_TARGET` auf das Webroot oder den Ordner der gewählten
+Klasse. Das Ziel ist lokal oder über SSH erreichbar und benötigt `flock` und
+`sha256sum`. Beide Übertragungswege sperren das Webroot-Verzeichnis am Ziel.
 
 Publish erzeugt unter `build/online/<klasse>/` (analog lernstand-`export.py`: Lock, Revisions-Hashes
 gegen zwischenzeitliche Änderungen):
@@ -218,7 +237,8 @@ Endpunkte:
 |---|---|
 | `POST /api/events` | Events entgegennehmen (Batch ≤ 200, Code via Header) |
 | `GET /api/manifest/<klasse>` | Publish-Manifest (Zeitstrahl, Materialien, Sets, due, pflicht) |
-| `POST /api/publish` | Publish vom Materialwerkstatt-Plugin (Auth: Publish-Key) |
+| `PUT /api/publish` | Bestätigtes Paket der Materialwerkstatt mit erwartetem Manifest-Hash veröffentlichen (Auth: Publish-Key) |
+| `POST /api/publish` | Bestehender ZIP-Upload für CLI und Automatisierung (Auth: Publish-Key) |
 | `POST /api/admin/codes` · `GET /api/admin/codes` | Codes erzeugen (einmalige Klartext-Ausgabe) / Liste (nur Hashes+Status) |
 | `/lti/login`, `/lti/launch`, `/.well-known/jwks.json` | LTI 1.3 (Port miniworlds-lti) |
 | `POST /xapi/statements` | **xAPI-lite** für interaktive H5P-Inhalte (Auth: Code), Statements werden gespeichert, Actor-Hash → code_id |

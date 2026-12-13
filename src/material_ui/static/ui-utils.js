@@ -146,7 +146,7 @@ export function worksheetNotesFor(entries, sourcePath) {
 // AB-Notizen paaren sich per Namenssuffix (`ab_x-notizen.md` neben `ab_x.qmd`)
 // genauso wie Loesungen (`ab_x-loesung.qmd`).
 export function pairMaterialEntries(entries) {
-  const stem = path => path.replace(/\.qmd$/i, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[-_](?:loesung|losung)(?:en)?$/i, "");
+  const stem = path => path.replace(/\.qmd$/i, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[-_](?:loesung|losung)(?:en)?(?=-draft$|$)/i, "");
   const noteStem = path => path.replace(/\.md$/i, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[-_](?:notizen|notiz)$/i, "");
   const NOTE_SUFFIX = /[-_](?:notizen|notiz)$/i;
   const primaries = new Map(entries.filter(entry => !entry.directory && /\.qmd$/i.test(entry.path) && materialIcon(entry) !== "solution").map(entry => [stem(entry.path), entry]));

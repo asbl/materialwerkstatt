@@ -1,6 +1,23 @@
 import pytest
 
-from course_sync.moodle_workflows import _normalize_verification_text
+from course_sync.moodle_workflows import _normalize_verification_text, _same_h5p_content
+
+
+def test_player_comparison_allows_moodle_filtering_but_keeps_code_changes():
+    local = {
+        "advancedOptions": {"skulptCdnUrl": "", "showConsole": True},
+        "editorSettings": {"options": {"sourceFiles": [], "enableSoundUploads": False}, "startingCode": 'print("Hallo")'},
+        "contents": [{"options": {"defaultImages": [], "showEditor": False}, "code": 'print("Beispiel")'}],
+        "pyodideOptions": {"packages": [], "pyodideCdnUrl": ""},
+    }
+    remote = {
+        "advancedOptions": {"showConsole": True},
+        "editorSettings": {"options": {"enableSoundUploads": False}, "startingCode": "print(&quot;Hallo&quot;)"},
+        "contents": [{"options": {"showEditor": False}, "code": "print(&quot;Beispiel&quot;)"}],
+    }
+    assert _same_h5p_content(local, remote)
+    remote["editorSettings"]["startingCode"] = "print(&quot;Anderer Startcode&quot;)"
+    assert not _same_h5p_content(local, remote)
 
 
 @pytest.mark.parametrize("signal, rendered", [

@@ -113,7 +113,17 @@ Der Rahmen der Oberfläche folgt wenigen Regeln, die für neue Ansichten und Plu
   Der Kopf des Index nennt die aktive Ansicht, Trennlinien gliedern die Rail in Gruppen.
   Ist der Index eingeklappt, bleibt die Rail als Symbolleiste stehen (48 px, ohne Beschriftung);
   ein Klick auf eine Ansicht klappt den Index auf, der Pfeil unten am Ende der Rail ebenso.
-  `Strg+B` schaltet den Index ein und aus.
+  `Strg+B` schaltet den Index ein und aus. Die Reihenfolge der Tabs und ausgeblendete Tabs sind
+  wählbar und liegen persistiert in `material-ui:rail-layout` (`views.js`): Unten in der Rail
+  erscheinen ausgeblendete Tabs als Symbole in halber Größe, zwei nebeneinander, und darunter der
+  aufklappbare „Mehr“-Bereich mit den Knöpfen zum Hoch-/Runterschieben und Ein-/Ausblenden
+  (die aktive Ansicht bleibt eingeblendet). Menüartige Plugin-Ansichten (z. B. „Drucker“; alle
+  Plugin-Ansichten außer Voll-Ansichten mit `replacesWorkspace`) werden weder als aktive Ansicht
+  persistiert noch beim Start wiederhergestellt – sie erscheinen nur, solange man ihren Tab in
+  der Sitzung klickt, nicht nach Neuladen oder in anderen Browser-Tabs. Auf breiten Fenstern
+  (ab 1200 px) schliesst ein Klick außerhalb des Index eine solche Menüansicht (zurück fällt die
+  zuletzt genutzte Kernansicht) und klappt den Index ein; auf schmalen Fenstern schliesst der
+  Klick daneben die Schublade und schliesst die Menüansicht ebenso.
 - **Eine Leiste in der Einheitenansicht.** Filter, Hinzufügen und „Mehr“ sind Chips mit Popover
   (`.unit-toolbar`). Die Einheitenkarte zeigt Titel, Status und Termine kompakt, freie Stunden nach
   der letzten Einheit klappen bis auf die nächsten fünf hinter „N weitere offene Stunden anzeigen“.

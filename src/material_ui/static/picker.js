@@ -184,7 +184,7 @@ export function createPickerController({ search, searchProviders = null, fulltex
     for (const hit of hits) {
       const previous = candidates.get(hit.path);
       const entry = { ...previous?.entry, ...hit };
-      candidates.set(hit.path, { entry, score: Math.max(0, scoreDocument(entry, terms)) + Math.min(9, hit.score || 0) + 1 });
+      candidates.set(hit.path, { entry, score: scoreDocument(entry, terms, true) + Math.min(9, hit.score || 0) + 1 });
     }
     state.filteredQmds = [...candidates.values()]
       .filter(({ entry, score }) => score > -1 && filterMatches(entry) && (!chip || chip.match(entry)))
@@ -304,17 +304,23 @@ export function createPickerController({ search, searchProviders = null, fulltex
     }
   }
 
-  function scoreDocument(entry, parts) {
+  function scoreDocument(entry, parts, fulltextHit = false) {
     if (!parts.length) return entry.area === "unterricht" ? 5 : 1;
     const haystack = normalizeSearch([entry.title, entry.path, entry.kind, entry.grade, entry.subject, (entry.tags || []).join(" ")].join(" "));
-    if (!parts.every((part) => haystack.includes(part))) return -1;
-    let score = 10;
-    for (const part of parts) {
-      if (normalizeSearch(entry.title || "").includes(part)) score += 80;
-      if (normalizeSearch(entry.name || "").includes(part)) score += 40;
-      if (normalizeSearch(entry.path || "").includes(part)) score += 2;
+    if (!fulltextHit && !parts.every((part) => haystack.includes(part))) return -1;
+    const title = normalizeSearch(entry.title || "");
+    const tags = normalizeSearch((entry.tags || []).join(" "));
+    const titleWords = title.split(/[^\p{L}\p{N}]+/u);
+    const tagWords = new Set(tags.split(/[^\p{L}\p{N}]+/u));
+    let score = 0;
+    for (const part of new Set(parts)) {
+      if (title.includes(part)) score += titleWords.includes(part) ? 28 : 20;
+      if (tags.includes(part)) score += tagWords.has(part) ? 12 : 8;
     }
-    if (parts.every(part => normalizeSearch((entry.tags || []).join(" ")).includes(part))) score += 30;
+    if (` ${titleWords.join(" ")} `.includes(` ${parts.join(" ")} `)) score += 40;
+    // Keep metadata relevance ahead of path, document type, and full-text frequency.
+    score *= 20;
+    if (parts.every(part => normalizeSearch(entry.path || "").includes(part))) score += 4;
     if (entry.area === "unterricht") score += 3;
     if (entry.kind === "Arbeitsblatt") score += 2;
     return score;

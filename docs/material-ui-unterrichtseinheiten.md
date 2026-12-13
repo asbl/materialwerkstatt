@@ -189,6 +189,26 @@ Die Zuordnung erfolgt anhand des gleichen relativen Dateistamms mit dem Suffix
 Lange Titel werden gekürzt; der vollständige Titel, Typ und Dateipfad erscheinen
 im Tooltip. Alle Dokumente bleiben über Links per Tastatur und in neuen Tabs erreichbar.
 
+### Für ein späteres Schuljahr überarbeiten
+
+Die im Unterricht eingesetzte Datei behält ihren Namen. Für eine Überarbeitung
+das Blatt und gegebenenfalls seine Lösung **kopieren**, nicht umbenennen:
+
+| Eingesetzte Fassung | Entwurf für später |
+| --- | --- |
+| `ab_teilung.qmd` | `ab_teilung-draft.qmd` |
+| `ab_teilung-loesungen.qmd` | `ab_teilung-loesungen-draft.qmd` |
+
+Die Materialliste kennzeichnet `-draft` als **Entwurf**. Diese Dateien zählen
+nicht zum Fertig-Status der Einheit und werden auch mit `online: true` nicht
+veröffentlicht. Der Sammelbuild überspringt sie. Ein Einzelbuild mit
+`inv build --source <pfad-zum-entwurf.qmd>` erzeugt ein eigenes `-draft.pdf`,
+auch wenn in der Kopie noch `output-file` auf die Schülerfassung verweist.
+
+Ein Schuljahreswechsel gibt nichts automatisch frei. Vor der Übernahme die
+bisherige Fassung sichern, Blatt und Lösung zusammen prüfen und die normalen
+Freigaben kontrollieren. Ohne `-draft` gelten die bisherigen Regeln.
+
 Über **Zu Einheit hinzufügen** in der Materialsuche lässt sich ein vorhandenes
 Arbeitsblatt in einer weiteren Einheit verwenden. Die Einheit speichert unter
 `verlinkte_materialien` einen Pfad relativ zu ihrem Ordner. Das Arbeitsblatt
@@ -357,6 +377,13 @@ laden** übernimmt die aktuelle Dateirevision; die eingegebenen Termine können 
 erneut gespeichert werden. Der vollständige Metadateneditor ist weiterhin über
 **Bearbeiten** erreichbar.
 
+
+## Material nicht verwendet
+
+Der Einsatz-Knopf am Material bietet **Nicht verwendet** an, ohne Datum. Der Vermerk
+steht als Liste `nicht_verwendet` in der Einheit; geplante Termine dieses Materials
+bleiben als Termine der Einheit erhalten, nur der Materialbezug entfällt. Ist ein Einsatz als verwendet eingetragen, entfällt die Wahl.
+Ein später gespeicherter Einsatz oder **Vermerk entfernen** hebt den Vermerk auf.
 
 ## Aktive Unterrichtseinheit erkennen
 

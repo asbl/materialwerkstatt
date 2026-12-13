@@ -38,9 +38,10 @@ der Zeitstrahl hängt den Schülercode als `#code=` an, die App meldet jeden Ver
 - `uebungen` (eingebaut, ohne Oberfläche): Katalog der Lernapps, Prüfung der Angaben, Adressen.
   Der Katalog liest die Manifeste aus dem Apps-Submodul des Containers
   (`apps/grundschule/apps/` und `apps/sek/apps/`) und die gebauten HTML-Dateien aus `dist/`.
-  Die Materialwerkstatt sucht den Container unter `../mathe-apps-container` und
-  `../mathe-apps-refactored/mathe-apps-container`. Für andere Pfade `MATERIAL_LERNAPPS_DIR`
-  auf den Container-Stammordner setzen.
+  Die Materialwerkstatt lädt Mathe und Informatik gemeinsam. Sie sucht Mathe unter
+  `../mathe-apps-container` oder `../mathe-apps-refactored/mathe-apps-container` und Informatik unter
+  `../informatik-apps` oder `../informatik/informatik-apps`. Abweichende Stammordner lassen sich über
+  `MATERIAL_LERNAPPS_DIR` und `MATERIAL_INFORMATIK_LERNAPPS_DIR` einstellen.
 - `online`: nimmt Übungen, Lösungen und PDFs ins Manifest auf.
 
 Die Apps einmal vor der ersten Veröffentlichung und nach Änderungen im Container bauen:
@@ -66,6 +67,10 @@ python3 tools/sammlung.py bauen
 - Klausuren gehen nie online: Dateien, die die Materialwerkstatt als Klausur erkennt oder die nach
   Klausur/Klassenarbeit heißen, sind gesperrt, auch mit `online: true`. Material aus einem
   Klausurordner (Selbstdiagnose, Stationen) braucht `kind: Arbeitsblatt` und `online: true`.
+- Ausnahme für Probeklausuren als Vorbereitungsmaterial: zusätzlich `online_klausur: true` im
+  Frontmatter (und `online: true`, freie Lizenz, vorhandenes PDF). Damit gehen auch die
+  Musterlösungen mit, wenn sie dieselben beiden Schalter tragen. Die Sperre für echte Klausuren
+  bleibt davon unberührt.
 - `vorab: true` an einem Einsatz in `einheit.yaml` veröffentlicht schon vor dem Datum.
 
 ## Server
@@ -146,5 +151,9 @@ der den erkannten Fehler benennt); die Eule sagt ihn statt „Schau noch einmal 
   „Kann ich“. Gespeichert wie die Häkchen: Klassencode im Gerät (`om-diagnose:v1`), Schülercode
   im UserStorage (key `diagnose`).
 - QR-Code auf dem Bogen: `/?diagnose=1` öffnet nach der Code-Eingabe direkt die Eingabe.
+- Klausurvorbereitung: Liegt der Bogen in einer Einheit mit Klausur-Einsatz (Klassenarbeit mit Datum
+  in `einheit.yaml`), gilt die Frist (`due`) der Stunde bis zum Vortag der Klausur. Auf der
+  Einstiegsseite ist „Heute dran“ dann diese Stunde (fällige Stunden mit Bogen gehen vor); solange
+  nichts eingetragen ist, führt der große Knopf zuerst zu „Selbstdiagnose eintragen“.
 - Die Stufen der Übungen erscheinen auf der Einstiegsseite als Figuren in derselben Farbe wie auf
   den Workout-Blättern (grün Grundwissen, orange weiter, rot knifflig).

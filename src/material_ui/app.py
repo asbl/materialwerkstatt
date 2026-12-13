@@ -15,6 +15,7 @@ from material_ui.runtime import RuntimeState, current_runtime
 from material_ui.services import ApplicationServices
 from material_ui.http import configure_http
 from material_ui.document_routes import register_document_routes
+from material_ui.print_routes import register_print_routes
 from material_ui.server_routes import register_server_routes
 from material_ui.job_routes import register_job_routes
 from material_ui.qmd_import_routes import register_qmd_import_routes
@@ -117,6 +118,7 @@ def create_app(runtime: RuntimeState | None = None, config: AppConfig | None = N
     register_folder_routes(app, runtime)
     register_tag_routes(app, runtime)
     register_document_routes(app, runtime, MAX_UPLOAD_BYTES)
+    register_print_routes(app, runtime)
     register_unit_routes(app, runtime)
     register_deck_routes(app, runtime)
     register_worksheet_routes(app, runtime)

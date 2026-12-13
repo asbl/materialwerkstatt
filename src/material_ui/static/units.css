@@ -99,7 +99,7 @@
 .unit-lernstand fieldset { margin-block: .5rem; }
 .unit-lernstand fieldset label { display: block; margin-block: .25rem; }
 .unit-lernstand button { margin: .25rem; }
-.unit-lernstand-dialog, #linkWorksheetDialog { width: min(1100px, 90vw); max-height: 85vh; box-sizing: border-box; overflow: auto; padding: 1.5rem; border: 1px solid var(--border, #cbd5db); border-radius: .5rem; background: var(--surface, #fff); color: var(--text, #172d36); }
+.unit-lernstand-dialog, #linkWorksheetDialog { width: min(1100px, 90vw); max-height: 85vh; box-sizing: border-box; overflow: auto; padding: 1.5rem; border: 1px solid var(--border, #cbd5db); border-radius: .5rem; background: var(--panel, #fff); color: var(--text, #172d36); }
 .unit-lernstand-dialog::backdrop, #linkWorksheetDialog::backdrop { background: #172d3680; }
 .unit-lernstand input[type=checkbox] { display: inline-block; width: auto; margin-right: .5rem; }
 .unit-lernstand-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: 1rem; }
@@ -158,6 +158,9 @@
 .unit-marker-dialog label, #linkWorksheetDialog label { display: grid; gap: .3rem; margin: .7rem 0; }
 .unit-marker-dialog input, .unit-marker-dialog select, #linkWorksheetDialog :is(input, select) { min-width: 0; width: 100%; box-sizing: border-box; }
 .unit-marker-dialog input[type=color] { width: 4rem; height: 2.2rem; }
+.unit-marker-dialog h2 { margin-top: 0; }
+.unit-marker-dialog:has(.unit-material-use-actions) { width: min(28rem, calc(100vw - 2rem)); }
+.unit-material-use-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 .unit-marker-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
 .unit-reuse-field { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: .65rem 0; }
@@ -359,7 +362,7 @@
 }
 .units-view .unit-material-notes .icon { width: 14px; height: 14px; }
 .units-view .unit-material-row { flex-wrap: wrap; column-gap: 4px; }
-.units-view .unit-material-row > .unit-material-link:not(.unit-solution-link):not(.unit-note-link) { flex-basis: 110px; }
+.units-view .unit-material-row > .unit-material-link { flex-basis: 110px; }
 
 /* Nur das Plus als Symbol: ein beschrifteter Knopf verbreiterte die
    Aktionsspalte jeder Dateizeile und schob die Namen aus der Leiste. */
@@ -417,6 +420,10 @@
 .units-view .unit-card:hover .unit-tags:not([aria-label]) .unit-inline-edit,
 .units-view .unit-card:focus-within .unit-tags:not([aria-label]) .unit-inline-edit { opacity: .45; }
 .units-view .unit-card > .unit-materials { margin-top: 10px; }
+.units-view .unit-online-practice { border-top: 1px solid var(--border); padding-top: 6px; }
+.units-view .unit-online-practice > summary { padding: 4px 6px; font-size: .85rem; font-weight: 600; }
+.units-view .unit-online-practice > summary span { color: var(--muted); font-weight: 400; }
+.units-view .unit-online-practice .unit-material-row > .unit-material-link { flex-basis: 145px; }
 @media (hover: hover) and (pointer: fine) {
   .units-view .unit-material-row > .unit-material-delete { opacity: 0; transition: opacity .12s; }
   .units-view .unit-material-row:hover > .unit-material-delete,

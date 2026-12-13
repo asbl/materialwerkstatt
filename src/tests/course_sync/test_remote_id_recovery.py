@@ -40,6 +40,7 @@ def test_exact_titles_distinguish_lesson_and_test_with_same_subject():
 
 @pytest.mark.parametrize("confirm_heading", [False, True])
 @pytest.mark.parametrize("section_urls", [[], ["https://school.example.org/course/section.php?id=8"]])
+@pytest.mark.parametrize("changed_code", [False, True])
 @pytest.mark.parametrize("frame_text,use_integration,renamed", [
     ("Expected content " + "x" * 600, False, False),
     ("Expected content", False, False),
@@ -48,7 +49,9 @@ def test_exact_titles_distinguish_lesson_and_test_with_same_subject():
     ("Expected content", False, True),
     ("Good Expected content", False, True),
 ])
-def test_verification_only_persists_content_confirmed_ids(tmp_path, monkeypatch, section_urls, frame_text, use_integration, renamed, confirm_heading):
+def test_verification_separates_identity_from_content(
+    tmp_path, monkeypatch, section_urls, frame_text, use_integration, renamed, confirm_heading, changed_code,
+):
     import json
     import playwright.sync_api
     from zipfile import ZipFile
@@ -57,15 +60,19 @@ def test_verification_only_persists_content_confirmed_ids(tmp_path, monkeypatch,
     package = tmp_path / "good.h5p"
     with ZipFile(package, "w") as archive:
         archive.writestr("content/content.json", json.dumps(content))
-    frame = SimpleNamespace(locator=lambda selector: SimpleNamespace(
-        inner_text=lambda **kwargs: frame_text),
-        evaluate=lambda script: [json.dumps(content)] if use_integration else [])
+    received = {"editorSettings": {"startingCode": "print(2)"}} if changed_code else content
+    ready = iter([False])
+    frame = SimpleNamespace(evaluate=lambda script: (
+        next(ready, True) if "instances" in script
+        else {"payloads": [json.dumps(received)] if use_integration else [], "text": frame_text}
+    ))
     visited = []
+    waits = []
     page = SimpleNamespace(
         url="https://school.example.org/course/view.php?id=7",
         set_default_timeout=lambda value: None,
         goto=lambda url, **kwargs: visited.append(url),
-        wait_for_timeout=lambda value: None,
+        wait_for_timeout=waits.append,
         frames=[frame], main_frame=object(), evaluate=lambda script: section_urls,
         locator=lambda selector: SimpleNamespace(all_text_contents=lambda: ["Wrong content"] if confirm_heading else ["Another title"]),
     )
@@ -109,9 +116,13 @@ def test_verification_only_persists_content_confirmed_ids(tmp_path, monkeypatch,
     )
     workflow = MoodleWorkflows(app)
     results = workflow.verify_moodle_course(tmp_path, target="school", headless=True, missing_ids_only=True)
-    good_confirmed = not renamed or use_integration or frame_text.startswith("Good ")
-    assert [result["ok"] for result in results] == [good_confirmed, False]
-    assert results[0]["contentEqual"] == use_integration
+    equal = use_integration and not changed_code
+    matched = "Expected content" in frame_text
+    good_confirmed = equal or (matched and (not renamed or frame_text.startswith("Good ")))
+    assert [result["ok"] for result in results] == [equal, False]
+    assert results[0]["contentEqual"] == equal
+    expected_verification = "verified" if equal else "mismatch" if use_integration else "text_only"
+    assert results[0]["verification"] == expected_verification
     expected_ids = {"existing": 99}
     if good_confirmed:
         expected_ids["good"] = 1
@@ -121,3 +132,4 @@ def test_verification_only_persists_content_confirmed_ids(tmp_path, monkeypatch,
     assert not list(tmp_path.glob(".moodle-sync-state*"))
 
     assert not any("view.php?id=99" in url for url in visited)
+    assert waits == [100]

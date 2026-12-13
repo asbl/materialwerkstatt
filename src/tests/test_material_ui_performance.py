@@ -172,6 +172,29 @@ def test_catalog_excludes_personal_directory_and_aliases(tmp_path):
     assert tmp_path / 'alias' not in catalog.directories
 
 
+def test_catalog_scans_only_changed_directories_on_reconciliation(tmp_path, monkeypatch):
+    from material_ui.catalog import SourceCatalog
+
+    first, second = tmp_path / 'erste', tmp_path / 'zweite'
+    for folder in (first, second):
+        folder.mkdir()
+        (folder / 'ab.qmd').write_text('Material', encoding='utf-8')
+    catalog = SourceCatalog(AppConfig(tmp_path))
+    assert catalog.sources('.qmd') == [first / 'ab.qmd', second / 'ab.qmd']
+    scanned = []
+    scan = catalog._scan_directory
+
+    def record_scan(folder):
+        scanned.append(folder)
+        return scan(folder)
+
+    monkeypatch.setattr(catalog, '_scan_directory', record_scan)
+    (first / 'ab.qmd').rename(first / 'neu.qmd')
+    catalog.expires = 0
+    assert catalog.sources('.qmd') == [first / 'neu.qmd', second / 'ab.qmd']
+    assert scanned == [first]
+
+
 def test_discover_sources_excludes_individual_symlinked_md_alias(tmp_path):
     from material_ui.documents import DocumentService
     from material_ui.storage import DocumentRepository

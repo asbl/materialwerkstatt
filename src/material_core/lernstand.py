@@ -6,7 +6,7 @@ import os
 import re
 
 from ruamel.yaml import YAML
-from material_core.metadata import read_metadata, output_filename
+from material_core.metadata import is_material_draft, read_metadata, output_filename
 from material_core.kompetenzen import validate_references
 
 
@@ -25,6 +25,20 @@ def source_path(folder, value, root):
     _require(path.is_relative_to((root / 'unterricht').resolve()), 'Material muss innerhalb von unterricht liegen.')
     _require(path.suffix == '.qmd', 'Material muss eine QMD-Quelle sein.')
     return path
+
+
+def online_sources(item, folder, root, solutions=False):
+    """Nur freigegebene Quellen; zu einem Entwurf gehört auch keine öffentliche Lösung."""
+    if not item.get('online'):
+        return
+    roles = ['quelle']
+    if solutions and item.get('loesung_online') and item.get('loesung'):
+        roles.append('loesung')
+    for role in roles:
+        source = source_path(folder, item[role], root)
+        if is_material_draft(item[role]) or is_material_draft(source):
+            return
+        yield role, source
 
 
 def validate(data, folder, root):

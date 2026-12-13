@@ -72,7 +72,7 @@ Zwei eingebaute Plugins sind ab Werk **aus**, damit ihre Programme nur braucht, 
 | Plugin | Wofuer | Programme |
 | --- | --- | --- |
 | `office` | DOCX-Import in der Material-UI, `inv import-onlyoffice` | LibreOffice, Pandoc |
-| `ocr` | `inv wissen-ocr`, `wissen-komprimieren`, `wissen-update --ocr/--komprimieren` | Tesseract, Ghostscript |
+| `ocr` | `inv wissen-ocr`, `wissen-komprimieren`, `wissen-textebene`, `wissen-update --ocr/--komprimieren/--textebene` | Tesseract, Ghostscript |
 
 ```sh
 inv plugin-enable office            # nennt gleich die fehlenden Pakete; danach Server neu starten
@@ -507,7 +507,8 @@ invoke wissen-lies grundvorstellungen --von 4 --bis 5   # Seiten einer Quelle le
 invoke plugin-enable ocr             # einmalig, Voraussetzung fuer OCR und Verkleinern
 invoke wissen-ocr --match "Fehler"   # gescannte PDFs per OCR nachziehen (langsam, ca. 2 s/Seite)
 invoke wissen-komprimieren --trocken # PDFs verkleinern testen, ohne etwas zu ändern (danach ohne --trocken)
-invoke wissen-update --ocr --komprimieren   # Scan, OCR, dann Verkleinerung, dann Index (in dieser Reihenfolge)
+invoke wissen-textebene --trocken    # unsichtbare Textebene in Scans einbetten testen (danach ohne --trocken)
+invoke wissen-update --ocr --komprimieren --textebene   # Scan, OCR, Verkleinerung, Textebene, dann Index (in dieser Reihenfolge)
 invoke wissen-test                   # automatische Tests der Werkzeuge
 invoke wissen-check                  # Tags, Seitenangaben und Zitate der Karten prüfen
 invoke wissen-aufnehmen              # neue Karten ausdrücklich aufnehmen oder zurückstellen
@@ -577,3 +578,20 @@ Dieses Projekt steht unter der MIT-Lizenz, siehe [LICENSE](LICENSE). Das vendort
 Drittsoftware sind in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) aufgefuehrt. Zur
 Mitarbeit siehe [CONTRIBUTING.md](CONTRIBUTING.md), zu Sicherheitsmeldungen
 [SECURITY.md](SECURITY.md).
+
+
+### Textebene in Scans
+
+Die OCR schreibt ihren Text nur in den Zwischenspeicher `wissen/.cache/text/`. `wissen-textebene` legt ihn zusätzlich als
+unsichtbare, positionierte Schicht (Tesseract `textonly_pdf`) in die PDFs, damit Scans auch in jedem Betrachter durchsuchbar
+und kopierbar sind. Die Reihenfolge ist fest: **erst OCR, dann Verkleinern, dann Textebene** (Dokumente ohne abgeschlossene
+Komprimierungsentscheidung werden übersprungen). Nur Seiten ohne eigene Textebene bekommen eine Schicht, gedrehte Seiten
+(`/Rotate`) werden deckungsgleich belegt.
+
+Wie beim Verkleinern wird das Original nur ersetzt, wenn die Prüfung besteht (gleiche Seitenzahl, unverändertes Seitenbild,
+eingebetteter Text passt zum Zwischenspeicher, Datei wächst höchstens um die Hälfte); danach wandern Hash in Manifest,
+Dossiers, Karten und Textcache mit. Das Ergebnis steht im Manifest unter `textebene`. Der Zwischenspeicher bleibt die
+Textquelle der Wissensbasis.
+
+`inv material-suche` durchsucht neben den erschlossenen PDFs aus `wissen/_pdf-erschliessung.json` auch alle Quellen der
+Fach-Manifeste über diesen Zwischenspeicher, unabhängig davon, ob das PDF schon eine Textebene hat.

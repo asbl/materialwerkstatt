@@ -150,6 +150,10 @@ const { scheduleAutoUpdate, scheduleRender, clearScheduledRender, clearTimers } 
 
 const { loadTemplates, populateTemplateSelect, renderTemplatePreview } = createTemplateCatalog({ state: stateView(state, ["slideTemplates", "templates"]), api, escapeHtml });
 
+// Zuletzt genutzte Kernansicht (Ordner, Material, …): Menüartige Plugin-Ansichten
+// (z. B. „Drucker“) fallen beim Wegklicken darauf zurück, damit sie nicht stehen bleiben.
+let lastCoreView = "folder";
+
 const views = createViewRegistry({
   state: stateView(state, ["navigationView"]),
   rail: elements.viewRail,
@@ -161,9 +165,13 @@ const views = createViewRegistry({
     return true;
   },
   saveActiveView: (id, previousId) => {
+    if (!views.isMenuView(id)) lastCoreView = id;
     if (views.replacesWorkspace(id) || views.replacesWorkspace(previousId)) {
       updateWorkspaceUrl(state.qmdPath);
     }
+    // Menüartige Ansichten (z. B. „Drucker“) nicht persistieren: Sie sollen nach
+    // Neuladen / in anderen Tabs nicht von selbst erscheinen (siehe views.js).
+    if (views.isMenuView(id)) return;
     try {
       localStorage.setItem("material-ui:active-view", id);
     } catch {
@@ -213,7 +221,10 @@ const {
 } = createWorkspaceLayout({ elements: stateView(elements, [
     "chatInput", "closeNavigation", "expandIndex", "indexContent", "indexResizer",
     "showChat", "toggleFocusMode", "toggleIndex", "workspace"
-  ]), uiIcon, ensureChatProvidersLoaded: () => ensureChatProvidersLoaded() });
+  ]), uiIcon, ensureChatProvidersLoaded: () => ensureChatProvidersLoaded(),
+  // Schublade geschlossen (Klick daneben, Esc, Schliessen-Knopf, Dokument geoeffnet):
+  // eine menüartige Plugin-Ansicht fällt auf die Kernansicht zurück.
+  onNavigationClosed: () => { if (views.isMenuView(views.activeId())) void views.switchTo(lastCoreView, { skipGuard: true }); } });
 
 
 const templateUpdates = createTemplateUpdateController({
@@ -640,6 +651,24 @@ function bindEvents() {
     if (!event.target.closest(".index-rail-button") || event.target.closest("#expandIndex")) return;
     if (elements.workspace.classList.contains("index-collapsed")) setIndexCollapsedPersisted(false);
   });
+  // Menüartige Plugin-Ansichten (z. B. „Drucker“) lassen sich wegklicken: Ein Klick
+  // ausserhalb des Index schliesst die Menüansicht (zurück fällt die zuletzt genutzte
+  // Kernansicht) und klappt den Index ein. Auf schmalen Fenstern schliesst der Klick
+  // daneben die Schublade und schliesst die Menüansicht ebenso (onNavigationClosed).
+  const wideScreen = matchMedia("(min-width: 1200px)");
+  const dismissMenuView = () => {
+    if (!views.isMenuView(views.activeId())) return;
+    void views.switchTo(lastCoreView, { skipGuard: true });
+    if (wideScreen.matches && !elements.workspace.classList.contains("index-collapsed")) setIndexCollapsed(true);
+  };
+  document.addEventListener("click", (event) => {
+    if (!wideScreen.matches) return;
+    if (event.target.closest(".workspace-index, #workspaceNavigation, .modal, dialog")) return;
+    dismissMenuView();
+  });
+  // Klicks in iframes (PDF-Vorschau, Deck-Editor) erreichen das document nicht und
+  // loesen keinen click-Event aus; der Fokusverlust des Fensters schliesst ebenso.
+  window.addEventListener("blur", () => { if (wideScreen.matches) dismissMenuView(); });
   elements.toggleFocusMode.addEventListener("click", () => {
     setFocusModePersisted(!elements.workspace.classList.contains("focus-mode"));
   });
@@ -650,6 +679,7 @@ function bindEvents() {
     navigateFolderInput();
   });
   elements.reloadIndex.addEventListener("click", async () => {
+    const reloadWasFocused = document.activeElement === elements.reloadIndex;
     elements.reloadIndex.disabled = true;
     try {
       setStatus("Ansicht wird aktualisiert …", "rendering");
@@ -662,6 +692,9 @@ function bindEvents() {
       setStatus(`Ansicht konnte nicht aktualisiert werden: ${error.message}`, "error");
     } finally {
       elements.reloadIndex.disabled = false;
+      if (reloadWasFocused && document.activeElement === document.body && document.hasFocus()) {
+        elements.reloadIndex.focus({ preventScroll: true });
+      }
     }
   });
   elements.navigationFolder.addEventListener("keydown", (event) => {
@@ -1281,6 +1314,20 @@ function closeDeckModal() {
   closeModal(elements.deckModal);
 }
 
+// Materialabhängige Druckempfehlung (einseitig / lange / kurze Seite). Sie wird
+// als Hinweis angezeigt und an Plugin-Druckwege sowie das print-started-Ereignis
+// weitergereicht; der Browserdialog selbst lässt sich nicht voreinstellen.
+async function druckEmpfehlung(path, pdf) {
+  if (!path) return null;
+  const query = new URLSearchParams({ path });
+  if (pdf) query.set("pdf", pdf);
+  try {
+    return await api(`/api/print-empfehlung?${query}`, { timeout: 4000 });
+  } catch {
+    return null;
+  }
+}
+
 // Druckt das aktuelle PDF. Ein Plugin-Druckweg (print-handlers.js) darf den Druck übernehmen;
 // sonst öffnet ein unsichtbarer Frame den Druckdialog des Browsers.
 async function printCurrentPdf() {
@@ -1291,24 +1338,38 @@ async function printCurrentPdf() {
   }
   const url = new URL(source, window.location.href);
   url.hash = "";
+  const pdf = url.searchParams.get("path") || "";
+  const path = state.qmdPath || "";
+  const empfehlung = await druckEmpfehlung(path, pdf);
+  if (empfehlung) setStatus(`Druckempfehlung: ${empfehlung.label} – ${empfehlung.grund}.`, "ready");
+  const detail = { path, pdf, at: Date.now(), empfehlung };
   const handler = printHandlers.active();
   if (handler) {
     try {
+      let browserPrintUsed = false;
       const handled = await handler.print({
-        path: state.qmdPath || "", pdf: url.searchParams.get("path") || "", url: url.href,
-        browserPrint: () => browserPrintPdf(url),
+        path: detail.path, pdf: detail.pdf, url: url.href, empfehlung,
+        browserPrint: () => { browserPrintUsed = true; return browserPrintPdf(url, empfehlung); },
       });
-      if (handled !== false) return;
+      if (handled !== false) {
+        // Plugin-Druckweg ohne Browserdialog: Der Start wird trotzdem als
+        // material:print-started gemeldet (browserPrintPdf meldet ihn sonst selbst,
+        // damit feuert er bei browserPrint()-Nutzung nicht doppelt).
+        if (!browserPrintUsed) {
+          document.dispatchEvent(new CustomEvent("material:print-started", { detail }));
+        }
+        return;
+      }
     } catch (error) {
       setStatus(`Druckweg fehlgeschlagen: ${error.message}`, "error");
     }
   }
-  await browserPrintPdf(url);
+  await browserPrintPdf(url, empfehlung);
 }
 
 // Meldet den Start als `material:print-started`, damit Plugins (z. B. ein Druckverlauf)
 // mitlesen können, ohne dass der Kern sie kennt.
-async function browserPrintPdf(url) {
+async function browserPrintPdf(url, empfehlung = null) {
   let objectUrl = "";
   try {
     const response = await fetch(url.href, { credentials: "same-origin" });
@@ -1327,7 +1388,7 @@ async function browserPrintPdf(url) {
     frame.contentWindow.addEventListener("afterprint", cleanup, { once: true });
     setTimeout(cleanup, 10 * 60 * 1000);
     document.dispatchEvent(new CustomEvent("material:print-started", {
-      detail: { path: state.qmdPath || "", pdf: url.searchParams.get("path") || "", at: Date.now() },
+      detail: { path: state.qmdPath || "", pdf: url.searchParams.get("path") || "", at: Date.now(), empfehlung },
     }));
     frame.contentWindow.focus();
     frame.contentWindow.print();

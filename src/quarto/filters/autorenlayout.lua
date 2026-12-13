@@ -100,7 +100,15 @@ local function typography(options)
   end
 end
 
-function Div(element)
+-- `diagnose-makros: true` im Frontmatter überlässt die Gestaltung der Diagnose-Blöcke
+-- der Vorlage (diagnose_kompetenz, diagnose_uebung, diagnose_legende).
+local template_macros = false
+
+local function read_meta(meta)
+  template_macros = meta["diagnose-makros"] == true
+end
+
+local function layout_div(element)
   local classes = element.classes
   if classes:includes("aufgabenraster") then
     return assignment_grid(element)
@@ -117,6 +125,9 @@ function Div(element)
       error("Kompetenz: stufe muss 1, 2 oder 3 sein.")
     end
     if FORMAT == "typst" then
+      if template_macros then
+        return typst_wrapper("#diagnose_kompetenz(" .. level .. ")[", element.content, "]")
+      end
       return typst_wrapper(
         '#block(width: 100%, above: 3pt, below: 2pt, fill: rgb("#e6f1ea"), radius: 1mm, inset: (x: 1.2mm, y: 0.8mm))[\n'
           .. '#set par(leading: 0.65em)\n#grid(columns: (11mm, 1fr, auto), gutter: 1mm, align: horizon, '
@@ -135,6 +146,9 @@ function Div(element)
   end
   if classes:includes("uebungshinweis") then
     if FORMAT == "typst" then
+      if template_macros then
+        return typst_wrapper("#diagnose_uebung[", element.content, "]")
+      end
       -- Der Hinweis steht rechts auf der Grundlinie der Überschrift. Der Null-Höhen-Block
       -- mit `place` verkürzt den Satzfluss nicht; `sticky` hält ihn beim folgenden Inhalt.
       return typst_wrapper(
@@ -150,6 +164,9 @@ function Div(element)
   end
   if classes:includes("kompetenz-legende") then
     if FORMAT == "typst" then
+      if template_macros then
+        return pandoc.RawBlock("typst", "#diagnose_legende()")
+      end
       return pandoc.RawBlock("typst",
         '#block(width: 100%, fill: rgb("#faeeee"), radius: 1.5mm, inset: (x: 3mm, y: 2mm), below: 6pt)[\n'
           .. '#set par(leading: 0.65em)\n#let stern = ' .. STARS .. '\n'
@@ -161,7 +178,7 @@ function Div(element)
   end
 end
 
-function Pandoc(document)
+local function layout_document(document)
   if FORMAT == "latex" and document.meta.namenszeile == false then
     document.blocks:insert(1, pandoc.RawBlock("latex", "\\ifdefined\\loesungsdokument\\loesungsdokument\\fi"))
     return document
@@ -174,3 +191,5 @@ function Pandoc(document)
     end
   end
 end
+
+return {{Meta = read_meta}, {Div = layout_div}, {Pandoc = layout_document}}

@@ -19,6 +19,15 @@ if release_filters and pandoc.path.normalize(script_path) ~= release_filters .. 
   return { callbacks }
 end
 
+local zeichnungen_catalog = nil
+local function zeichnungen()
+  if not zeichnungen_catalog then
+    local directory = PANDOC_SCRIPT_FILE:match("^(.*[/\\])") or ""
+    zeichnungen_catalog = dofile(directory .. "zeichnungen.lua")
+  end
+  return zeichnungen_catalog
+end
+
 local function has_class(el, class)
   for _, value in ipairs(el.classes) do
     if value == class then
@@ -1932,7 +1941,7 @@ local function stringify(block)
 end
 
 local BLOCK_MARKER_PREFIXES = {
-  "[abstand", "[Abstand",
+  "[abstand", "[Abstand", "[Banner", "[Zeichnung", "[/Zeichnung]",
   "[Antwortkasten", "[Bewertungsfelder", "[Beweistabelle", "[/Beweistabelle]",
   "[Code-Hinweis]", "[/Code-Hinweis]", "[Deckblatt",
   "[Eingabetabelle", "[/Eingabetabelle]",
@@ -2326,9 +2335,10 @@ local function process_author_syntax(blocks)
 
       local vertical_spacing = marker:match("^%[[Aa]bstand%s+(.-)%]$")
       if vertical_spacing ~= nil or marker == "[abstand]" or marker == "[Abstand]" then
-        local amount, unit = (vertical_spacing or ""):match("^(%d+[.,]?%d*)%s*(%a+)$")
-        if amount == nil or (unit ~= "cm" and unit ~= "mm" and unit ~= "pt") then
-          error("Abstand: Bitte einen nicht negativen Abstand in cm, mm oder pt angeben, z. B. [abstand 1cm].")
+        local amount, unit = (vertical_spacing or ""):match("^(%-?%d+[.,]?%d*)%s*(%a+)$")
+        if amount == nil or (unit ~= "cm" and unit ~= "mm" and unit ~= "pt")
+          or tonumber((amount:gsub(",", "."))) == math.huge then
+          error("Abstand: Bitte einen Abstand in cm, mm oder pt angeben, z. B. [abstand 1cm] oder [abstand -1.5mm].")
         end
         local spacing = amount:gsub(",", ".") .. unit
         if TARGET == "latex" then
@@ -2473,6 +2483,28 @@ local function process_author_syntax(blocks)
         goto continue
       elseif marker == "[Notenspiegel]" then
         push(raw(macro_call("notenspiegel_table", "")))
+        goto continue
+      elseif marker:match("^%[Banner%s+.+%]$") then
+        local argument = marker:match("^%[Banner%s+(.-)%]$")
+        if TARGET == "typst" then
+          local name, option = argument:match("^([^|]+)%s*|%s*(.-)$")
+          if name then
+            option = option:gsub("^titelzeile%s*[:=]%s*", ""):gsub("^%s+", ""):gsub("%s+$", "")
+            push(raw('#banner("' .. (name:gsub("%s+$", ""))
+              .. '", titelzeile: ' .. option .. ')'))
+          else
+            push(raw('#banner("' .. (argument:gsub("%s+$", "")) .. '")'))
+          end
+        end
+        goto continue
+      elseif marker == "[/Zeichnung]" then
+        if TARGET == "typst" then push(raw("]")) end
+        goto continue
+      elseif marker:match("^%[Zeichnung%s+.+%]$") then
+        if TARGET == "typst" then
+          local argument = marker:match("^%[Zeichnung%s+(.-)%]$")
+          push(raw(zeichnungen().call(argument)))
+        end
         goto continue
       elseif marker == "[Seitenumbruch]" then
         close_task()
@@ -2740,7 +2772,15 @@ end
 
 local student_dialog_renderer
 local mini_diagnose_renderer
+local lernkarten_renderer
 local function process_div(el)
+  if has_class(el, "lernkarten") then
+    if not lernkarten_renderer then
+      local directory = PANDOC_SCRIPT_FILE:match("^(.*[/\\])") or ""
+      lernkarten_renderer = dofile(directory .. "lernkarten.lua")
+    end
+    return lernkarten_renderer(el, TARGET)
+  end
   if has_class(el, "mini-karte") or has_class(el, "mini-auswertung") then
     if not mini_diagnose_renderer then
       local directory = PANDOC_SCRIPT_FILE:match("^(.*[/\\])") or ""
@@ -3019,9 +3059,11 @@ local function process_div(el)
       local percents = {}
       local given_total = 0
       local unspecified = 0
-      for _, cell in ipairs(cells) do
+      for index, cell in ipairs(cells) do
         local percent = column_width_percent(attr(cell, "width", attr(cell, "breite", nil)))
-        table.insert(percents, percent)
+        -- Nicht table.insert: ein nil-Eintrag wuerde uebersprungen und die
+        -- Breite der naechsten Spalte rutschte nach vorn.
+        percents[index] = percent
         if percent == nil then
           unspecified = unspecified + 1
         else
@@ -3407,6 +3449,54 @@ function Inlines(inlines)
   if #inlines == 1 and inlines[1].t == "Str" and (inlines[1].text == "[Platz]" or inlines[1].text == "[platz]") then
     return { raw_inline(macro_call("platz", "")) }
   end
+  local typst_markers = {
+    ["[Lücke"] = function(value) return "#gap(" .. value .. ")" end,
+    ["[Freiraum"] = function(value) return "#h(" .. value .. ")" end,
+    ["[Linien"] = function(value) return "#ruled(" .. value .. ")" end,
+  }
+  for position = 1, #inlines do
+    local inline = inlines[position]
+    if inline.t == "Str" and inline.text:match("^%[Zeilenumbruch%]") then
+      local rest = inline.text:gsub("^%[Zeilenumbruch%]", "")
+      local out = pandoc.List()
+      for index = 1, position - 1 do out:insert(inlines[index]) end
+      if TARGET == "typst" then out:insert(raw_inline("#linebreak()")) end
+      if rest ~= "" then out:insert(pandoc.Str(rest)) end
+      for index = position + 1, #inlines do out:insert(inlines[index]) end
+      return Inlines(out)
+    end
+    if inline.t == "Str" and typst_markers[inline.text]
+      and inlines[position + 1] and inlines[position + 1].t == "Space"
+      and inlines[position + 2] and inlines[position + 2].t == "Str" then
+      local value, rest = inlines[position + 2].text:match("^(%d+[.,]?%d*%w*)%](.*)$")
+      if value then
+        local out = pandoc.List()
+        for index = 1, position - 1 do out:insert(inlines[index]) end
+        if TARGET == "typst" then
+          out:insert(raw_inline(typst_markers[inline.text](value)))
+        end
+        if rest ~= "" then out:insert(pandoc.Str(rest)) end
+        for index = position + 3, #inlines do out:insert(inlines[index]) end
+        return Inlines(out)
+      end
+    end
+  end
+  for position = 1, #inlines do
+    if inlines[position].t == "Str" and inlines[position].text == "[Smiley"
+      and inlines[position + 1] and inlines[position + 1].t == "Space"
+      and inlines[position + 2] and inlines[position + 2].t == "Str" then
+      local stufe = inlines[position + 2].text:match("^(%w+)%]$")
+      if stufe == "ueben" or stufe == "festigen" or stufe == "sicher" then
+        local out = pandoc.List()
+        for index = 1, position - 1 do out:insert(inlines[index]) end
+        if TARGET == "typst" then
+          out:insert(raw_inline('#diagnose_smiley("' .. stufe .. '")'))
+        end
+        for index = position + 3, #inlines do out:insert(inlines[index]) end
+        return Inlines(out)
+      end
+    end
+  end
   local result = pandoc.List()
   local index = 1
   while index <= #inlines do
@@ -3525,7 +3615,85 @@ function Str(el)
   end
 end
 
+local function trim(value)
+  return (value:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function meta_text(value)
+  if value == nil then
+    return nil
+  end
+  return trim(pandoc.utils.stringify(value))
+end
+
+-- Typst-Vorlagen werden ueber Metadaten gewaehlt, nicht ueber Rohbloecke im
+-- Inhalt: die Anweisungen stehen in diesem Filter und damit unter Versionskontrolle.
+local function typst_preamble(meta)
+  if TARGET ~= "typst" then
+    return nil
+  end
+  local lines = {}
+  local path = meta_text(meta["typst-vorlage"])
+  if path and path ~= "" then
+    table.insert(lines, '#import "' .. path .. '": *')
+  end
+  local kataloge = meta_text(meta["typst-zeichnungen"])
+  if kataloge then
+    for name in kataloge:gmatch("[^,%s]+") do
+      table.insert(lines, zeichnungen().definition(name))
+    end
+  end
+  -- Reihenfolge wie in den Vorlagen: erst die Seiten-Show-Regel, dann Inhalt.
+  -- Inhalt vor `#show: blatt` landet sonst allein auf einer eigenen Seite.
+  local blatt = meta_text(meta["typst-blatt"])
+  if blatt and blatt ~= "" then
+    table.insert(lines, '#show: blatt.with("' .. blatt .. '")')
+  end
+  local namenszeile = meta_text(meta["typst-namenszeile"])
+  if namenszeile ~= nil and namenszeile ~= "false" then
+    table.insert(lines, "#namenszeile")
+  end
+  local banner = meta["typst-banner"]
+  if banner ~= nil then
+    local name, titelzeile
+    if type(banner) == "table" and (banner["name"] ~= nil or banner["wert"] ~= nil) then
+      name = meta_text(banner["name"] or banner["wert"])
+      titelzeile = meta_text(banner["titelzeile"])
+    else
+      name = meta_text(banner)
+    end
+    if name and name ~= "" then
+      local argument = '"' .. name .. '"'
+      if titelzeile == "false" or titelzeile == "true" then
+        argument = argument .. ", titelzeile: " .. titelzeile
+      end
+      table.insert(lines, "#banner(" .. argument .. ")")
+    end
+  end
+  local heading = meta["typst-ueberschriften"]
+  if heading ~= nil and type(heading) == "table" then
+    local function setting(key, default)
+      return meta_text(heading[key]) or default
+    end
+    table.insert(lines,
+      "#show heading: it => block(above: " .. setting("oben", "14pt")
+      .. ", below: " .. setting("unten", "4pt") .. ", sticky: true)[\n"
+      .. "  #text(font: " .. setting("schrift", "heading-font")
+      .. ", size: " .. setting("groesse", "13pt") .. ', weight: "bold", fill: '
+      .. setting("farbe", "primary") .. ")[it.body]\n]"
+    )
+  end
+  if #lines == 0 then
+    return nil
+  end
+  return pandoc.RawBlock("typst", table.concat(lines, "\n"))
+end
+
 function Pandoc(doc)
+  local preamble = typst_preamble(doc.meta)
+  if preamble then
+    doc.blocks:insert(1, preamble)
+  end
   doc.blocks = process_author_syntax(doc.blocks)
   -- Ein einzelner Schuelerfelder-Block gehoert in den
   -- Seitenkopf. Die Makroausgabe bleibt fuer fremde Templates kompatibel:

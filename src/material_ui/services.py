@@ -40,7 +40,7 @@ class ApplicationServices:
 
     def _material_changed(self, change):
         if change.kind == 'invalidated':
-            self.units.invalidate_overview_cache()
+            self.units.invalidate_overview_cache(retain_snapshot=bool(change.paths))
             if not change.paths:
                 self.index_extras.invalidate()
             return

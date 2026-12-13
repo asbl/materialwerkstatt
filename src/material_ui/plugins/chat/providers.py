@@ -303,7 +303,7 @@ class CliChatProvider:
     def _mcp_server_env(self) -> dict[str, str]:
         # Der MCP-Server läuft als eigener Subprozess und importiert dieses Plugin als
         # Top-Level-Paket (PYTHONPATH enthält das Plugin-Suchverzeichnis); material_ui
-        # und material_suche kommen aus der installierten Umgebung bzw. src/.
+        # und material_core kommen aus der installierten Umgebung bzw. src/.
         plugins_dir = self._plugin_dir().parent
         src_dir = plugins_dir.parent.parent
         env = dict(os.environ)

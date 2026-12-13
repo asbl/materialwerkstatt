@@ -1,7 +1,10 @@
 import { assertCompatibility } from "../../../material_ui/static/protocol.js";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { CaptureUpdateAction, Excalidraw, restoreElements, serializeAsJSON } from "@excalidraw/excalidraw";
+import { CaptureUpdateAction, convertToExcalidrawElements, Excalidraw, restoreElements, serializeAsJSON } from "@excalidraw/excalidraw";
+
+import { recognizeElement } from "./shape-recognition";
+import { elementsInPolygon, polygonArea } from "./lasso";
 
 import { captureScene, sameSceneVersion, sameReferences, sameContent, validateScene } from "./scene-state";
 import { sortSlides, newSlide, isBackground, duplicateSlide } from "./slide-tools";
@@ -19,6 +22,37 @@ const MathTools = lazy(() => import("./MathTools"));
 
 const CANVAS_SLIDE_ID = "__canvas__";
 const ANNOTATIONS_PREF_KEY = "excalideck:annotations-separate";
+const SHAPE_RECOGNITION_KEY = "excalideck:shape-recognition";
+
+// Formerkennung: fertige Freihand-Striche (Stift, nicht Marker), die eine
+// Linie, einen Kreis, ein Dreieck oder ein Rechteck beschreiben, werden nach
+// dem Loslassen durch das passende saubere Element ersetzt. Der Originalstrich
+// wird als geloescht markiert; die Umwandlung landet als eigener History-Schritt
+// (CaptureUpdateAction.IMMEDIATELY), damit Rueckgaengig zuerst den Freihandstrich
+// wiederherstellt und erst danach den Strich entfernt. Rueckgabe null, wenn
+// nichts erkannt wurde.
+const applyShapeRecognition = (api, elements, knownIds) => {
+  const zoom = api.getAppState().zoom?.value || 1;
+  const added = [];
+  const next = elements.map((el) => {
+    if (el.type !== "freedraw" || el.isDeleted || knownIds.has(el.id)) return el;
+    const shape = recognizeElement(el, { minLength: 28 / zoom });
+    if (!shape) return el;
+    const [replacement] = convertToExcalidrawElements([{
+      ...shape,
+      strokeColor: el.strokeColor,
+      strokeWidth: el.strokeWidth,
+      strokeStyle: el.strokeStyle,
+      opacity: el.opacity,
+      roughness: 0,
+      backgroundColor: "transparent",
+      fillStyle: "solid",
+    }]);
+    added.push({ ...replacement, frameId: el.frameId ?? null, customData: el.customData, groupIds: el.groupIds, locked: el.locked });
+    return { ...el, isDeleted: true, version: el.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) };
+  });
+  return added.length ? [...next, ...added] : null;
+};
 
 // Aeltere Generator-Versionen schrieben Frames vor deren Kinder. Excalidraw
 // fuegt neue Anmerkungen vor dem Frame ein: sie lagen damit unter dem
@@ -168,6 +202,19 @@ export default function App() {
   const [continueLines, setContinueLines] = useState(true);
   const continueLinesRef = useRef(true);
   const [marker, setMarker] = useState(false);
+  const [shapeRecognition, setShapeRecognition] = useState(() => {
+    try { return localStorage.getItem(SHAPE_RECOGNITION_KEY) !== "off"; } catch { return true; }
+  });
+  const shapeRecognitionRef = useRef(shapeRecognition);
+  // Merkt sich beim Pointer-Down, welche freedraw-Elemente es schon gab, und
+  // ob mit Stift oder Marker gezeichnet wurde (nur Stift wird erkannt).
+  const strokeStartRef = useRef(null);
+  // Lasso-Auswahl: Modus des Auswahl-Werkzeugs, bei dem ein freies Umfahren
+  // alles darin selektiert. Excalidraw selbst bleibt auf "selection".
+  const [lassoMode, setLassoMode] = useState(false);
+  const lassoModeRef = useRef(false);
+  const lassoGestureRef = useRef(null);
+  const [lassoPath, setLassoPath] = useState(null);
   // Standard: Handballen-Erkennung an – nur der Stift zeichnet, der Finger
   // verschiebt die Folie. Per "Handballen"-Knopf explizit umschaltbar (z. B.
   // wenn kein Stift dabei ist, zeichnet der Finger wieder).
@@ -544,6 +591,19 @@ export default function App() {
   const choosePen = useCallback(() => activate("freedraw"), [activate]);
   const chooseMarker = useCallback(() => activate("freedraw", true), [activate]);
   const chooseTool = useCallback((type) => activate(type), [activate]);
+  const chooseLasso = useCallback(() => {
+    if (toolRef.current !== "selection") activate("selection");
+    lassoModeRef.current = true;
+    setLassoMode(true);
+  }, [activate]);
+  const toggleShapeRecognition = useCallback(() => {
+    setShapeRecognition((old) => {
+      const next = !old;
+      shapeRecognitionRef.current = next;
+      try { localStorage.setItem(SHAPE_RECOGNITION_KEY, next ? "on" : "off"); } catch { /* optional */ }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const key = profileKey(tool, markerRef.current);
@@ -580,6 +640,21 @@ export default function App() {
     window.addEventListener("keydown", exitLines);
     return () => window.removeEventListener("keydown", exitLines);
   }, [chooseTool]);
+
+  // Esc deaktiviert den Lasso-Modus zuverlaessig, auch wenn die Zeichenflaeche
+  // den Fokus hat (der exitLines-Handler greift dort nicht).
+  useEffect(() => {
+    const exitLasso = (event) => {
+      if (event.key !== "Escape" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!lassoModeRef.current) return;
+      event.preventDefault();
+      lassoModeRef.current = false;
+      setLassoMode(false);
+      document.querySelector(".excalidraw")?.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", exitLasso);
+    return () => window.removeEventListener("keydown", exitLasso);
+  }, []);
 
   // Handballen-Erkennung (penMode): Touch-Eingaben zeichnen nicht, der Stift
   // zeichnet allein; der Finger verschiebt stattdessen die Folie (siehe
@@ -1004,6 +1079,55 @@ export default function App() {
   const onCanvasPointerDown = useCallback((e) => {
     const container = e.target?.closest?.(".excalidraw");
     if (!container) return;
+    // Lasso-Modus: die Geste wird hier selbst ausgewertet, Excalidraw darf den
+    // Pointer nicht sehen (sonst startet es seine eigene Rechteck-Auswahl).
+    if (lassoModeRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      // Ein zusaetzlicher Fingerkontakt stoert eine laufende Geste nicht.
+      if (lassoGestureRef.current) return;
+      const api = apiRef.current;
+      if (!api) return;
+      const state = api.getAppState();
+      const zoom = state.zoom.value;
+      const toScene = (ev) => [(ev.clientX - state.offsetLeft) / zoom - state.scrollX, (ev.clientY - state.offsetTop) / zoom - state.scrollY];
+      // Geste an genau einen Pointer binden (Handballen/Mehrfinger-Problem).
+      lassoGestureRef.current = { pointerId: e.pointerId, points: [toScene(e)] };
+      setLassoPath(lassoGestureRef.current.points);
+      const move = (ev) => {
+        const gesture = lassoGestureRef.current;
+        if (!gesture || ev.pointerId !== gesture.pointerId) return;
+        ev.preventDefault();
+        gesture.points.push(toScene(ev));
+        setLassoPath([...gesture.points]);
+      };
+      const up = (ev) => {
+        const gesture = lassoGestureRef.current;
+        if (gesture && ev.pointerId !== gesture.pointerId) return;
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", up, true);
+        lassoGestureRef.current = null;
+        setLassoPath(null);
+        lassoModeRef.current = false;
+        setLassoMode(false);
+        // pointercancel bricht ab, ohne die Auswahl zu veraendern.
+        if (!gesture || ev.type === "pointercancel") return;
+        if (gesture.points.length < 3 || polygonArea(gesture.points) < 400 / (zoom * zoom)) return;
+        // Trefferpruefung auf der nativen Szene: In der Projektion ausgeblendete
+        // Inhalte (andere Folien, nicht eingeblendete Loesungsschritte) sind dort
+        // gelockt und duerfen nicht ausgewaehlt (und dann geloescht) werden.
+        const native = nativeApiRef.current ?? api;
+        const selected = Object.fromEntries(elementsInPolygon(native.getSceneElements(), gesture.points).map((el) => [el.id, true]));
+        api.updateScene({ appState: { selectedElementIds: selected, selectedGroupIds: {} } });
+        // Tastatur (z. B. Entf) soll direkt nach der Auswahl funktionieren.
+        document.querySelector(".excalidraw")?.focus({ preventScroll: true });
+      };
+      window.addEventListener("pointermove", move, { passive: false, capture: true });
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", up, true);
+      return;
+    }
     const active = apiRef.current?.getAppState();
     if (e.pointerType === "touch" && penModeRef.current &&
         !["selection", "text", "image", "hand"].includes(active?.activeTool?.type ?? "selection")) {
@@ -1016,6 +1140,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // Letzte Bewegung eines aktiven Stift-Strichs merken: Wer am Ende kurz
+    // haelt, loest die Formerkennung aus (siehe onPointerUp).
+    const onStrokeMove = () => {
+      if (strokeStartRef.current) strokeStartRef.current.lastMove = performance.now();
+    };
+    window.addEventListener("pointermove", onStrokeMove, { passive: true, capture: true });
     const onPanMove = (e) => {
       if (!touchContactsRef.current.has(e.pointerId)) return;
       touchContactsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1043,6 +1173,7 @@ export default function App() {
     window.addEventListener("pointerup", onPanEnd, true);
     window.addEventListener("pointercancel", onPanEnd, true);
     return () => {
+      window.removeEventListener("pointermove", onStrokeMove, true);
       window.removeEventListener("pointermove", onPanMove, true);
       window.removeEventListener("pointerup", onPanEnd, true);
       window.removeEventListener("pointercancel", onPanEnd, true);
@@ -1314,6 +1445,9 @@ export default function App() {
           window.__excalidrawNative = api;
         }}
         onPointerDown={(active, pointer) => {
+          if (active.type === "freedraw") {
+            strokeStartRef.current = { known: new Set(pointer.originalElements.keys()), marker: markerRef.current, lastMove: performance.now() };
+          }
           const view = projectionRef.current.settings;
           if (active.type === "freedraw" && view.presenting && view.frame && view.frame.id !== CANVAS_SLIDE_ID) {
             projectionRef.current.drawing = { frameId: view.frame.id, known: new Set(pointer.originalElements.keys()) };
@@ -1321,16 +1455,29 @@ export default function App() {
         }}
         onPointerUp={() => {
           const drawing = projectionRef.current.drawing;
-          if (!drawing) return;
+          const stroke = strokeStartRef.current;
+          strokeStartRef.current = null;
+          if (!drawing && !stroke) return;
           // Excalidraw finalisiert Punkte und History erst nach diesem Callback.
           queueMicrotask(() => {
             const api = apiRef.current;
-            const elements = api.getSceneElementsIncludingDeleted();
-            const completed = elements.map((el) => el.type === "freedraw" && !el.isDeleted && !drawing.known.has(el.id)
-              ? { ...el, frameId: drawing.frameId, customData: { ...el.customData, annotationSlide: drawing.frameId },
-                  version: el.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) } : el);
-            projectionRef.current.drawing = null;
-            api.updateScene({ elements: completed, captureUpdate: CaptureUpdateAction.NEVER });
+            if (drawing) {
+              const elements = api.getSceneElementsIncludingDeleted().map((el) => el.type === "freedraw" && !el.isDeleted && !drawing.known.has(el.id)
+                ? { ...el, frameId: drawing.frameId, customData: { ...el.customData, annotationSlide: drawing.frameId },
+                    version: el.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) } : el);
+              projectionRef.current.drawing = null;
+              api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
+            }
+            // Formerkennung nur beim Stift (nicht beim Marker), nur fuer in
+            // dieser Geste neue Striche und nur wenn am Ende kurz gehalten
+            // wurde (wie bei der Mathetafel: "am Ende kurz stillhalten").
+            // Als eigener History-Schritt (IMMEDIATELY), damit Rueckgaengig
+            // zunaechst den Originalstrich wiederherstellt.
+            const held = stroke ? performance.now() - (stroke.lastMove ?? 0) >= 250 : false;
+            if (stroke && !stroke.marker && shapeRecognitionRef.current && held) {
+              const recognized = applyShapeRecognition(api, api.getSceneElementsIncludingDeleted(), stroke.known);
+              if (recognized) api.updateScene({ elements: recognized, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+            }
           });
         }}
         onChange={(renderedElements, appState) => {
@@ -1382,6 +1529,12 @@ export default function App() {
               markerRef.current = false;
               setMarker(false);
             }
+          }
+          // Lasso bei jedem Werkzeugwechsel deaktivieren (auch wenn die eigene
+          // Palette den Wechsel ausgeloest hat und toolChanged false ist).
+          if (active && active !== "selection" && lassoModeRef.current) {
+            lassoModeRef.current = false;
+            setLassoMode(false);
           }
           // penMode nachfuehren: Excalidraw aktiviert die Handballen-Erkennung
           // automatisch beim ersten Stift-Kontakt, der Knopf muss das spiegeln.
@@ -1552,9 +1705,12 @@ export default function App() {
                 onClick={chooseMarker}
                 aria-pressed={tool === "freedraw" && marker}
                 title="Marker: dicker, halbtransparenter Strich"
-                className={tool === "freedraw" && marker ? "active" : undefined}
+                className={`deck-tool-marker${tool === "freedraw" && marker ? " active" : ""}`}
               >
-                <Icon name="marker" /><span className="deck-sr-only">Marker</span>
+                <Icon name="marker" />
+                <span className="deck-marker-swatch" style={{ background: profiles.profiles.marker.strokeColor }} aria-hidden="true" />
+                <span className="deck-tool-label" aria-hidden="true">Marker</span>
+                <span className="deck-sr-only">Marker</span>
               </button>
               <button
                 onClick={() => chooseTool("text")}
@@ -1570,15 +1726,23 @@ export default function App() {
                 title="Radierer"
                 className={tool === "eraser" ? "active" : undefined}
               >
-                <Icon name="eraser" /><span className="deck-sr-only">Radierer</span>
+                <Icon name="eraser" /><span className="deck-tool-label" aria-hidden="true">Radierer</span><span className="deck-sr-only">Radierer</span>
               </button>
               <button
                 onClick={() => chooseTool("selection")}
-                aria-pressed={tool === "selection"}
+                aria-pressed={tool === "selection" && !lassoMode}
                 title="Auswahl: Anmerkungen verschieben oder löschen"
-                className={tool === "selection" ? "active" : undefined}
+                className={tool === "selection" && !lassoMode ? "active" : undefined}
               >
                 <Icon name="selection" /><span className="deck-sr-only">Auswahl</span>
+              </button>
+              <button
+                onClick={chooseLasso}
+                aria-pressed={lassoMode}
+                title="Lasso: frei umfahren, um alles darin auszuwählen – wechselt danach zurück zur Auswahl"
+                className={lassoMode ? "active" : undefined}
+              >
+                <Icon name="lasso" /><span className="deck-sr-only">Lasso-Auswahl</span>
               </button>
               <button
                 onClick={() => chooseTool("hand")}
@@ -1666,6 +1830,14 @@ export default function App() {
               >
                 Handballen
               </button>
+              <button
+                onClick={toggleShapeRecognition}
+                aria-pressed={shapeRecognition}
+                title="Formerkennung: Stift-Strich am Ende kurz halten, dann wird eine erkannte Linie, ein Kreis, Dreieck oder Rechteck zur sauberen Form – nur mit Stift, nicht mit Marker"
+                className={shapeRecognition ? "active" : undefined}
+              >
+                Formerkennung
+              </button>
               <button onClick={clearSlide} title="Stiftstriche auf dieser Folie löschen">
                 <Icon name="trash" /><span className="deck-sr-only">Stiftstriche löschen</span>
               </button>
@@ -1735,6 +1907,14 @@ export default function App() {
         </div>
       )}
       {geometry && <GeometryGuide key={`${geometry}:${slides[index]?.id}`} kind={geometry} api={apiRef.current} frame={slides[index]} view={drawingState.view} close={() => setGeometry(null)} />}
+      {lassoPath && lassoPath.length > 1 && createPortal(
+        <svg className="deck-lasso-preview" aria-hidden="true">
+          <polygon points={lassoPath.map(([x, y]) => {
+            const view = drawingState.view ?? apiRef.current?.getAppState();
+            const zoom = view?.zoom?.value ?? 1;
+            return `${(x + (view?.scrollX ?? 0)) * zoom + (view?.offsetLeft ?? 0)},${(y + (view?.scrollY ?? 0)) * zoom + (view?.offsetTop ?? 0)}`;
+          }).join(" ")} />
+        </svg>, document.body)}
       {mathOpen && <FeatureBoundary close={() => setMathOpen(false)}><Suspense fallback={<div className="deck-notice">ExcaliMath lädt …</div>}><MathTools api={apiRef.current} frame={slides[index]} close={() => setMathOpen(false)} /></Suspense></FeatureBoundary>}
       {apiRef.current && deckName && <div className={`deck-lesson-tools${presenting ? "" : " deck-lesson-tools--editor"}`}>
         {worksheetOwner && <button onClick={() => setWorksheetImportOpen(true)}>Aus AB einfügen</button>}

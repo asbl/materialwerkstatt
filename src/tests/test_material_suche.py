@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pymupdf
 
-import material_suche
+from material_core import material_suche
 import project_tasks
 
 
@@ -95,6 +95,31 @@ def test_lade_index_roundtrip(tmp_path):
 
     assert index is not None
     assert "malkreuz" in index["dokumente"]["arbeitsblatt/mathematik/klasse-05/rechenbausteine/malkreuz.pdf"]["seiten"][0].lower()
+    assert index["dokumente"]["mathematik/curriculum/curriculum.pdf"]["seiten_normalisiert"] == ["jahrgangsstufe 10"]
+
+
+def test_alter_index_wird_einmal_normalisiert_und_behaelt_originaltext(tmp_path, monkeypatch):
+    text = "a\u0308" * 100 + " Bru\u0308che"
+    path = material_suche.index_pfad(tmp_path)
+    path.parent.mkdir()
+    path.write_text(json.dumps({"version": 2, "dokumente": {"quelle.pdf": {"seiten": [text]}}}))
+    index = material_suche.lade_index(tmp_path)
+    assert "normalisierung" not in json.loads(path.read_text())
+    assert material_suche.lade_index(tmp_path, migrieren=True) == index
+    assert json.loads(path.read_text()) == index
+    index = material_suche.lade_index(tmp_path)
+    normalize = material_suche.normalize_query
+    queries = []
+
+    def track(value):
+        queries.append(value)
+        return normalize(value)
+
+    monkeypatch.setattr(material_suche, "normalize_query", track)
+    [hit] = material_suche.suche(index, "BRUECHE")
+    assert "Bru\u0308che" in hit.ausschnitt
+    assert material_suche.suche(index, "BRÜCHE") == [hit]
+    assert queries == ["BRUECHE", "BRÜCHE"]
 
 
 def test_material_suche_task_findet_treffer(tmp_path, monkeypatch, capsys):
@@ -162,3 +187,57 @@ def test_index_laesst_vorhandene_textebene_unveraendert(tmp_path):
     index = material_suche.baue_index(tmp_path / "wissen")
 
     assert index["dokumente"]["arbeitsblatt/x/text.pdf"]["seiten"] == ["Klassenarbeit Brueche"]
+
+
+def test_index_enthaelt_quellen_der_wissensbasis_aus_dem_zwischenspeicher(tmp_path, monkeypatch, capsys):
+    """Fachdidaktik-Quellen (Manifest pro Fach) sind ueber ihren Text-Zwischenspeicher durchsuchbar,
+    auch wenn das PDF selbst keine Textebene hat."""
+    _wissen_aufbauen(tmp_path)
+    manifest = {
+        "dokumente": [
+            {"pfad": "ressourcen/quellen/mathematik/buch/scan.pdf", "sha256": "def", "id": "buch-scan",
+             "format": "pdf", "text": {"status": "ok", "einheit": "seite", "ocr_seiten": 2}},
+            {"pfad": "ressourcen/quellen/mathematik/buch/kopie.pdf", "sha256": "def", "id": "buch-kopie",
+             "format": "pdf", "duplikat_von": "buch-scan"},
+            {"pfad": "ressourcen/quellen/mathematik/notiz.docx", "sha256": "ghi", "id": "notiz",
+             "format": "docx", "text": {"status": "ok", "einheit": "abschnitt"}},
+        ],
+    }
+    system = tmp_path / "wissen" / "mathematik" / "_system"
+    system.mkdir(parents=True)
+    (system / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    cache = tmp_path / "wissen" / ".cache" / "text"
+    cache.mkdir(parents=True)
+    (cache / "def.jsonl").write_text(
+        json.dumps({"p": 1, "t": "Titelseite", "ocr": True}) + "\n"
+        + json.dumps({"p": 2, "t": "when hands go up\nbrains go down", "ocr": True}) + "\n",
+        encoding="utf-8",
+    )
+    (cache / "ghi.jsonl").write_text(json.dumps({"p": 1, "t": "Abschnitt mit Malkreuz"}) + "\n", encoding="utf-8")
+
+    index = material_suche.baue_index(tmp_path / "wissen")
+
+    assert "ressourcen/quellen/mathematik/buch/kopie.pdf" not in index["dokumente"]
+    quelle = index["dokumente"]["ressourcen/quellen/mathematik/buch/scan.pdf"]
+    assert quelle["quelle"] == "mathematik/buch-scan" and quelle["ohne_text"] == 0
+    treffer = material_suche.suche(index, "hands go up brains")
+    assert [(t.pfad, t.seite, t.einheit) for t in treffer] == [("ressourcen/quellen/mathematik/buch/scan.pdf", 2, "seite")]
+    assert {t.pfad for t in material_suche.suche(index, "malkreuz")} == {
+        "arbeitsblatt/mathematik/klasse-05/rechenbausteine/malkreuz.pdf",
+        "ressourcen/quellen/mathematik/notiz.docx",
+    }
+
+    monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
+    project_tasks.material_suche_task.body(None, "Abschnitt mit")
+    assert "notiz.docx · Abschnitt 1" in capsys.readouterr().out
+
+
+def test_veralteter_index_wird_neu_gebaut(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
+    _wissen_aufbauen(tmp_path)
+    material_suche.index_pfad(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    material_suche.index_pfad(tmp_path).write_text(json.dumps({"version": 1, "dokumente": {}}), encoding="utf-8")
+
+    project_tasks.material_suche_task.body(None, "malkreuz")
+
+    assert "malkreuz.pdf" in capsys.readouterr().out

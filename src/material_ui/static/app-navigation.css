@@ -258,3 +258,115 @@
 .course-activity-pane h2 {
   font-size: var(--fs-lg);
 }
+
+/* Ausgeblendete Tabs verlassen die Rail (Author-Display schlaegt das UA-[hidden]). */
+.index-rail-button[hidden] {
+  display: none;
+}
+
+/* Unten in der Rail: Bereich fuer ausgeblendete Tabs (Symbole in halber Groesse,
+   zwei nebeneinander) und darunter der aufklappbare „Mehr“-Bereich. */
+.rail-footer {
+  order: 1;
+  margin-top: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}
+
+.rail-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  width: 100%;
+}
+
+.rail-mini-grid[hidden] {
+  display: none;
+}
+
+.index-rail-button.rail-mini {
+  min-height: 26px;
+  padding: 4px 2px;
+}
+
+/* Mini-Symbole in halber Groesse (Rail-Icon = 20px). */
+.index-rail-button.rail-mini .icon {
+  width: 10px;
+  height: 10px;
+}
+
+/* Am body verankert (position: fixed), damit die Index-Leiste das Panel nicht
+   abschneidet; views.js setzt left/top passend zum „Mehr“-Knopf. */
+.rail-more-panel {
+  position: fixed;
+  width: 240px;
+  max-width: calc(100vw - 16px);
+  max-height: 50vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-3);
+  z-index: 30;
+}
+
+.rail-more-panel[hidden] {
+  display: none;
+}
+
+.rail-more-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rail-more-row.row-hidden .rail-more-label {
+  color: var(--muted);
+}
+
+.rail-more-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+}
+
+.rail-more-row button {
+  flex: none;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.rail-more-row button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.rail-more-row button:hover:not(:disabled) {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
+
+.rail-more-row button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

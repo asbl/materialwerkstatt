@@ -22,6 +22,7 @@ from quarto_render_guard import managed_render_environment
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from material_core.metadata import enforce_min_fontsize, output_filename, read_metadata, split_frontmatter, template_value, yaml_parser
+from material_core.print_empfehlung import apply_empfehlung
 from material_core import template_roots
 
 ASSET_FOLDER = "assets"
@@ -555,6 +556,8 @@ class BuildService:
                 if not staged_pdf.is_file() or not staged_pdf.stat().st_size:
                     raise ValueError("Render hat kein neues, nicht leeres PDF erzeugt.")
                 self.validate_pdf(staged_pdf)
+                # Best effort: /Duplex-Voreinstellung passend zum Material setzen.
+                self.apply_print_preferences(staged_pdf, source)
                 if html_path is not None and (not staged_html.is_file() or not staged_html.stat().st_size):
                     raise ValueError("Render hat keine HTML-Ausgabe erzeugt.")
 
@@ -606,6 +609,17 @@ class BuildService:
                     document.load_page(page_number)
         except (RuntimeError, OSError) as error:
             raise ValueError(f"Ungültige PDF-Ausgabe: {error}") from error
+
+    def apply_print_preferences(self, pdf: Path, source: Path) -> dict | None:
+        """Setzt die materialabhängige Druckempfehlung als PDF-Viewer-Preference.
+
+        Die Empfehlung darf einen ansonsten gueltigen Build nicht scheitern
+        lassen („nach Möglichkeit“); deshalb werden Fehler hier verschluckt.
+        """
+        try:
+            return apply_empfehlung(pdf, source_path=source)
+        except Exception:
+            return None
 
     def publish_pdf(self, source: Path, destination: Path, before_replace, *, html=None) -> Path:
         if not destination.resolve().is_relative_to(self.root.resolve()):

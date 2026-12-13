@@ -250,8 +250,9 @@ def test_browser_note_chat_layout():
                 assert page.locator('.preview-pane').is_visible()
                 assert chat['width'] == 340
                 preview = page.locator('.preview-pane').bounding_box()
-                assert abs(editor['x'] + editor['width'] + 10 - preview['x']) < 1
-                assert abs(preview['x'] + preview['width'] + 10 - chat['x']) < 1
+                # Kein horizontaler Spaltenabstand mehr (gap: 10px 0): die Leisten grenzen nahtlos aneinander.
+                assert abs(editor['x'] + editor['width'] - preview['x']) < 1
+                assert abs(preview['x'] + preview['width'] - chat['x']) < 1
                 assert abs(chat['x'] + chat['width'] + 10 - workspace['x'] - workspace['width']) < 1
                 assert editor['y'] == chat['y']
         browser.close()

@@ -5,6 +5,7 @@ import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 import yaml
 from ruamel.yaml import YAML
@@ -169,7 +170,14 @@ def enforce_min_fontsize(metadata: dict, default: str | None = None) -> None:
                 options["fontsize"] = clamp_fontsize(options["fontsize"])
 
 
+def is_material_draft(path: str | Path) -> bool:
+    """Arbeitsfassung für später, einschließlich der zugehörigen Lösung."""
+    return bool(re.search(r"-draft(?:[-_](?:muster)?l(?:oe|ö|o)sung(?:en)?)?$", Path(path).stem, re.I))
+
+
 def output_filename(text: str, default: str, *, metadata: Mapping | None = None) -> str:
+    if is_material_draft(default):
+        return default
     metadata = read_metadata(text) if metadata is None else metadata
     value = pdf_options(metadata).get("output-file", metadata.get("output-file", default))
     if not isinstance(value, str) or not value.strip():

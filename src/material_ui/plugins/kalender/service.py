@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 import re
 from uuid import uuid4
 from urllib.parse import urlsplit
@@ -816,12 +817,20 @@ class KalenderService:
         return {'rows': rows}
 
     def link_units(self, events):
+        if not events:
+            return
         units = self.ctx.units.scheduled()
         defaults = self.group_defaults()
         material_titles = {}
         def group_key(value):
             return re.sub(r'^0+(?=[1-9])', '', value.upper().replace(' ', ''))
         subjects = {'mathematik': 'MA', 'informatik': 'IN', 'deutsch': 'DE', 'englisch': 'EN'}
+        uses_by_date = defaultdict(list)
+        for unit in units:
+            subject = subjects.get(unit['fach'])
+            if subject:
+                for use in unit['data'].get('einsatz', []):
+                    uses_by_date[(unit['klasse'], subject, use['datum'])].append((unit, use))
         for event in events:
             if event.get('planningMarker'):
                 continue
@@ -844,33 +853,30 @@ class KalenderService:
             # Mathekompensation gehört zum Mathematikkurs derselben Lerngruppe.
             if subject == 'MK':
                 subject = 'MA'
-            event['teaching'] = {'klasse': f'klasse-{grade}', 'lerngruppe': group,
+            school_class = f'klasse-{grade}'
+            event['teaching'] = {'klasse': school_class, 'lerngruppe': group,
                                  'fach': next((name for name, code in subjects.items() if code == subject), '')}
-            linked = []
-            for unit in units:
-                if unit['klasse'] != f'klasse-{grade}' or subjects.get(unit['fach']) != subject:
+            linked = {}
+            for unit, use in uses_by_date.get((school_class, subject, event['startDate']), ()):
+                # Ohne explizite Gruppe oder Schuljahresvorgabe gilt der
+                # Einsatz fuer die passende Unterrichtsstunde der Klasse.
+                target = use.get('lerngruppe') or default or group
+                if not group or group_key(target) != group_key(group):
                     continue
-                for use in unit['data'].get('einsatz', []):
-                    # Ohne explizite Gruppe oder Schuljahresvorgabe gilt der
-                    # Einsatz fuer die passende Unterrichtsstunde der Klasse.
-                    target = (use.get('lerngruppe') or default or group).upper().replace(' ', '')
-                    if use['datum'] == event['startDate'] and group and group_key(target) == group_key(group):
-                        # `material` ist der Pfad relativ zum Einheitenordner (leer: ganze Einheit);
-                        # mehrere Einsätze derselben Einheit am Tag werden gesammelt.
-                        entry = next((item for item in linked if item['path'] == unit['path']), None)
-                        if entry is None:
-                            entry = {'path': unit['path'], 'title': unit['data']['titel'], 'materials': []}
-                            linked.append(entry)
-                        material = use.get('material')
-                        if material and material not in entry['materials']:
-                            entry['materials'].append(material)
-                            key = (unit['path'], material)
-                            if key not in material_titles:
-                                material_titles[key] = self.ctx.units.scheduled_material_title(*key)
-                            title = material_titles[key]
-                            if title:
-                                entry.setdefault('materialTitles', {})[material] = title
-            event['units'] = linked
+                # Mehrere Einsätze derselben Einheit am Tag werden gesammelt.
+                entry = linked.setdefault(unit['path'], {
+                    'path': unit['path'], 'title': unit['data']['titel'], 'materials': [],
+                })
+                material = use.get('material')
+                if material and material not in entry['materials']:
+                    entry['materials'].append(material)
+                    key = (unit['path'], material)
+                    if key not in material_titles:
+                        material_titles[key] = self.ctx.units.scheduled_material_title(*key)
+                    title = material_titles[key]
+                    if title:
+                        entry.setdefault('materialTitles', {})[material] = title
+            event['units'] = list(linked.values())
 
     def events(self, start: str, end: str) -> dict[str, Any]:
         settings = self.settings()

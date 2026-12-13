@@ -1,5 +1,4 @@
-// Online-Material: Rail-Ansicht "Online" — Vorschau der publish-fähigen Stunden,
-// Build des Manifests und Publish (Dry-Run default) auf material.it-teaching.de.
+// Online-Material: Stundenübersicht und Veröffentlichungsvorschau je Klasse.
 export function register(ctx) {
   ctx.views.register({
     id: 'online-material',
@@ -15,30 +14,53 @@ export function register(ctx) {
           <label class="om-filter">Klasse <input data-om="klasse" type="text" placeholder="alle" size="4"></label>
         </header>
         <p class="om-status" data-om="status" role="status"></p>
+        <div class="om-actions">
+          <button type="button" data-om="preview">Stunden anzeigen</button>
+          <button type="button" data-om="prepare">Veröffentlichung prüfen</button>
+        </div>
+        <div data-om="review"></div>
         <div data-om="result"></div>
-        <ol class="om-steps">
-          <li><button type="button" data-om="preview">Vorschau laden</button>
-            <span>Stand anzeigen, ändert nichts.</span></li>
-          <li><button type="button" data-om="build">Dateien vorbereiten</button>
-            <span>schreibt build/online/&lt;Klasse&gt;/.</span></li>
-          <li><button type="button" data-om="publish">Veröffentlichen</button>
-            <span>überträgt sie auf den Server.</span></li>
-        </ol>
         <details class="om-help">
           <summary>Was die Wörter bedeuten</summary>
-          <p><strong>Abgehakt:</strong> in der Einheit steht „fertig“ bzw. das Arbeitsblatt ist
-            abgehakt. Nur solche Stunden gehen online, und nur wenn ihr Datum vorbei ist.</p>
+          <p><strong>Abgehakt:</strong> Nur abgehakte Einsätze gehen online, nach ihrem Datum oder
+            mit ausdrücklicher Vorabfreigabe. Ein Arbeitsblatt mit eigenem Termin erscheint nur dort.</p>
+          <p><strong>PDFs:</strong> „Stunden anzeigen“ prüft nur. „Veröffentlichung prüfen“ baut fehlende
+            oder veraltete PDFs der freigegebenen Quellen neu. Bereinigte Fremdmaterialien bleiben unverändert.</p>
           <p><strong>Bereinigt:</strong> Material mit fremden Rechten wird nur in der freigegebenen
             Fassung hochgeladen (online_datei im QMD), sonst gar nicht.</p>
-          <p><strong>Probelauf:</strong> der Befehl wird nur angezeigt, es wird nichts übertragen.
-            Hochladen braucht ein Ziel in der .env: OM_PUBLISH_URL + OM_PUBLISH_KEY (HTTPS) oder
-            OM_PUBLISH_TARGET (rsync). Ohne Ziel bleibt „Veröffentlichen“ ein Probelauf.</p>
-          <p><strong>Klasse:</strong> leer heißt alle Klassen; „05“ entspricht klasse-05.</p>
+          <p><strong>Veröffentlichung:</strong> „Veröffentlichung prüfen“ bereitet die Dateien vor und
+            vergleicht sie mit dem Online-Stand. Hochladen braucht ein Ziel in der .env:
+            OM_PUBLISH_URL + OM_PUBLISH_KEY (HTTPS) oder OM_PUBLISH_TARGET (rsync).</p>
+          <p><strong>Lösungen:</strong> gefunden wie in der Arbeitsblatt-Ansicht (zugeordnet, <code>loesung:</code>
+            im Arbeitsblatt oder gleichnamige …-loesung). „Lösungen bis hier freigeben“ gibt sie für die
+            gewählte Stunde und alle älteren frei, je Klasse. Notizen und Klausuren gehen nie online.</p>
+          <p><strong>Klasse:</strong> leer zeigt alle Klassen. Veröffentlicht wird jeweils eine Klasse,
+            zum Beispiel „05“.</p>
         </details>`;
       const status = section.querySelector('[data-om="status"]');
       const result = section.querySelector('[data-om="result"]');
-      const klasse = () => section.querySelector('[data-om="klasse"]').value.trim();
+      const review = section.querySelector('[data-om="review"]');
+      const classInput = section.querySelector('[data-om="klasse"]');
+      const previewButton = section.querySelector('[data-om="preview"]');
+      const prepareButton = section.querySelector('[data-om="prepare"]');
+      const klasse = () => classInput.value.trim();
       const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      let busy = false;
+
+      function setBusy(value) {
+        busy = value;
+        classInput.disabled = value;
+        previewButton.disabled = value;
+        prepareButton.disabled = value || !klasse();
+        result.querySelectorAll('[data-om-bis]').forEach(button => { button.disabled = value; });
+      }
+
+      classInput.addEventListener('input', () => {
+        review.replaceChildren();
+        result.replaceChildren();
+        status.textContent = '';
+        setBusy(false);
+      });
 
       // 2026-11-20 -> 20.11.2026; 2026-11-20T23:59:00 -> 20.11.2026, 23:59
       function datum(iso) {
@@ -48,40 +70,95 @@ export function register(ctx) {
         return `${tag}.${monat}.${jahr}${stunde ? `, ${stunde}:${minute}` : ''}`;
       }
 
-      async function call(path, body) {
+      async function run(action) {
+        if (busy) return;
+        setBusy(true);
         status.textContent = '…';
         try {
-          const data = await ctx.api(`/api/plugins/online-material/${path}${path === 'preview' ? `?klasse=${encodeURIComponent(klasse())}` : ''}`,
-            body ? { method: 'POST', body: JSON.stringify(body) } : undefined);
-          status.textContent = '';
-          return data;
+          await action();
         } catch (error) {
-          status.textContent = describe(error, path);
-          throw error;
+          status.textContent = error.status === 404
+            ? 'Der Server kennt diese Adresse nicht. Server neu starten und die Seite neu laden.'
+            : error.message;
+        } finally {
+          setBusy(false);
         }
       }
 
-      // Fehler in „was ist zu tun“ übersetzen statt den Servertext durchzureichen.
-      function describe(error, path) {
-        if (error.status === 404) {
-          return 'Der Server kennt diese Adresse nicht — Oberfläche und Server passen nicht zusammen. Im Einstellungsmenü „Server neu starten“ wählen und die Seite neu laden.';
-        }
-        if (path === 'publish' && error.status === 400) return `${error.message} Zuerst „Dateien vorbereiten“.`;
-        return error.message;
+      function call(path, body) {
+        const options = body ? { method: 'POST', body: JSON.stringify(body) } : {};
+        return ctx.api(`/api/plugins/online-material/${path}${path === 'preview' ? `?klasse=${encodeURIComponent(klasse())}` : ''}`,
+          { ...options, timeout: ['prepare', 'publish'].includes(path) ? 650_000 : 120_000 });
       }
 
-      function stunde(stunde) {
+      // Lösungsfreigabe je Klasse: ein Datum. Lösungen aller Stunden bis einschließlich dieses Datums
+      // gehen mit; neuere bleiben privat, bis die Markierung weiterrückt.
+      function loesungenInfo(stunde) {
+        const online = stunde.loesungen_online || 0;
+        const privat = stunde.loesungen_privat || 0;
+        const teile = [];
+        if (online) teile.push(`<span class="om-loesung-online">${online === 1 ? '1 Lösung zur Veröffentlichung' : `${online} Lösungen zur Veröffentlichung`}</span>`);
+        if (privat) teile.push(`${privat === 1 ? '1 Lösung privat' : `${privat} Lösungen privat`}`);
+        if ((stunde.loesungen_ohne_pdf || []).length) teile.push(`<span class="om-missing">Lösung ohne PDF: ${esc(stunde.loesungen_ohne_pdf.join(', '))}</span>`);
+        return teile.join(' · ');
+      }
+
+      function stunde(stunde, bis, editable) {
         const material = (stunde.material || [])
           .map(m => `${esc(m.titel)} ${m.pdf ? '<span class="om-flag">PDF</span>' : '<span class="om-flag om-missing">PDF fehlt</span>'}`)
           .join(' · ') || '<span class="om-missing">kein bereinigtes Material</span>';
-        const uebungen = (stunde.uebungen || [])
-          .map(u => `${esc(u.titel)}${u.pflicht ? ' (Pflicht)' : ''}`).join(' · ');
-        return `<li>
+        // Übungen nur eingeklappt und je Arbeitsblatt in einer Zeile: pro Blatt oft Dutzende Titel,
+        // die sonst das Material verdrängen. Die Gruppierung kommt vom Manifest (`gruppe`).
+        const liste = stunde.uebungen || [];
+        const pflicht = liste.filter(u => u.pflicht).length;
+        const gruppen = new Map();
+        liste.forEach(u => {
+          const name = u.gruppe || 'Weitere Übungen';
+          if (!gruppen.has(name)) gruppen.set(name, []);
+          gruppen.get(name).push(u);
+        });
+        const uebungen = liste.length
+          ? `<details class="om-uebungen"><summary>${liste.length === 1 ? '1 Übung' : `${liste.length} Übungen`}${pflicht ? ` (${pflicht} Pflicht)` : ''}</summary>
+              ${[...gruppen].map(([name, items]) => `<div><strong>${esc(name)}</strong> (${items.length}): ${
+                items.map(u => `${esc(u.titel.replace(/^Nr\.\s*/, ''))}${u.pflicht ? '★' : ''}`).join(', ')}</div>`).join('')}</details>` : '';
+        const loesungen = loesungenInfo(stunde);
+        const frei = bis && stunde.datum <= bis;
+        const hatLoesungen = (stunde.loesungen_online || 0) + (stunde.loesungen_privat || 0) > 0;
+        const knopf = editable && hatLoesungen && !(bis && stunde.datum <= bis)
+          ? `<button type="button" class="om-mark" data-om-bis="${esc(stunde.datum)}">Lösungen bis hier freigeben</button>` : '';
+        return `<li class="${frei ? 'om-frei' : ''}">
           <div class="om-row-head"><strong>${datum(stunde.datum)}</strong>${stunde.lerngruppe ? ` · ${esc(stunde.lerngruppe)}` : ''}</div>
           <div>${esc(stunde.titel)}</div>
-          <div class="om-row-meta">${material}${uebungen ? ` · Übungen: ${uebungen}` : ''}
-            · fällig ${datum(stunde.due)}</div>
+          <div class="om-row-meta">${material} · fällig ${datum(stunde.due)}</div>
+          ${uebungen}
+          ${loesungen || knopf ? `<div class="om-row-meta">${loesungen}${knopf}</div>` : ''}
         </li>`;
+      }
+
+      // Liste mit Trennlinie hinter der letzten freigegebenen Stunde.
+      function stundenListe(data, editable) {
+        const bis = data.loesungen_bis || null;
+        const rows = [];
+        data.stunden.forEach((s, i) => {
+          rows.push(stunde(s, bis, editable));
+          const next = data.stunden[i + 1];
+          if (bis && s.datum <= bis && (!next || next.datum > bis)) {
+            // Die Linie selbst ist der Knopf: Klick nimmt die Freigabe zurück.
+            rows.push(`<li class="om-marker">${editable
+              ? '<button type="button" class="om-marker-btn" data-om-bis="" title="Klicken, um die Lösungsfreigabe zurückzunehmen">▲ Lösungen bis hier freigegeben</button>'
+              : '▲ Lösungen bis hier freigegeben'}</li>`);
+          }
+        });
+        return `<ul class="om-list">${rows.join('')}</ul>`;
+      }
+
+      function loesungenKopf(data, editable) {
+        if (!editable) return '';
+        const bis = data.loesungen_bis;
+        return `<p class="om-hint">${bis
+          ? `Lösungen werden veröffentlicht für alle Stunden bis einschließlich <strong>${datum(bis)}</strong>; neuere bleiben privat.`
+          : 'Lösungen bleiben privat. Mit „Lösungen bis hier freigeben“ an einer Stunde gehen die Lösungen dieser und aller älteren Stunden mit.'}
+          Eine Lösung mit <code>online: true</code> geht immer mit, eine mit <code>online: false</code> nie.</p>`;
       }
 
       function renderWartet(wartet) {
@@ -100,14 +177,16 @@ export function register(ctx) {
 
       function zielHinweis(ziel) {
         if (ziel?.bereit) return '';
-        return `<p class="om-note">Hochladen ist noch nicht eingerichtet — „Veröffentlichen“ zeigt
-          deshalb nur den Befehl (Probelauf).</p>`;
+        return '<p class="om-note">Hochladen ist noch nicht eingerichtet. Die Vorschau ist verfügbar.</p>';
       }
 
       function renderPreview(data) {
         const warn = [];
         if (data.not_online.length) warn.push('Nicht zum Online-Stellen freigegeben (online: true fehlt im QMD): ' + data.not_online.join(', '));
-        if (data.missing_pdf.length) warn.push('Freigegeben, aber PDF fehlt oder ist veraltet: ' + data.missing_pdf.join(', '));
+        if (data.pdf_probleme?.length) {
+          warn.push('„Veröffentlichung prüfen“ baut diese PDFs neu:');
+          for (const item of data.pdf_probleme) warn.push(`${item.quelle}: ${item.grund}`);
+        } else if (data.missing_pdf.length) warn.push('Freigegeben, aber PDF fehlt oder ist veraltet: ' + data.missing_pdf.join(', '));
         if (data.lizenz_gesperrt.length) warn.push('Lizenz nicht frei und keine bereinigte Datei — Veröffentlichen gesperrt: ' + data.lizenz_gesperrt.join(', '));
         if ((data.uebungen_fehler || []).length) warn.push('Übung wird nicht veröffentlicht: ' + data.uebungen_fehler.join(' · '));
         const warnHtml = warn.length ? `<p class="om-warn">${warn.map(esc).join('<br>')}</p>` : '';
@@ -116,6 +195,8 @@ export function register(ctx) {
         const wartet = data.wartet || [];
         const scoped = data.klasse === 'alle' ? '' : ` in Klasse ${String(data.klasse).replace(/^klasse-/, '')}`;
         const hint = zielHinweis(data.ziel);
+        // Die Freigabe gilt je Klasse — ohne gewählte Klasse nur anzeigen.
+        const editable = 'loesungen_bis' in data && data.klasse !== 'alle';
         if (!data.stunden.length) {
           // Wartet etwas auf ein Häkchen, ist das die Antwort — nicht die allgemeine Erklärung.
           result.innerHTML = `${warnHtml}${wartet.length
@@ -127,46 +208,81 @@ export function register(ctx) {
         }
         result.innerHTML = `${warnHtml}
           <p class="om-summary">${data.stunden.length === 1 ? '1 Stunde würde veröffentlicht' : `${data.stunden.length} Stunden würden veröffentlicht`}${esc(scoped)} · Stand ${datum(data.today)}</p>
-          <ul class="om-list">${data.stunden.map(stunde).join('')}</ul>
+          ${loesungenKopf(data, editable)}
+          ${stundenListe(data, editable)}
           ${renderWartet(wartet)}${klausur}${hint}`;
       }
 
-      section.querySelector('[data-om="preview"]').onclick = async () => {
-        try { renderPreview(await call('preview')); } catch { /* Status steht schon */ }
-      };
-      section.querySelector('[data-om="build"]').onclick = async () => {
-        try {
-          const data = await call('build', { klasse: klasse() });
-          status.textContent = `Vorbereitet: ${data.stunden} Stunden, ${data.pdfs.length} PDFs in ${data.target}`;
-          renderPreview({ stunden: data.manifest.stunden, not_online: [], missing_pdf: [], lizenz_gesperrt: [],
-            klasse: data.target.split('/').pop(), today: data.manifest.generated.slice(0, 10), wartet: [] });
-        } catch { /* Status steht schon */ }
-      };
-      section.querySelector('[data-om="publish"]').onclick = async () => {
-        try {
-          const probe = await call('publish', { klasse: klasse(), dry_run: true });
-          if (!probe.url) {
-            status.textContent = `Probelauf, nichts übertragen: ${probe.command || probe.hinweis || ''}`;
-            return;
-          }
-          status.textContent = '';
-          const go = document.createElement('button');
-          go.type = 'button';
-          go.textContent = `Jetzt nach ${new URL(probe.url).host} übertragen`;
-          go.onclick = async () => {
-            go.disabled = true;
-            try {
-              const data = await call('publish', { klasse: klasse(), dry_run: false });
-              status.textContent = `Veröffentlicht: ${data.response || data.url}${data.hinweis ? ' — ' + data.hinweis : ''}`;
-              go.remove();
-            } catch { go.disabled = false; }
-          };
-          status.replaceChildren(document.createTextNode('Bereit zum Übertragen. '), go);
-        } catch { /* Status steht schon */ }
-      };
+      function renderReview(data) {
+        const label = esc(data.klasse.replace(/^klasse-/, ''));
+        const groups = [
+          ['neu', data.ziel ? 'Neu online' : 'Zur Veröffentlichung vorgesehen'],
+          ['ersetzt', 'Wird ersetzt oder aktualisiert'],
+          ['entfaellt', 'Entfällt online'],
+          ['dateistand_unbekannt', 'Dateistand älterer Veröffentlichungen unbekannt'],
+        ].map(([key, title]) => {
+          const items = data.aenderungen[key];
+          if (!items.length) return '';
+          return `<details class="om-change-group"${key === 'dateistand_unbekannt' ? '' : ' open'}>
+            <summary>${title} (${items.length})</summary>
+            <ul class="om-list">${items.map(item => `<li>
+              <div><strong>${esc(item.art)}</strong> · ${esc(item.titel)}</div>
+              <div class="om-row-meta">${[datum(item.datum), esc(item.lerngruppe), esc(item.stunde)].filter(Boolean).join(' · ')}</div>
+            </li>`).join('')}</ul>
+          </details>`;
+        }).join('');
+        const note = {
+          veroeffentlicht: 'Verglichen mit dem veröffentlichten Stand.',
+          leer: 'Für diese Klasse liegt noch kein Online-Stand vor.',
+          kein_ziel: 'Kein Upload-Ziel eingerichtet. Der Online-Stand ist daher unbekannt.',
+        }[data.stand];
+        review.innerHTML = `<section class="om-review">
+          <h3 class="om-sub">Veröffentlichung für Klasse ${label}</h3>
+          <p class="om-hint">${note}</p>
+          ${groups || '<p class="om-hint">Keine Änderungen an Materialien, Lösungen, Übungen oder Förderangeboten.</p>'}
+          ${data.uebungen_zurueckgehalten ? `<p class="om-warn">${data.uebungen_zurueckgehalten} Übungen bleiben aus dem Paket: Der Server kann Lernapps noch nicht ausliefern.</p>` : ''}
+          ${data.ziel ? `<button type="button" class="om-confirm" data-om-confirm>Klasse ${label} jetzt veröffentlichen</button>` : ''}
+        </section>`;
+        const confirm = review.querySelector('[data-om-confirm]');
+        if (confirm) confirm.onclick = () => run(async () => {
+          confirm.disabled = true;
+          await call('publish', { klasse: data.klasse, revision: data.revision, dry_run: false });
+          review.replaceChildren();
+          status.textContent = `Klasse ${data.klasse.replace(/^klasse-/, '')} veröffentlicht.`;
+        });
+      }
 
-      // Ohne Klick sichtbar: die Ansicht zeigt beim Öffnen den aktuellen Stand.
-      section.querySelector('[data-om="preview"]').click();
+      result.addEventListener('click', event => {
+        const button = event.target.closest('[data-om-bis]');
+        if (!button) return;
+        run(async () => {
+          review.replaceChildren();
+          const bis = button.dataset.omBis || null;
+          await call('loesungen', { klasse: klasse(), bis });
+          renderPreview(await call('preview'));
+          status.textContent = bis
+            ? `Lösungen bis ${datum(bis)} freigegeben. Jetzt die Veröffentlichung prüfen.`
+            : 'Lösungsfreigabe zurückgenommen. Jetzt die Veröffentlichung prüfen.';
+        });
+      });
+
+      previewButton.onclick = () => run(async () => {
+        review.replaceChildren();
+        renderPreview(await call('preview'));
+        status.textContent = '';
+      });
+      prepareButton.onclick = () => run(async () => {
+        review.replaceChildren();
+        status.textContent = 'Prüfe Veröffentlichung und aktualisiere bei Bedarf die PDFs …';
+        const data = await call('prepare', { klasse: klasse() });
+        renderPreview(data.vorschau);
+        renderReview(data);
+        status.textContent = '';
+      });
+      classInput.addEventListener('keydown', event => {
+        if (event.key === 'Enter') previewButton.click();
+      });
+      previewButton.click();
     },
   });
 }

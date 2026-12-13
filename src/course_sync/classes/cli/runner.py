@@ -470,6 +470,7 @@ def run_cli_command(
                 raise RuntimeError("Moodle-Remote-Verifikation ist nicht konfiguriert.")
             course_dir = resolve_course_dir(args.course, courses_dir)
             storage_state = Path(args.storage_state).expanduser() if args.storage_state else None
+            chapter = getattr(args, "chapter", None)
             results = verify_moodle_course(
                 course_dir,
                 args.course_url,
@@ -480,9 +481,11 @@ def run_cli_command(
                 args.timeout,
                 args.target,
                 getattr(args, "missing_ids_only", False),
+                **({"chapter": chapter} if chapter else {}),
             )
             _print_verify_results(results)
-            if any(not bool(item.get("ok")) for item in results):
+            result_key = "identityConfirmed" if getattr(args, "missing_ids_only", False) else "ok"
+            if any(not bool(item.get(result_key, item.get("ok"))) for item in results):
                 raise RuntimeError("Remote-Verifikation fehlgeschlagen.")
             return
 
@@ -567,6 +570,10 @@ def _print_audit_report(report: dict[str, object]) -> None:
 def _print_verify_results(results: list[dict[str, object]]) -> None:
     ok_count = sum(1 for item in results if bool(item.get("ok")))
     print(f"Remote-Verifikation: ok={ok_count}, failed={len(results) - ok_count}")
+    if any("verification" in item for item in results):
+        mismatches = sum(item.get("verification") == "mismatch" for item in results)
+        text_only = sum(item.get("verification") == "text_only" for item in results)
+        print(f"H5P-Inhaltsprüfung: abweichend={mismatches}, nur_textsignal={text_only}")
     for item in results:
         status = "ok" if item.get("ok") else "failed"
         detail = f"; Frame-Text: {item['chars']} Zeichen" if not item.get("ok") and "chars" in item else ""

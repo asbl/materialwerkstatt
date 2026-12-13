@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 import re
 import threading
-import unicodedata
 from collections import OrderedDict
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 from material_core.pdf_sources import manifest_pfad, page_texts, read_manifest
+from material_core.search_text import normalize_query, source_span
 from material_ui.assets import parse_tags, tag_path_matches
 from material_ui.catalog import fingerprint
 from material_ui.errors import InvalidInput
@@ -23,20 +23,26 @@ PDF_SOURCE_NAME = "Original-PDFs"
 SOURCE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
 
-def normalize_query(value: str) -> str:
-    value = (
-        value.lower()
-        .casefold()
-        .replace("ä", "ae")
-        .replace("ö", "oe")
-        .replace("ü", "ue")
-        .replace("ß", "ss")
-    )
-    return "".join(char for char in unicodedata.normalize("NFKD", value) if not unicodedata.combining(char))
-
-
 def query_terms(query: str) -> list[str]:
     return [term for term in normalize_query(query).split() if len(term) >= 2]
+
+
+def metadata_relevance(entry: dict[str, Any], terms: list[str]) -> int:
+    if not terms:
+        return 0
+    title = normalize_query(entry["title"])
+    title_words = re.split(r"[\W_]+", title)
+    tags = normalize_query(" ".join(entry.get("tags", [])))
+    tag_words = set(re.split(r"[\W_]+", tags))
+    score = 0
+    for term in dict.fromkeys(terms):
+        if term in title:
+            score += 20 + 8 * (term in title_words)
+        if term in tags:
+            score += 8 + 4 * (term in tag_words)
+    if f" {' '.join(terms)} " in f" {' '.join(title_words)} ":
+        score += 40
+    return score
 
 
 def deck_texts(scene: Any) -> str:
@@ -271,7 +277,7 @@ class SearchService:
                     **entry, "page": page or 1, "score": score,
                     "snippet": self.snippet(body, terms) if page and terms else "",
                 }
-        return self.sort_results(list(best.values()), filters["sort"])[:MAX_RESULTS]
+        return self.sort_results(list(best.values()), filters["sort"], terms)[:MAX_RESULTS]
 
     def search(self, query: str, subject: str = "", grade: str = "", kind: str = "", tags: str = "",
                pdf: str = "", area: str = "", solution: bool = False, sort: str = "relevance",
@@ -311,16 +317,16 @@ class SearchService:
         if _provider_errors is not None:
             _provider_errors.extend(errors)
         results.extend(provider_results)
-        return self.sort_results(results, sort)[:MAX_RESULTS]
+        return self.sort_results(results, sort, terms)[:MAX_RESULTS]
 
     @staticmethod
-    def sort_results(results, sort):
+    def sort_results(results, sort, terms):
         if sort == "recent":
             results.sort(key=lambda item: (-item["mtime"], -item["score"], item["path"]))
         elif sort == "title":
             results.sort(key=lambda item: (normalize_query(item["title"]), -item["score"], item["path"]))
         else:
-            results.sort(key=lambda item: (-item["score"], item["path"]))
+            results.sort(key=lambda item: (-metadata_relevance(item, terms), -item["score"], item["path"]))
         return results
 
     @staticmethod
@@ -365,13 +371,7 @@ class SearchService:
         index = min((normalized.find(term) for term in terms if term in normalized), default=-1)
         if index < 0 or len(clean) <= SNIPPET_RADIUS * 2:
             return clean[:SNIPPET_RADIUS * 2]
-        # Normalization expands umlauts and ß; translate back to source offsets.
-        normalized_offset = 0
-        for source_offset, character in enumerate(clean):
-            normalized_offset += len(normalize_query(character))
-            if normalized_offset > index:
-                index = source_offset
-                break
+        index, _ = source_span(clean, index, index + 1)
         start = max(0, index - SNIPPET_RADIUS)
         return ("…" if start else "") + clean[start:start + SNIPPET_RADIUS * 2].strip() + "…"
 

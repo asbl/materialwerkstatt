@@ -30,6 +30,31 @@ def test_katalog_liest_manifeste_ohne_freie_spiele(lernapps):
     assert list(kat["c8_punktefeld"]["modi"]) == ["zerlegen", "waehlen"]
 
 
+def test_durchlauf_laed_nur_bei_bedarf_und_sieht_neue_builds(lernapps, monkeypatch):
+    service = Uebungen(lernapps)
+    reads = []
+    load = k.load_katalog
+
+    def counted(base):
+        reads.append(base)
+        return load(base)
+
+    monkeypatch.setattr(k, 'load_katalog', counted)
+    batch = service.durchlauf()
+    assert batch.aus_einheit(lernapps) == ([], [])
+    assert batch.aus_frontmatter({}, 'leer.qmd') == ([], [])
+    assert reads == []
+    exercise = {'uebungen': ['c8/zerlegen/1']}
+    for index in range(100):
+        assert batch.aus_frontmatter(exercise, f'ab_{index}.qmd')[1] == []
+    (lernapps / k.SET_FILE).write_text('sets: []\n')
+    assert batch.aus_einheit(lernapps) == ([], [])
+    assert reads == [lernapps]
+    (lernapps / 'dist/c8_punktefeld.html').unlink()
+    assert 'noch nicht gebaut' in service.durchlauf().aus_frontmatter(exercise, 'ab.qmd')[1][0]
+    assert reads == [lernapps, lernapps]
+
+
 def test_frontmatter_lang_und_kurz(lernapps):
     u = Uebungen(lernapps)
     sets, fehler = u.aus_frontmatter({"uebungen": [
@@ -89,6 +114,29 @@ def test_alte_online_uebungen_yaml_wird_uebersetzt(lernapps, tmp_path):
     assert len(fehler) == 1 and "kaputt" in fehler[0]
 
 
+def test_app_sammlung_liest_alle_bereiche(lernapps):
+    """App-Sammlung (sammlung.json): Apps aus allen Bereichen; der erste Bereich gewinnt bei gleichem Namen."""
+    (lernapps / "sammlung.json").write_text(json.dumps({
+        "bereiche": {"sek": {}, "grundschule": {}},
+        "engines": {"grundschule": {"pfad": "engines/grundschule"}, "sek": {"pfad": "engines/sek", "web": "https://x/"}}}), encoding="utf-8")
+    (lernapps / "apps").rename(lernapps / "sek")
+    (lernapps / "sek").rename(lernapps / "tmp")
+    (lernapps / "sek").mkdir()
+    (lernapps / "tmp").rename(lernapps / "sek/apps")
+    gs = lernapps / "grundschule/apps/b3_rechenstrich"
+    gs.mkdir(parents=True)
+    (gs / "manifest.json").write_text(json.dumps({"id": "b3", "file": "b3_rechenstrich.html", "title": "Rechenstrich",
+        "modes": [{"id": "strahl", "title": "Strahl"}], "levels": [{"id": 1, "title": "bis 100"}]}), encoding="utf-8")
+    (lernapps / "grundschule/apps/c8_punktefeld").mkdir()
+    (lernapps / "grundschule/apps/c8_punktefeld/manifest.json").write_text(json.dumps({"id": "c8", "title": "Doppelt", "modes": []}), encoding="utf-8")
+    kat = k.load_katalog(lernapps)
+    assert sorted(kat) == ["b3_rechenstrich", "c8_punktefeld"]
+    assert kat["c8_punktefeld"]["titel"] == "Punktefeld" and kat["c8_punktefeld"]["gebaut"] is True
+    assert kat["b3_rechenstrich"]["gebaut"] is False
+    assert k.kern_dir(lernapps) == lernapps / "engines/sek/core"
+    assert k.lernapps_dir({k.ENV: str(lernapps)}) == lernapps
+
+
 def test_lernapps_dir_findet_container_im_projektordner(tmp_path, monkeypatch):
     werkzeug = tmp_path / "materialwerkstatt"
     monkeypatch.setattr(k, "__file__", str(werkzeug / "src/material_ui/plugins/uebungen/katalog.py"))
@@ -111,6 +159,30 @@ def test_lernapps_dir_aus_umgebung(lernapps, tmp_path):
     assert Uebungen(lernapps).datei({"datei": "fehlt.html"}) is None
 
 
+def test_mathe_und_informatik_uebungen_aus_ihren_sammlungen(lernapps, tmp_path, monkeypatch):
+    werkzeug = tmp_path / "materialwerkstatt"
+    monkeypatch.setattr(k, "__file__", str(werkzeug / "src/material_ui/plugins/uebungen/katalog.py"))
+    informatik = tmp_path / "informatik/informatik-apps"
+    app = informatik / "algorithmen/apps/i1_sortieren"
+    app.mkdir(parents=True)
+    (informatik / "sammlung.json").write_text(json.dumps({"bereiche": {"algorithmen": {}}}))
+    (app / "manifest.json").write_text(json.dumps({
+        "id": "i1", "file": "i1_sortieren.html", "modes": [{"id": "bubble", "levels": [1]}],
+    }))
+    datei = informatik / "dist/i1_sortieren.html"
+    datei.parent.mkdir()
+    datei.touch()
+    # Eine lose Altdatei im ersten Container darf nicht als Informatik-App ausgeliefert werden.
+    (lernapps / "dist/i1_sortieren.html").touch()
+    sammlungen = k.lernapps_dirs({k.ENV: str(lernapps)})
+    assert sammlungen == (lernapps, informatik)
+    assert k.lernapps_dirs({k.ENV: str(informatik), k.INFORMATIK_ENV: str(informatik)}) == (informatik,)
+    uebungen = Uebungen(*sammlungen)
+    sets, fehler = uebungen.aus_frontmatter({"uebungen": ["c8/zerlegen/1", "i1/bubble/1"]}, "ab.qmd")
+    assert not fehler
+    assert [uebungen.datei(s) for s in sets] == [lernapps / "dist/c8_punktefeld.html", datei]
+
+
 # --- QR-Codes für Arbeitsblätter ---------------------------------------------
 
 def test_qr_svg_und_groessen():
@@ -129,7 +201,7 @@ def test_qr_gleich_der_lernapps_fassung():
     base = kat.lernapps_dir()
     qr_js = kat.kern_dir(base) / "qr.js" if base is not None else None
     if shutil.which("node") is None or qr_js is None or not qr_js.is_file():
-        pytest.skip("node oder QR-Modul der Sek-Engine fehlt")
+        pytest.skip("node oder mathe-lernapps fehlt")
     texts = [["https://example.org/?uebung=Nr.+5", "M"], ["Zahlen ÄÖÜ ß " * 12, "L"], ["x" * 300, "H"]]
     script = ("global.TextEncoder=require('util').TextEncoder;require(process.argv[1]);"
               "const t=JSON.parse(process.argv[2]);console.log(JSON.stringify(t.map(([s,e])=>{const q=LA.qr.encode(s,e);"

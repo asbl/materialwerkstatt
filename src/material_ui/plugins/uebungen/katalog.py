@@ -3,7 +3,7 @@
 Eine Übung wird dort angegeben, wo sie fachlich hingehört: im Frontmatter des Arbeitsblatts.
 
     uebungen:
-      - app: c8_punktefeld        # App-Ordner (oder die Kennung, z. B. c8)
+      - app: c8_punktefeld        # App-Ordner (oder die Kennung, z. B. c8), siehe app_dirs()
         modus: zerlegen           # Modus aus dem App-Manifest
         stufe: 1                  # Stufe, die dieser Modus kennt
         pflicht: true             # optional; Standard: freiwillig
@@ -31,23 +31,7 @@ PROFILE = {"f": "F", "s": "S", "standard": "S", "fuchs": "Fuchs"}
 SET_FILE = "online_uebungen.yaml"
 SLUG = re.compile(r"[^a-z0-9]+")
 ENV = "MATERIAL_LERNAPPS_DIR"
-
-
-def _sammlung(base: Path) -> dict:
-    try:
-        return json.loads((base / "sammlung.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def app_dirs(base: Path) -> list[Path]:
-    """Ordner mit App-Ordnern: Container/App-Sammlung (sammlung.json) <apps_pfad>/<bereich>/apps je Bereich
-    (apps_pfad = apps-Submodul des Containers, sonst „."), sonst base/apps."""
-    s = _sammlung(base)
-    bereiche = s.get("bereiche")
-    prefix = s.get("apps_pfad", ".")
-    dirs = [base / prefix / b / "apps" for b in bereiche] if bereiche else [base / "apps"]
-    return [d for d in dirs if d.is_dir()]
+INFORMATIK_ENV = "MATERIAL_INFORMATIK_LERNAPPS_DIR"
 
 
 def lernapps_dir(env=None) -> Path | None:
@@ -60,10 +44,40 @@ def lernapps_dir(env=None) -> Path | None:
     ]
     if env.get(ENV):
         candidates.insert(0, Path(env[ENV]).expanduser())
-    for path in candidates:
-        if any(manifest.is_file() for folder in app_dirs(path) for manifest in folder.glob("*/manifest.json")):
-            return path
-    return None
+    return next((path for path in candidates if _hat_apps(path)), None)
+
+
+def _hat_apps(path: Path) -> bool:
+    return any(manifest.is_file() for folder in app_dirs(path) for manifest in folder.glob("*/manifest.json"))
+
+
+def lernapps_dirs(env=None) -> tuple[Path, ...]:
+    """Mathe und Informatik gemeinsam laden, auch wenn nur eine Sammlung installiert ist."""
+    env = os.environ if env is None else env
+    nachbarn = Path(__file__).resolve().parents[4].parent
+    kandidaten = [nachbarn / "informatik-apps", nachbarn / "informatik" / "informatik-apps"]
+    if env.get(INFORMATIK_ENV):
+        kandidaten.insert(0, Path(env[INFORMATIK_ENV]).expanduser())
+    informatik = next((path for path in kandidaten if _hat_apps(path)), None)
+    return tuple(dict.fromkeys(path.resolve() for path in (lernapps_dir(env), informatik) if path is not None))
+
+
+def _sammlung(base: Path) -> dict:
+    try:
+        return json.loads((base / "sammlung.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def app_dirs(base: Path) -> list[Path]:
+    """Ordner mit App-Ordnern: in der App-Sammlung (sammlung.json) <apps_pfad>/<bereich>/apps je Bereich
+    (apps_pfad = apps-Submodul des Containers, sonst „."), sonst apps/.
+    Die fertigen Dateien liegen in beiden Fällen in base/dist/."""
+    s = _sammlung(base)
+    bereiche = s.get("bereiche")
+    prefix = s.get("apps_pfad", ".")
+    dirs = [base / prefix / b / "apps" for b in bereiche] if bereiche else [base / "apps"]
+    return [d for d in dirs if d.is_dir()]
 
 
 def kern_dir(base: Path) -> Path:
@@ -80,22 +94,24 @@ def load_katalog(base: Path | None) -> dict:
     out = {}
     if base is None:
         return out
-    for d in app_dirs(base):
-        for manifest_path in sorted(d.glob("*/manifest.json")):
-            try:
-                m = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            name = manifest_path.parent.name
-            stufen = {lv["id"]: str(lv.get("title", lv["id"])) for lv in m.get("levels", []) if isinstance(lv, dict) and "id" in lv}
-            modi = {}
-            for mode in m.get("modes", []):
-                if not isinstance(mode, dict) or "id" not in mode or mode.get("free"):
-                    continue      # freie Spiele haben keine Runde und melden nichts
-                modi[mode["id"]] = {"titel": str(mode.get("title", mode["id"])), "stufen": list(mode.get("levels") or stufen)}
-            datei = str(m.get("file") or name + ".html")
-            out[name] = {"name": name, "id": m.get("id"), "datei": datei, "titel": str(m.get("title", name)),
-                         "modi": modi, "stufen": stufen, "gebaut": (base / "dist" / datei).is_file()}
+    for manifest_path in [m for d in app_dirs(base) for m in sorted(d.glob("*/manifest.json"))]:
+        try:
+            m = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        name = manifest_path.parent.name
+        if name in out:
+            continue      # erster Bereich gewinnt (der Build bricht bei doppelten Namen ohnehin ab)
+        stufen = {lv["id"]: str(lv.get("title", lv["id"])) for lv in m.get("levels", []) if isinstance(lv, dict) and "id" in lv}
+        modi = {}
+        for mode in m.get("modes", []):
+            if not isinstance(mode, dict) or "id" not in mode or mode.get("free"):
+                continue      # freie Spiele haben keine Runde und melden nichts
+            modi[mode["id"]] = {"titel": str(mode.get("title", mode["id"])), "stufen": list(mode.get("levels") or stufen)}
+        datei = str(m.get("file") or name + ".html")
+        dateipfad = base / "dist" / datei
+        out[name] = {"name": name, "id": m.get("id"), "datei": datei, "titel": str(m.get("title", name)),
+                     "modi": modi, "stufen": stufen, "gebaut": dateipfad.is_file(), "dateipfad": str(dateipfad)}
     return out
 
 
@@ -122,7 +138,7 @@ def normalize(spec, katalog, quelle, prefix=""):
         return None, f"{quelle}: Übung muss eine Angabe mit app, modus und stufe sein"
     app = _app(katalog, spec.get("app"))
     if app is None:
-        return None, f"{quelle}: App {spec.get('app')!r} gibt es nicht in mathe-lernapps/apps/"
+        return None, f"{quelle}: App {spec.get('app')!r} gibt es nicht in den Lernapps"
     modus = str(spec.get("modus") or "").strip()
     if modus not in app["modi"]:
         return None, f"{quelle}: {app['name']} kennt den Modus {modus!r} nicht (möglich: {', '.join(app['modi'])})"
@@ -145,12 +161,12 @@ def normalize(spec, katalog, quelle, prefix=""):
     else:
         runde = None
     if not app["gebaut"]:
-        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (im Lernapps-Ordner bauen, z. B. Container: python3 tools/sammlung.py bauen {app['name']})"
+        return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (im Container: python3 tools/sammlung.py bauen {app['name']})"
     titel = str(spec.get("titel") or "").strip() or f"{app['modi'][modus]['titel']} – {app['stufen'].get(stufe, 'Stufe ' + str(stufe))}"
     return {
         "id": str(spec.get("id") or "").strip() or _slug(prefix, app["name"], modus, stufe),
         "titel": titel, "app": app["name"], "datei": app["datei"], "modus": modus, "stufe": stufe,
-        "profil": profil, "runde": runde, "pflicht": spec.get("pflicht") is True,
+        "profil": profil, "runde": runde, "pflicht": spec.get("pflicht") is True, "dateipfad": app["dateipfad"],
     }, None
 
 

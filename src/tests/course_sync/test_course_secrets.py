@@ -203,6 +203,18 @@ def test_remote_verification_expectations_use_sanitized_packages(application, co
     assert Path(str(school_expectations[0]["packagePath"])) == original
 
 
+def test_remote_verification_can_check_an_individually_published_chapter(application, course):
+    with (course / "index.mdx").open("a", encoding="utf-8") as index:
+        index.write('<Chapter src="./chapters/002-b/content.mdx" title="B" synced={false} />\n')
+    _build_chapter_package(application, course)
+    _build_chapter_package(application, course, "002-b")
+
+    full_course = application._remote_verification_expectations(course)
+    selected_chapter = application._remote_verification_expectations(course, chapter="002-b")
+    assert [Path(item["packagePath"]).parent.name for item in full_course] == ["001-a"]
+    assert [Path(item["packagePath"]).parent.name for item in selected_chapter] == ["002-b"]
+
+
 def test_sanitize_packages_for_target_keeps_identifier_and_reads_title(application, course):
     original = _build_chapter_package(application, course)
     packages = application.collect_h5p_upload_packages(course, "001-a")

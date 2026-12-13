@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 
 from material_core.lernstand import (
-    LernstandError, load, audit, unique_id, source_path, pdf_path,
+    LernstandError, load, audit, unique_id, online_sources, pdf_path,
 )
 
 
@@ -22,14 +22,8 @@ def _require(condition, message):
 
 
 def publication_entries(data, folder, root, solutions=False):
-    entries = []
-    for item in data['materialien']:
-        if not item.get('online', False):
-            continue
-        entries.append((item, 'quelle', source_path(folder, item['quelle'], root)))
-        if solutions and item.get('loesung_online', False) and item.get('loesung'):
-            entries.append((item, 'loesung', source_path(folder, item['loesung'], root)))
-    return entries
+    return [(item, role, source) for item in data['materialien']
+            for role, source in online_sources(item, folder, root, solutions)]
 
 
 def ensure_pdf(source, service, quarto=None):
