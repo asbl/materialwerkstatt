@@ -25,11 +25,12 @@ ROOT_DIR = workspace.root()
 sys.path.insert(0, str(SRC_DIR))
 import foerder_online  # noqa: E402  (liegt in src/)
 from material_core.import_helpers import slugify  # noqa: E402
-import pdf_erschliessung  # noqa: E402  (liegt in src/)
+from material_core import material_suche, pdf_erschliessung
 from material_core.builds import BuildFailure, BuildService
 from material_core.filesystem import atomic_write_text, text_revision
-from material_core.metadata import output_filename, read_metadata, set_fields, split_frontmatter
+from material_core.metadata import is_material_draft, output_filename, read_metadata, set_fields, split_frontmatter
 from material_core.present_build import APP_PATH, PresentBuildError, build_present
+from material_core.print_empfehlung import apply_empfehlung
 from quarto_render_guard import managed_render_environment
 QUARTO = os.environ.get("QUARTO", "quarto")
 PDFLATEX = os.environ.get("PDFLATEX", "pdflatex")
@@ -131,9 +132,9 @@ def _pattern_matches(path: Path, pattern: str) -> bool:
 
 
 def _is_excluded_material(path: Path) -> bool:
-    """Altmaterial-Ausschluss (frueher per Negations-Glob in _quarto.yml)."""
+    """Altmaterial und Entwürfe aus dem Sammelbuild ausnehmen."""
     parts = path.relative_to(ROOT_DIR).parts
-    return path.stem.endswith(("-old", "-entwurf")) or "alt" in parts
+    return path.stem.endswith(("-old", "-entwurf")) or "alt" in parts or is_material_draft(path)
 
 
 def _is_configured_qmd_source(path: Path, patterns: list[str] | None = None) -> bool:
@@ -399,6 +400,10 @@ def _build_tex_document(source_path: Path) -> Path:
     pdf_path = output_dir / f"{source_path.stem}.pdf"
     if not pdf_path.is_file():
         raise SystemExit(f"pdflatex hat kein PDF erzeugt: {source_path}")
+    try:
+        apply_empfehlung(pdf_path, source_path=source_path)
+    except Exception:
+        pass  # Voreinstellung ist best effort; der Build bleibt gueltig.
     pdf_dir = _pdf_dir(source_path)
     pdf_dir.mkdir(parents=True, exist_ok=True)
     target = pdf_dir / pdf_path.name
@@ -935,30 +940,30 @@ def layout_pruefen(_ctx, source: str | None = None) -> None:
 @task(name="material-index")
 def material_index(_ctx) -> None:
     """Textindex ueber den erschlossenen PDF-Bestand (wissen/) neu bauen: build/material-index.json."""
-    import material_suche
-
     index = material_suche.baue_index(ROOT_DIR / "wissen")
-    ohne_text = sum(dokument["ohne_text"] for dokument in index["dokumente"].values())
+    erschlossen = [dokument for dokument in index["dokumente"].values() if "quelle" not in dokument]
+    quellen = len(index["dokumente"]) - len(erschlossen)
+    ohne_text = sum(dokument["ohne_text"] for dokument in erschlossen)
     print(
-        f"Index gebaut: {len(index['dokumente'])} PDF(s) aus wissen/_pdf-erschliessung.json, "
-        f"{ohne_text} Seite(n) ohne Text (Scan? OCR mit inv erschliessung-ocr noetig)."
+        f"Index gebaut: {len(erschlossen)} PDF(s) aus wissen/_pdf-erschliessung.json, "
+        f"{quellen} Quelle(n) der Wissensbasis; "
+        f"{ohne_text} erschlossene Seite(n) ohne Text (Scan? OCR mit inv erschliessung-ocr noetig)."
     )
 
 
 @task(name="material-suche", positional=["begriff"], optional=["limit", "aktualisieren"])
 def material_suche_task(_ctx, begriff: str, limit: int = 20, aktualisieren: bool = False) -> None:
-    """Erschlossene PDFs der Wissensbasis durchsuchen (baut den Index, falls er fehlt; --aktualisieren erzwingt Neubau)."""
-    import material_suche
-
-    index = material_suche.lade_index(ROOT_DIR)
-    if index is None or aktualisieren:
+    """Erschlossene PDFs und Quellen der Wissensbasis durchsuchen (baut den Index, falls er fehlt oder veraltet ist; --aktualisieren erzwingt Neubau)."""
+    index = None if aktualisieren else material_suche.lade_index(ROOT_DIR, migrieren=True)
+    if index is None or index.get("version", 1) < 2:
         index = material_suche.baue_index(ROOT_DIR / "wissen")
     treffer = material_suche.suche(index, begriff, int(limit))
     if not treffer:
         print("Keine Treffer.")
         return
     for treffer in treffer:
-        print(f"[{treffer.pfad} · Seite {treffer.seite}]\n    {treffer.ausschnitt}")
+        einheit = "Seite" if treffer.einheit == "seite" else "Abschnitt"
+        print(f"[{treffer.pfad} · {einheit} {treffer.seite}]\n    {treffer.ausschnitt}")
 
 
 @task(
@@ -1220,7 +1225,9 @@ def material_ui_server(_ctx, action: str = "status") -> None:
 @task(name="material-ui", optional=["host", "port"], help={"no_open": "Browser nicht automatisch öffnen"})
 def material_ui(_ctx, host: str = "127.0.0.1", port: int = 8765, no_open: bool = False, debug: bool = False) -> None:
     """Start the local worksheet material import web app."""
-    _restart_existing_material_ui(host, int(port))
+    from material_ui.desktop import stop_existing_server
+
+    stop_existing_server(host, int(port))
     try:
         from material_ui.app import run as run_material_ui
     except ModuleNotFoundError as error:
@@ -1350,94 +1357,6 @@ def pdf_erschliessen(
         if qmd_ordner is None or not qmd_ordner.is_dir():
             raise FileNotFoundError(verlinken)
         _verlinse_importierte_pdfs(qmd_ordner, ziel, trocken)
-
-
-def _restart_existing_material_ui(host: str, port: int) -> None:
-    pids = _listening_pids(port)
-    if not pids:
-        return
-    own_pids = [pid for pid in pids if _is_material_ui_process(pid)]
-    unknown_pids = sorted(set(pids) - set(own_pids))
-    if unknown_pids:
-        rendered = ", ".join(str(pid) for pid in unknown_pids)
-        raise SystemExit(f"Port {host}:{port} ist durch einen fremden Prozess belegt: {rendered}")
-    for pid in sorted(set(own_pids)):
-        print(f"Beende laufende Material-UI auf {host}:{port} (PID {pid}) ...")
-        _terminate_process(pid)
-
-
-def _listening_pids(port: int) -> list[int]:
-    if shutil.which("lsof"):
-        result = run(
-            ["lsof", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"],
-            cwd=ROOT_DIR,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        return [int(line) for line in result.stdout.splitlines() if line.strip().isdigit()]
-    return _listening_pids_from_proc(port)
-
-
-def _listening_pids_from_proc(port: int) -> list[int]:
-    inodes: set[str] = set()
-    port_hex = f"{port:04X}"
-    for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
-        if not table.exists():
-            continue
-        for line in table.read_text(encoding="utf-8").splitlines()[1:]:
-            columns = line.split()
-            if len(columns) < 10:
-                continue
-            local_address, state, inode = columns[1], columns[3], columns[9]
-            if state == "0A" and local_address.rsplit(":", 1)[-1] == port_hex:
-                inodes.add(inode)
-    if not inodes:
-        return []
-    pids: set[int] = set()
-    for proc in Path("/proc").glob("[0-9]*"):
-        try:
-            # Fremde Prozesse (andere Benutzer) lassen ihre Dateideskriptoren nicht lesen.
-            descriptors = list((proc / "fd").iterdir())
-        except OSError:
-            continue
-        for fd in descriptors:
-            try:
-                target = fd.readlink()
-            except OSError:
-                continue
-            match = re.fullmatch(r"socket:\[(\d+)\]", str(target))
-            if match and match.group(1) in inodes:
-                pids.add(int(proc.name))
-                break
-    return sorted(pids)
-
-
-def _is_material_ui_process(pid: int) -> bool:
-    proc = Path("/proc") / str(pid)
-    try:
-        cwd = proc.joinpath("cwd").resolve()
-        command = proc.joinpath("cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-    except OSError:
-        return False
-    # Der eigene Server ist an seinem Pfad erkennbar, auch mit frueher anderem Inhaltsordner.
-    if str(CODE_DIR / "src/material_ui/desktop.py") in command:
-        return True
-    if cwd not in {ROOT_DIR, CODE_DIR}:
-        return False
-    return "material-ui" in command or "material_ui.app" in command
-
-
-def _terminate_process(pid: int) -> None:
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    for _ in range(20):
-        if not (Path("/proc") / str(pid)).exists():
-            return
-        time.sleep(0.1)
-    os.kill(pid, signal.SIGKILL)
 
 
 @task(
@@ -1870,15 +1789,16 @@ def build_prune(_ctx, aelter_als: int | None = None, trocken: bool = False) -> N
 
 @task(name="wissen-update", optional=["fach"])
 def wissen_update(_ctx, fach: str | None = None, no_index: bool = False, ocr: bool = False,
-                  komprimieren: bool = False, bilder: bool = False) -> None:
-    """Scan ressourcen/quellen/<fach>/, extract texts, refresh the index. --ocr reads scans, --komprimieren shrinks PDFs, --bilder extracts images."""
-    if ocr:
+                  komprimieren: bool = False, bilder: bool = False, textebene: bool = False) -> None:
+    """Scan ressourcen/quellen/<fach>/, extract texts, refresh the index. --ocr reads scans, --komprimieren shrinks PDFs, --textebene embeds the OCR text into scans, --bilder extracts images."""
+    if ocr or textebene:
         _require_plugin("ocr", "tesseract")
     if komprimieren:
         _require_plugin("ocr", "ghostscript")
     from wissensbasis import pipeline
 
-    pipeline.update(fach, reindex=not no_index, ocr_all=ocr, compress=komprimieren, extract_images=bilder)
+    pipeline.update(fach, reindex=not no_index, ocr_all=ocr, compress=komprimieren, extract_images=bilder,
+                    text_layer=textebene)
 
 
 @task(name="wissen-web", positional=["url"], optional=["fach", "name"])
@@ -1921,6 +1841,16 @@ def wissen_komprimieren(_ctx, fach: str | None = None, match: str | None = None,
     pipeline.compress(fach, match, int(limit) if limit else None, dry_run=trocken, again=erneut)
 
 
+@task(name="wissen-textebene", optional=["fach", "match", "limit"])
+def wissen_textebene(_ctx, fach: str | None = None, match: str | None = None, limit: int | None = None,
+                     trocken: bool = False, erneut: bool = False) -> None:
+    """Embed an invisible, searchable text layer into scanned PDFs (after OCR and compression); replaces the file and migrates hashes. --trocken changes nothing."""
+    _require_plugin("ocr", "tesseract")
+    from wissensbasis import pipeline
+
+    pipeline.text_layer(fach, match, int(limit) if limit else None, dry_run=trocken, again=erneut)
+
+
 @task(name="wissen-bilder", optional=["fach", "match"])
 def wissen_bilder(_ctx, fach: str | None = None, match: str | None = None, erneut: bool = False) -> None:
     """Extract embedded PDF images with page references into wissen/<fach>/bilder/. Use --match to narrow by source."""
@@ -1933,7 +1863,7 @@ def wissen_bilder(_ctx, fach: str | None = None, match: str | None = None, erneu
 def erschliessung_ocr(_ctx, match: str | None = None, limit: int | None = None) -> None:
     """OCR the PDFs of the Erschliessung registry that have no text layer (scans under wissen/)."""
     _require_plugin("ocr", "tesseract")
-    from pdf_erschliessung import ocr_erschlossene
+    from material_core.pdf_erschliessung import ocr_erschlossene
 
     zaehler = ocr_erschlossene(match=match or None, limit=int(limit) if limit else None)
     print(", ".join(f"{key} {wert}" for key, wert in sorted(zaehler.items())))
@@ -1944,7 +1874,7 @@ def erschliessung_komprimieren(_ctx, match: str | None = None, limit: int | None
                                trocken: bool = False, erneut: bool = False) -> None:
     """Shrink the PDFs of the Erschliessung registry, check quality, replace them and migrate their hashes."""
     _require_plugin("ocr", "ghostscript", "tesseract")
-    from pdf_erschliessung import komprimiere_erschlossene
+    from material_core.pdf_erschliessung import komprimiere_erschlossene
 
     zaehler = komprimiere_erschlossene(match=match or None, limit=int(limit) if limit else None,
                                        trocken=trocken, erneut=erneut)

@@ -3,6 +3,10 @@
 // Ein Handler erhält `{ path, pdf, url, browserPrint }` und liefert `false`, wenn er den
 // Druck nicht übernimmt; dann öffnet der Kern wie bisher den Druckdialog des Browsers.
 // Der zuletzt registrierte Handler gewinnt.
+// Das Ereignis `material:print-started` feuert bei jedem Druckstart genau einmal: bei
+// Browserdialog über browserPrintPdf, bei Plugin-Handler ohne browserPrint() direkt im
+// Kern (siehe printCurrentPdf in app.js) – Plugins wie ein Druckverlauf können sich
+// darauf verlassen.
 export function createPrintHandlerRegistry() {
   const handlers = [];
   return {

@@ -91,6 +91,23 @@ def test_quarto_build_keeps_source_and_configured_output(tmp_path, monkeypatch):
     assert not (tmp_path / "druck.pdf").exists()
 
 
+def test_draft_build_keeps_copied_output_file_separate(tmp_path, monkeypatch):
+    monkeypatch.setenv('MATERIAL_RENDERER', 'quarto')
+    source = tmp_path / 'blatt-draft.qmd'
+    source.write_text('---\noutput-file: druck.pdf\n---\n# Entwurf\n')
+    original = tmp_path / 'build/pdf/druck.pdf'
+    write_pdf(original)
+    before = original.read_bytes()
+
+    def render(command, **kwargs):
+        write_pdf(Path(command[2]).parent / command[command.index('--output') + 1])
+        return subprocess.CompletedProcess(command, 0, stdout='Success')
+
+    result = BuildService(tmp_path, render).build_document(source)
+    assert result.pdf_path == original.with_name('blatt-draft.pdf')
+    assert original.read_bytes() == before
+
+
 def test_concurrent_render_copy_race_is_retried(tmp_path, monkeypatch):
     monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = tmp_path / "blatt.qmd"

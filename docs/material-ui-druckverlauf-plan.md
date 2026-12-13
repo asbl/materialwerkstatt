@@ -70,6 +70,13 @@ Das DOM-Ereignis genügt für den Anfang. Sauberer ist ein deklarierter Host-Hoo
 `static/plugins/loader.js`), samt Eintrag in `static/api-contract.json`. Empfehlung: Hook
 einführen, sobald ein zweites Plugin darauf hört; bis dahin das DOM-Ereignis.
 
+**Stand 2026-12 (Umsetzung als privates projektlokales Plugin):** Unter `plugins/drucker/`
+(git-ignoriert, Quelle „project“, vorab aktiv) liegt eine private Fassung mit Tab „Drucker“
+und den Routen unter `/api/plugins/drucker/` samt Interface `@print-history` (inkl.
+`PATCH /ereignis/<id>` für CUPS-Nachträge). Das Ereignis `material:print-started` feuert
+inzwischen bei jedem Druckstart genau einmal, auch wenn ein Plugin-Handler den Druck ohne
+`browserPrint()` übernommen hat (`printCurrentPdf` in `static/app.js` feuert dann selbst).
+
 ## Meilensteine
 
 | Stufe | Inhalt |
