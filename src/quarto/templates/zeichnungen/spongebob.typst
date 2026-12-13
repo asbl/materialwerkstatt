@@ -1,0 +1,79 @@
+// Zeichnungs-Katalog: Kopfuebung "SpongeBob".
+#let feld() = platz(width: 10mm)
+#let tiefblau = rgb("#123947")
+#let meerblau = rgb("#00677a")
+#let alge(x, hoehe) = for (i, dy) in range(int(hoehe / 1.6mm)).map(i => (i, i * 1.6mm)) {
+  place(bottom + left, dx: x + if calc.even(i) { 0mm } else { 0.9mm }, dy: -dy - 1.2mm,
+    ellipse(width: 1.7mm, height: 2.4mm, fill: rgb("#3f9b4f"), stroke: none))
+}
+#let meer = {
+  place(bottom + left, dx: -3mm, dy: 1.5mm, polygon(fill: rgb("#f3d98b"), stroke: none,
+    ..range(0, 81).map(i => (i * 2.5mm, if calc.even(i) { -2.2mm } else { -1.4mm })),
+    (200mm, 0mm), (0mm, 0mm)))
+  alge(72mm, 9mm)
+  alge(76mm, 6mm)
+  alge(112mm, 7.5mm)
+  alge(140mm, 9mm)
+  alge(144mm, 5.5mm)
+  for (x, y, r) in ((80mm, 1.5mm, 0.9mm), (82mm, 4.5mm, 0.6mm), (116mm, 2.4mm, 0.7mm), (135mm, 3mm, 0.5mm), (148mm, 1.2mm, 0.8mm)) {
+    place(top + left, dx: x, dy: y, circle(radius: r, stroke: 0.5pt + white))
+  }
+}
+#let kopf(gruppe, loesung: false) = block(width: 100%, below: 2.4mm)[
+  #block(
+    width: 100%, radius: 2mm, inset: (x: 3mm, y: 1.5mm),
+    fill: if loesung { white } else { rgb("#b9e4ef") },
+    stroke: if loesung { 0.7pt + meerblau } else { none },
+    clip: true,
+  )[
+    #if not loesung { meer }
+    #grid(
+      columns: (11mm, 1fr, auto), gutter: 3mm, align: left + horizon,
+      image("bilder/kopfbild.png", height: 13mm),
+      text(font: title-font, size: 17pt, weight: "bold", fill: tiefblau)[Kopfübung],
+      box(fill: if loesung { tiefblau } else { meerblau }, radius: 1mm, inset: (x: 3mm, y: 1.4mm))[
+        #text(weight: "bold", fill: white)[#if loesung [Lösungen für Gruppe #gruppe] else [Gruppe #gruppe]]
+      ],
+    )
+  ]
+]
+#let kreis(zahl) = box(
+  width: 8mm, height: 5.4mm, radius: 3mm, stroke: 0.7pt,
+  align(center + horizon, str(zahl)),
+)
+#let quadratzahlen(zahlen, loesungen: ()) = grid(
+  columns: (13mm,) * zahlen.len(), align: center + horizon,
+  ..zahlen.map(zahl => if zahl in loesungen { kreis(zahl) } else { str(zahl) }),
+)
+// Positionen aus dem 460 × 95 großen Modell des Rechenstrich-Shortcuts.
+#let sprungfelder(modell) = block(width: 86mm, height: 19mm)[
+  #modell
+  #for knoten in (45 + 365 / 3, 410) {
+    place(top + left, dx: knoten / 460 * 86mm - 5mm, dy: 13.3mm, feld())
+  }
+  #place(top + left, dx: 57.9mm, dy: -0.9mm,
+    box(width: 15mm, height: 5.05mm, fill: white,
+      align(center + horizon, [$+$ #feld()]),
+    ),
+  )
+]
+#let kreuz(spalten, summe: none, ..zellen) = {
+  let tafel = table(
+    columns: (9mm,) + (13mm,) * (spalten - 1), rows: 6mm,
+    inset: 0pt, align: center + horizon, stroke: 0.6pt + luma(145),
+    fill: (x, y) => if x == 0 or y == 0 { luma(246) },
+    ..zellen.pos(),
+  )
+  if summe == none { return tafel }
+  // Klammer unter den Teilprodukten: zusammen ergeben sie die Summe.
+  let breite = 13mm * (spalten - 1)
+  stack(
+    tafel,
+    pad(left: 9mm + 1mm, top: 0.8mm, box(width: breite - 2mm, height: 1.6mm,
+      stroke: (left: 0.8pt + tiefblau, right: 0.8pt + tiefblau, bottom: 0.8pt + tiefblau))),
+    pad(left: 9mm, top: 0.6mm, box(width: breite, align(center, text(weight: "bold", fill: tiefblau, summe)))),
+  )
+}
+#let lizenz() = block(above: 2pt)[#set text(size: 6.5pt, fill: gray)
+  #text[Bild: SpongeBob Schwammkopf · © Nickelodeon (NickRewind) · Quelle: #link("https://commons.wikimedia.org/wiki/File:SpongeBob_SquarePants_character.png")[Wikimedia Commons] · Lizenz: #link("https://creativecommons.org/licenses/by/3.0/deed.de")[CC BY 3.0] · für die Verwendung verkleinert.]
+]

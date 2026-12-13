@@ -74,6 +74,86 @@ LaTeX und HTML.
 `namenszeile: false` im YAML-Kopf blendet die Namenszeile auf den
 Folgeseiten der LaTeX-Klausurvorlage aus.
 
+### Lernkarten
+
+`::: {.lernkarten}` erzeugt zweiseitige Lernkarten. Jede Listeneintrag hat die Form
+`kennung | Kategorie | Vorderseite :: Rückseite`; Kennungen dürfen nur Buchstaben,
+Ziffern und `_` enthalten. Vorder- und Rückseite dürfen Markdown, Formeln und
+Absätze enthalten. `pro_zeile` (Standard 2) und `zeilen` (Standard 4) bestimmen
+das Raster. Der Filter erzeugt die Kartenzeilen und -blätter sowie die
+gespiegelten Rückseiten und Seitenumbrüche selbst.
+
+```markdown
+::: {.lernkarten titel="Mein Körper" pro_zeile="2" zeilen="4"}
+- sk1 | Skelett | Wozu ist das Skelett da? :: Es ist das Gerüst des Körpers.
+- ge1 | Gelenke | Was ist ein Gelenk? :: Eine Verbindung zwischen zwei Knochen.
+:::
+```
+
+Für LaTeX müssen `kartev`, `karter`, `kartenzeile` und `kartenblatt` aus
+`sachkunde-header.tex` geladen sein. Für Typst entsteht ein einfaches Raster mit
+den Vorderseiten.
+
+### Typst-Vorlage und Banner
+
+Vorlagenanweisungen gehören nicht in den Inhalt, sondern in den YAML-Kopf.
+`exam.lua` setzt daraus den Typst-Preamble zusammen:
+
+```yaml
+typst-vorlage: "assets/vorlage.typst"   # #import "...": *
+typst-blatt: "eis"                       # #show: blatt.with("eis")
+typst-banner: "eis"                      # #banner("eis")
+typst-ueberschriften:                    # #show heading: ...
+  schrift: heading-font
+  groesse: 13pt
+  oben: 14pt
+  unten: 4pt
+  farbe: primary
+```
+
+Weitere Banner im Dokument entstehen mit `[Banner tor]` oder
+`[Banner tor | titelzeile=false]`. Für LaTeX erzeugen diese Angaben nichts.
+
+Layout-Raster werden als `::: {.columns}`-Divs mit
+`::: {.column width="..."}`-Kindern geschrieben.
+
+### Zeichnungs-Katalog
+
+Wiederkehrende Zeichnungen liegen als Typst-Assets unter
+`src/quarto/templates/zeichnungen/<name>.typst` und werden über
+`typst-zeichnungen: <name>` in den Preamble geladen. Die Aufrufe stehen als
+Marker im Inhalt; `src/quarto/filters/zeichnungen.lua` übersetzt sie:
+
+```markdown
+[Zeichnung kopf | A]
+[Zeichnung kopf | B | loesung]
+[Zeichnung quadratzahlen | 121,144 | loesungen=144]
+[Zeichnung kreuz | 3 | summe=408 | ·,30,4,12,360,48]
+[Zeichnung lizenz]
+
+[Zeichnung sprungfelder]
+[Modell rechenstrich | ...]
+[/Zeichnung]
+```
+
+Neue Zeichnung: Asset anlegen und in `zeichnungen.lua` einen Aufruf ergänzen.
+Für LaTeX erzeugen die Marker nichts.
+
+Die Typst-Helfer der Vorlagen stehen ebenfalls als Inline-Marker zur Verfügung:
+`[Lücke 18mm]` → `#gap(18mm)`, `[Freiraum 4mm]` → `#h(4mm)`,
+`[Linien 2]` → `#ruled(2)` und `[Zeilenumbruch]` → `#linebreak()`.
+Verschachtelte Grids werden als `:::: {.columns}` mit `::: {.column width="…"}`
+und `:::`/`::::` geschrieben; Tabellen als Markdown-Tabellen.
+
+**Wichtig für bestehende Dokumente:** Solange ein QMD `template-release` angibt,
+setzt der Build `MATERIAL_TEMPLATE_FILTER_DIR` auf die eingefrorenen Filter der
+Version – neue Marker aus `exam.lua` wirken dort **nicht**. Vor der Umstellung
+eines gepinnten Dokuments muss dessen Versionsbindung auf eine neue Freigabe
+gehoben werden (`template-versions` bzw. `template-freigeben`); das bloße
+Entfernen der Bindung kann umgekehrt ältere, nur im Snapshot vorhandene
+Shortcuts wegbrechen lassen. Neue Shortcuts daher zuerst an unpinnenten oder
+neu freigegebenen Dokumenten einsetzen.
+
 ### Selbsteinschätzung
 
 `::: {.kompetenz stufe="1"}` umschließt eine Kann-Aussage mit Feldern zur

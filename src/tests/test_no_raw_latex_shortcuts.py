@@ -101,8 +101,10 @@ def strip_frontmatter(text):
 def block_level_mask(body):
     """Markiert Zeichen, die auf Blockebene stehen.
 
-    Blockebene heisst: keine offene {} -Klammer, keine offene \\begin{...}-Umgebung
-    und kein Code-Block. Nur dort kann Pandoc einen Shortcut einsetzen.
+    Blockebene heisst: keine offene {} -Klammer, keine offene \\begin{...}-Umgebung,
+    kein Code-Block und keine Formel. Nur dort kann Pandoc einen Shortcut einsetzen.
+    In Formeln ($...$, $$...$$, \\(...\\), \\[...\\]) sind LaTeX-Befehle wie \\platz
+    oder \\frac zulaessig; ein Markdown-Shortcut wuerde dort als Text gerendert.
     """
     mask = [False] * len(body)
     brace = environment = 0
@@ -129,9 +131,28 @@ def block_level_mask(body):
                 # Escapte Klammer: zaehlt nicht zur Tiefe.
                 index += 2
                 continue
+            if following in "([":
+                # Formel: Shortcuts greifen dort nicht.
+                closing = "\\)" if following == "(" else "\\]"
+                end = body.find(closing, index + 2)
+                end = length if end == -1 else end + 2
+                for position in range(index, end):
+                    mask[position] = False
+                index = end
+                continue
             match = re.match(r"\\(begin|end)\{", body[index:])
             if match:
                 environment = max(environment + (1 if match.group(1) == "begin" else -1), 0)
+        elif character == "$":
+            # Doppeltes $ ist eine Display-Formel, einfaches eine Inline-Formel.
+            delimiter = "$$" if body.startswith("$$", index) else "$"
+            end = body.find(delimiter, index + len(delimiter))
+            if end != -1:
+                end += len(delimiter)
+                for position in range(index, end):
+                    mask[position] = False
+                index = end
+                continue
         elif character == "{":
             brace += 1
         elif character == "}":
@@ -179,6 +200,14 @@ def load_baseline():
 
 _skip_ohne_inhalt = (pytest.mark.skipif(not Path("unterricht").is_dir(), reason="unterricht/ nicht ausgecheckt")
                      if pytest else (lambda funktion: funktion))
+
+
+def test_formeln_zaehlen_nicht_als_rohe_kurzbefehle():
+    # \\platz in einer Formel ist zulaessig; der Shortcut wuerde dort als Text erscheinen.
+    assert scan_text(r"$40:2=\platz[1cm]$ und $x=\frac12$")["antwortfeld"] == 0
+    assert scan_text(r"\[\platz[1cm]\] und \(x=\frac12\)")["antwortfeld"] == 0
+    # Auf Blockebene bleibt der Kurzbefehl ein Fund.
+    assert scan_text("\\platz[1cm]")["antwortfeld"] == 1
 
 
 @_skip_ohne_inhalt
