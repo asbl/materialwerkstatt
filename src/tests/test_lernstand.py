@@ -8,17 +8,7 @@ import pytest
 from ruamel.yaml import YAML
 from material_core import lernstand as ls
 from material_ui.plugins.lernstand import export as publication
-
-
-def stamp_pdf(root, source):
-    from material_core.builds import BuildService
-    service = BuildService(root, None)
-    pdf = ls.pdf_path(source, root)
-    stat = pdf.stat()
-    stamp = service.render_stamp(source)
-    stamp.parent.mkdir(parents=True, exist_ok=True)
-    stamp.write_text(json.dumps({'pdf': pdf.relative_to(root).as_posix(), 'mtime_ns': stat.st_mtime_ns,
-        'size': stat.st_size, 'signature': service.render_signature(source, source.read_text())}))
+from pdf_support import stamp_pdf
 
 
 @pytest.fixture
@@ -237,6 +227,22 @@ def test_concurrent_manifest_edit_keeps_previous_export(unit):
     with pytest.raises(ls.LernstandError, match='während des Exports geändert'):
         publication.export(folder, root, build=edit_manifest)
     assert (target / 'paket.zip').read_bytes() == previous
+
+
+@pytest.mark.parametrize('role', ['quelle', 'loesung'])
+def test_draft_excluded_from_both_publication_formats(unit, role):
+    import foerder_online
+    root, folder, data = unit
+    sheet = data['materialien'][1]
+    sheet.update(loesung_online=True, online_pfad='basis/blatt.pdf')
+    sheet[role] = 'blatt-draft.qmd'
+    (folder / sheet[role]).write_text('Entwurf')
+    save(folder, data)
+    entries = publication.publication_entries(data, folder, root, solutions=True)
+    plan = foerder_online.plane(root, root / 'build/foerder-online', loesungen=True)
+    expected = ['blatt.qmd'] if role == 'loesung' else []
+    assert [source.name for item, _, source in entries if item['id'] == 'blatt'] == expected
+    assert [entry.qmd.name for entry in plan.eintraege] == expected
 
 
 def test_legacy_export_accepts_manifest_in_another_grade(unit):

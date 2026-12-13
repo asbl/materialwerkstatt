@@ -137,8 +137,7 @@ def plane(repo: Path, ziel: Path, *, loesungen: bool = False, alles: bool = Fals
             if not item.get("online_pfad") and not alles:
                 plan.uebersprungen.append(manifest.parent / Path(item["quelle"]).parent)
                 continue
-            for role in (["quelle", "loesung"] if loesungen and item.get("loesung_online", False) and "loesung" in item else ["quelle"]):
-                source = lernstand.source_path(manifest.parent, item[role], repo)
+            for role, source in lernstand.online_sources(item, manifest.parent, repo, loesungen):
                 pdf = lernstand.pdf_path(source, repo)
                 relative = Path(item.get("online_pfad", f"{data['id']}/{item['kompetenz']}/{item['stufe']}/{pdf.name}"))
                 if role == "loesung":
