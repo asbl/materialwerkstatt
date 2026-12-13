@@ -399,10 +399,17 @@ Kursaktivität wird wie bisher ueber `confirmDiscardOrSave()` abgesichert, bevor
 Ansicht wechselt. Ansichten mit `replacesWorkspace` (heute das Schulbuchregal) besetzen
 die Arbeitsfläche selbst; der Kern liest das ueber `views.replacesWorkspace(id)`, nimmt
 den Dokumentpfad aus der Adresse und holt ihn beim Wechsel in die Ordneransicht zurueck.
-Die zuletzt gewaehlte Ansicht steht unter
+Die zuletzt gewaehlte Kernansicht steht unter
 `localStorage["material-ui:active-view"]` und wird beim Neuladen wiederhergestellt;
-Plugin-Ansichten werden erst nach dem Laden des Plugins zurueckgeholt, unbekannte IDs
-fallen auf die Ordneransicht zurueck. Der Rail laesst sich bei vielen Ansichten scrollen.
+menüartige Plugin-Ansichten (z. B. „Drucker“, ohne `replacesWorkspace`) werden nicht
+persistiert und nicht wiederhergestellt – sie erscheinen nur, solange man ihren Tab
+klickt; unbekannte IDs fallen auf die Ordneransicht zurueck. Menüartige Plugin-Ansichten
+lassen sich ausserdem wegklicken (Klick ausserhalb des Index schliesst sie). Der Rail
+laesst sich bei vielen Ansichten scrollen. Reihenfolge und Sichtbarkeit der Tabs sind
+wählbar und liegen in `localStorage["material-ui:rail-layout"]` (`{ order, hidden }`):
+unten in der Rail erscheinen ausgeblendete Tabs als Symbole in halber Grösse, zwei
+nebeneinander, und darunter der aufklappbare „Mehr“-Bereich zum Hoch-/Runterschieben
+und Ein-/Ausblenden (die aktive Ansicht bleibt eingeblendet).
 
 Die Materialnavigation führt fest durch Fach → Klasse → Thema, jeweils mit Pfad und
 Zurück-Funktion. Fach- und Klassen-Tags erscheinen nicht als Themen. Schuljahr,
@@ -479,6 +486,12 @@ registrierte Handler gewinnt, die Rückgabe ist eine Abmeldefunktion. Ein Plugin
 druckt, meldet den Start ebenfalls als `material:print-started` (zusätzlich `copies`,
 `printer`, `source`). Das externe Plugin `lerngruppen` nutzt den Haken für Direktdruck über
 CUPS mit Exemplarzahl aus der Lerngruppe und Duplex nach Seitenformat.
+
+Zusätzlich übergibt der Kern die materialabhängige **Druckempfehlung** an den Handler
+(`empfehlung: { modus, label, grund, … }`) und an `material:print-started`; abrufbar ist sie
+unter `GET /api/print-empfehlung?path=…`. Der Browserdialog selbst zeigt sie nur als Hinweis,
+da er sich nicht per JavaScript voreinstellen lässt. Regeln und Schichten stehen in
+`docs/material-druckempfehlung.md`.
 
 ## Private Projekt-Plugins
 
@@ -1046,6 +1059,8 @@ Die Volltextsuche bewertet passende QMDs, Decks und erschlossene Original-PDFs a
 PDF-Treffer zeigen einen Ausschnitt und öffnen die passende Seite im PDF-Viewer.
 Fach, Klasse, Typ, Tags, PDF-Status und Filterchips gelten
 auch für Volltexttreffer; Metadaten- und Volltexttreffer werden gemeinsam sortiert.
+Bei „Relevanz“ zählen Treffer in Titeln und Tags stärker als häufige Vorkommen
+im Volltext. Eine zusammenhängende Wortfolge im Titel zählt besonders.
 Beim Ändern der Suche werden laufende Anfragen abgebrochen und verspätete
 Antworten verworfen. Umlaute sind auch über ae/oe/ue auffindbar.
 
