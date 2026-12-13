@@ -57,6 +57,8 @@ registry.registerView({ id: "tagTree", title: "Tags: Baum", icon: "tag", button:
     calls.push("prepare:tagTree");
   },
   onActivate: () => calls.push("activate:tagTree") });
+// Rail-Layout startet in Registrierungsreihenfolge, nichts ist ausgeblendet.
+assert.deepEqual(registry.railLayout(), { order: ["folder", "tagTree"], hidden: [] });
 // Unbekannte Ansichten werden abgewiesen, der Zustand bleibt unberuehrt.
 assert.equal(await registry.switchTo("kalender"), false);
 assert.equal(state.navigationView, "folder");
@@ -155,3 +157,84 @@ def test_asset_version_is_stable_and_independent_of_cwd():
     version = application_version()
     assert len(version) == 64
     assert application_version() == version
+
+
+def test_browser_rail_tabs_reorder_hide_and_restore_after_reload(tmp_path):
+    if sync_playwright is None:
+        pytest.skip("Playwright ist nicht installiert")
+    write_qmd(tmp_path / "unterricht" / "a.qmd", "---\ntitle: Blatt A\ntags: [mathe]\n---\n\nText A\n")
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    assert app.test_client().post("/api/tags/root", json={"tag": "mathe", "root": True}).status_code == 200
+    try:
+        with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+            from playwright.sync_api import expect
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.add_init_script('localStorage.setItem("material-ui:auto-render", "false"); localStorage.setItem("material-ui:active-view", "folder")')
+            page.goto(url, wait_until="networkidle")
+            page.wait_for_selector("#viewRail .rail-footer")
+
+            def rail_order():
+                return page.evaluate(
+                    "[...document.querySelectorAll('#viewRail > .index-rail-button:not(.rail-more-toggle)')]"
+                    ".map((button) => button.id).filter(Boolean)"
+                )
+
+            # Startreihenfolge: Ordner steht vor Material.
+            order = rail_order()
+            assert order.index("folderViewButton") < order.index("tagTreeViewButton")
+
+            # „Mehr“ klappt den Bereich zum Anordnen und Ausblenden auf.
+            page.locator("#railMoreToggle").click()
+            expect(page.locator("#railMorePanel")).to_be_visible()
+            assert page.locator("#railMoreToggle").get_attribute("aria-expanded") == "true"
+
+            # Reihenfolge waehlbar: „Material“ einen Platz nach unten verschieben.
+            page.locator('.rail-more-row [data-rail-id="tagTree"][data-rail-action="down"]').click()
+            moved = rail_order()
+            expected = list(order)
+            index = expected.index("tagTreeViewButton")
+            expected[index], expected[index + 1] = expected[index + 1], expected[index]
+            assert moved == expected
+            saved = json.loads(page.evaluate("localStorage.getItem('material-ui:rail-layout')"))
+            assert "tagTree" in saved["order"]
+
+            # Tab ausblenden (per JS-Klick, damit der Fokus auf dem Rail-Knopf bleibt):
+            # Hauptknopf verschwindet, unten erscheint das halb grosse Symbol, der Fokus wandert dorthin.
+            page.locator("#tagTreeViewButton").focus()
+            page.evaluate('document.querySelector(\'[data-rail-id="tagTree"][data-rail-action="toggle-hidden"]\').click()')
+            expect(page.locator("#tagTreeViewButton")).to_be_hidden()
+            expect(page.locator('.rail-mini-grid .rail-mini[data-rail-mini="tagTree"]')).to_be_visible()
+            assert page.evaluate("document.activeElement?.dataset.railMini") == "tagTree"
+            saved = json.loads(page.evaluate("localStorage.getItem('material-ui:rail-layout')"))
+            assert saved["hidden"] == ["tagTree"]
+
+            # Panel schliessen (Escape), dann Klick auf das Mini-Symbol unten:
+            # damit schaltet die Ansicht trotzdem um.
+            page.keyboard.press("Escape")
+            expect(page.locator("#railMorePanel")).to_be_hidden()
+            page.locator('.rail-mini[data-rail-mini="tagTree"]').click()
+            expect(page.locator("#indexTitle")).to_have_text("Material finden")
+            # Zurueck auf die aktive Kernansicht, damit „Material“ nach dem Neuladen
+            # nicht die aktive (und damit nicht ausblendbare) Ansicht ist.
+            page.locator("#folderViewButton").click()
+            expect(page.locator("#indexTitle")).to_have_text("Ordner und Dateien")
+
+            # Neuladen stellt Reihenfolge und Ausblendung wieder her.
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector("#viewRail .rail-footer")
+            expect(page.locator("#tagTreeViewButton")).to_be_hidden()
+            expect(page.locator('.rail-mini-grid .rail-mini[data-rail-mini="tagTree"]')).to_be_visible()
+            assert rail_order() == moved
+
+            # Ueber „Mehr“ laesst sich der Tab wieder einblenden.
+            page.locator("#railMoreToggle").click()
+            page.locator('.rail-more-row [data-rail-id="tagTree"][data-rail-action="toggle-hidden"]').click()
+            expect(page.locator("#tagTreeViewButton")).to_be_visible()
+            expect(page.locator('.rail-mini-grid .rail-mini[data-rail-mini="tagTree"]')).to_be_hidden()
+            saved = json.loads(page.evaluate("localStorage.getItem('material-ui:rail-layout')"))
+            assert saved["hidden"] == []
+            browser.close()
+    finally:
+        app.extensions["material_runtime"].close()

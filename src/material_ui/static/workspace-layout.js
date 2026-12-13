@@ -1,4 +1,4 @@
-export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoaded }) {
+export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoaded, onNavigationClosed }) {
   const INDEX_WIDTH_KEY = "material-ui:index-width";
   const INDEX_WIDTH_MIN = 240;
   const INDEX_WIDTH_MAX = 480;
@@ -107,11 +107,16 @@ export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoa
       const focusWasInside = elements.workspace.contains(document.activeElement);
       elements.workspace.classList.remove("navigation-open");
       navigation.setAttribute("aria-expanded", "false");
-      if (wasOpen && focusWasInside) navigation.focus();
+      if (wasOpen) {
+        // Melde das Schliessen der Schublade (z. B. um menüartige Ansichten zu schliessen).
+        onNavigationClosed?.();
+        if (focusWasInside) navigation.focus();
+      }
     };
     navigation.addEventListener("click", () => {
       const open = elements.workspace.classList.toggle("navigation-open");
       navigation.setAttribute("aria-expanded", String(open));
+      if (!open) onNavigationClosed?.();
       if (open) {
         setIndexCollapsed(false);
         // Die Schublade liegt ueber dem Editor: Der Fokus geht hinein, damit

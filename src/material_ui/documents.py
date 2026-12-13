@@ -14,7 +14,7 @@ from material_ui.catalog import SourceCatalog, fingerprint
 from material_ui.errors import InvalidInput
 from material_ui.index_store import IndexStore
 from material_ui.metadata import read_metadata, split_frontmatter, template_value
-from material_ui.metadata import ensure_solution_metadata, solution_filename
+from material_ui.metadata import ensure_solution_metadata, online_material_role, solution_filename
 from material_ui.storage import atomic_write_text
 from material_ui.folder_notes import is_folder_note
 from material_ui.tags import TagService
@@ -309,6 +309,7 @@ class DocumentService:
             "solution": solution_filename(path) or kind == "Lösung" or "Lösung" in parse_tags(metadata.get("tags")),
             "loesung": self.header_text(metadata, "loesung"),
             "tags": parse_tags(metadata.get("tags")),
+            "onlinePractice": metadata.get("online") is True and online_material_role(metadata) == "foerder",
         }
         if fingerprint(path) == stamp:
             with self.entry_lock:

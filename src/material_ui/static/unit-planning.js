@@ -21,10 +21,24 @@ export function clearUnitPlanningCache() { planningCache.clear(); }
 function cached(key, load) {
   if (!planningCache.has(key)) {
     // Fehlgeschlagene Requests nicht dauerhaft cachen: naechster render() versucht es erneut.
-    const promise = load().catch(error => { planningCache.delete(key); throw error; });
+    const promise = load().catch(error => {
+      if (planningCache.get(key) === promise) planningCache.delete(key);
+      throw error;
+    });
     planningCache.set(key, promise);
   }
   return planningCache.get(key);
+}
+
+function planningMarkers(api) {
+  return cached('markers', () => api('/api/plugins/kalender/planning-markers'));
+}
+
+export async function refreshPlanningMarkers(api) {
+  const previous = planningCache.get('markers');
+  planningCache.delete('markers');
+  const [before, after] = await Promise.allSettled([previous, planningMarkers(api)]);
+  return before.status !== after.status || JSON.stringify(before.value) !== JSON.stringify(after.value);
 }
 
 // Zeitfenster der Planung: ein gewaehltes Schuljahr oder das laufende einschliesslich
@@ -53,6 +67,8 @@ const subjectLabel = value => (value ? value[0].toLocaleUpperCase('de') + value.
 export async function renderUnitPlanning(options) {
   const { host, api, schoolClass, schoolYear, schoolTerm, create, assign = null, move = null,
     subjects = [], visibleSubjects = [] } = options;
+  const renderId = (host._planningRenderId || 0) + 1;
+  host._planningRenderId = renderId;
   const today = new Date().toLocaleDateString('sv-SE');
   const range = planningQuery(schoolYear, today);
   const { startYear, from, queryFrom } = range;
@@ -61,9 +77,7 @@ export async function renderUnitPlanning(options) {
     const results = await Promise.allSettled([
       cached(`events:${queryFrom}:${to}`, () => api(`/api/plugins/kalender/events?from=${queryFrom}&to=${to}`)),
       cached(`holidays:${queryFrom}:${to}`, () => api(`/api/plugins/kalender/holidays?from=${queryFrom}&to=${to}`)),
-      // Trenner sind lokaler Plugin-Speicher und muessen externe Aenderungen
-      // (anderes Fenster, direkter Dateizugriff) ohne Cache-Leerung zeigen.
-      api('/api/plugins/kalender/planning-markers'),
+      planningMarkers(api),
     ]);
     let nextUnavailable = false;
     // Lokal mergen, damit gecachte Antworten nicht mutiert werden.
@@ -88,7 +102,7 @@ export async function renderUnitPlanning(options) {
         } else nextUnavailable = true;
       }
     }
-    if (!host.isConnected) return;
+    if (!host.isConnected || host._planningRenderId !== renderId) return;
     const markers = results[2].status === 'fulfilled' ? results[2].value : { rows: [] };
     const unavailable = nextUnavailable || results.some(result => result.status === 'rejected');
     const openDays = new Set(host._planningOpen || []);
@@ -148,10 +162,20 @@ export async function renderUnitPlanning(options) {
         slots(lessons, details, free, parent.dataset.unitPath || ''); parent.append(details);
       }
     }
+    const assignedByPath = new Map();
+    const free = [];
+    for (const event of events) {
+      const paths = new Set((event.units || []).map(unit => unit.path));
+      for (const path of paths) {
+        if (!assignedByPath.has(path)) assignedByPath.set(path, []);
+        assignedByPath.get(path).push(event);
+      }
+      if (!paths.size && event.startDate >= today) free.push(event);
+    }
     // Assigned occurrences live only inside their existing unit card.
     for (const card of host.querySelectorAll('.unit-card')) {
-      const assigned = events.filter(event => (event.units || []).some(unit => unit.path === card.dataset.unitPath));
-      if (!assigned.length) continue;
+      const assigned = assignedByPath.get(card.dataset.unitPath);
+      if (!assigned) continue;
       const panel = document.createElement('div'); panel.dataset.planningEntry = ''; panel.className = 'unit-plan-assigned';
       panel.dataset.unitPath = card.dataset.unitPath;
       days(assigned, panel); card.querySelector(':scope > summary').after(panel);
@@ -162,7 +186,6 @@ export async function renderUnitPlanning(options) {
       }
     }
     // Only future, unassigned days need their own place in the existing list.
-    const free = events.filter(event => event.startDate >= today && !(event.units || []).length);
     days(free, host, true);
     for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++) {
       for (const [suffix, title] of [['02-01', '2. Halbjahr'], ['08-01', `Schuljahr ${y}/${y + 1}`]]) {

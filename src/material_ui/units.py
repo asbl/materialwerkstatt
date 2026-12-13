@@ -9,35 +9,33 @@ from pathlib import Path
 import re
 import os
 import shutil
+import stat
 import threading
 import time
+from uuid import uuid4
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from material_ui.config import _within
 from material_ui.errors import InvalidInput
-from material_ui.catalog import fingerprint
+from material_ui.catalog import UNIT_IGNORED_DIRECTORIES as IGNORED_DIR_NAMES
+from material_ui.catalog import UNIT_MANIFEST as FILENAME, fingerprint
 from material_ui.documents import DocumentService
 from material_ui.assets import parse_tags, sanitize_stem
-from material_ui.metadata import read_metadata, solution_filename
+from material_ui.metadata import online_material_role, read_metadata, solution_filename
 from material_ui.storage import revision, RevisionConflict
 from material_core.filesystem import atomic_write_text
+from material_core.metadata import is_material_draft
 from material_ui.unit_copy import local_references, plan_copies
 
-FILENAME = 'einheit.yaml'
 UNIT_TYPES = ('unterrichtsstunde', 'klausur')
 USE_STATUSES = ('geplant', 'verwendet')
-# Ordnernamen, die bei jedem Verzeichnisbaum-Scan unter unterricht/ keine Einheiten
-# enthalten koennen (u.a. die vendored H5P-Bibliotheken unter .../ressourcen/libraries/,
-# tausende Dateien), aber ohne diesen gemeinsamen Ausschluss in einzelnen os.walk-Aufrufen
-# vergessen wurden und so jeden Request unnoetig verlangsamten.
 # Wie materialIcon() im Frontend: Kind aus dem Frontmatter oder Dateiname `slide(s).qmd`.
 PRESENTATION_KIND = re.compile(r'pr(?:ae|ä)sentation|folie|slide|^deck$', re.IGNORECASE)
 PRESENTATION_STEM = re.compile(r'(?:^|[ _-])slides?$', re.IGNORECASE)
 OVERVIEW_MAX_AGE = 300.0
 MANIFEST_CACHE_SIZE = 2048
-IGNORED_DIR_NAMES = {'build', 'node_modules', 'assets', 'images', 'libraries', 'kurse', 'h5p', 'ressourcen'}
 EXAM_NAME = re.compile(
     r'(?:klausur(?:en)?|klassenarbeit(?:en)?|mathearbeit(?:en)?|lernerfolgskontrolle(?:n)?|'
     r'lernkontrolle(?:n)?|vergleichsarbeit(?:en)?|pruefung(?:en)?)(?![^\W\d_])'
@@ -84,11 +82,41 @@ def _file_stamp(path):
         return None
 
 
+def _source_stamp(path):
+    """Track both a symlink and its target, including a change of destination."""
+    try:
+        info = path.lstat()
+        stamp = info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino
+        if stat.S_ISLNK(info.st_mode):
+            return stamp, path.resolve(), _file_stamp(path)
+        return stamp
+    except (OSError, RuntimeError):
+        return None
+
+
+def _reference_stamp(path):
+    try:
+        # References can also pass through a symlinked parent directory.
+        return path.resolve(), _file_stamp(path)
+    except (OSError, RuntimeError):
+        return None
+
+
+@dataclass
+class _OverviewRow:
+    inputs: tuple
+    references: dict
+    value: dict
+
+
 @dataclass
 class _Overview:
     manifests: tuple
     sources: tuple
     files: dict
+    references: dict
+    source_layout: tuple
+    rows: dict
     built_at: float
     value: dict
 
@@ -129,22 +157,23 @@ class UnitService:
         except FileNotFoundError:
             return '', None
 
-    def invalidate_overview_cache(self):
+    def invalidate_overview_cache(self, *, retain_snapshot=False):
         # Kurzer Zustands-Lock: Schreibvorgaenge warten nicht auf den Aufbau.
         with self._stamp_lock:
             self._overview_epoch += 1
-            self._overview = None
+            if not retain_snapshot:
+                self._overview = None
             self._stamp_cache.clear()
 
     def _stamped(self, key, build):
         """Ergebnis pro (key, Manifest-Fingerprint, Katalog-Generation) cachen; externe
         Aenderungen an einheit.yaml oder am Ordnerbaum werden ohne TTL-Verzoegerung erkannt."""
-        stamp = self._manifest_stamp()
         generation = None
         if self.documents is not None and hasattr(self.documents, 'catalog'):
             # qmd_sources() stoesst den Verzeichnis-Fingerprint-Check des Katalogs an.
             self.documents.qmd_sources()
             generation = self.documents.catalog.generation
+        stamp = self._manifest_stamp()
         full_key = (key, stamp, generation)
         with self._stamp_lock:
             cached = self._stamp_cache.get(full_key)
@@ -160,16 +189,26 @@ class UnitService:
     def _manifest_stamp(self, *, include_exam_pdfs=False):
         """Dateistand der Einheiten und bei Bedarf ihrer Archiv-PDFs."""
         entries = []
-        base = self.config.root / 'unterricht'
-        for directory, children, files in os.walk(base):
-            children[:] = [p for p in children if not p.startswith('.') and p not in IGNORED_DIR_NAMES]
+        for directory, files in self._unit_file_groups():
             has_manifest = FILENAME in files
             for name in files:
                 if name != FILENAME and not (include_exam_pdfs and exam_pdf_candidate(name, declared_unit=has_manifest)):
                     continue
-                path = Path(directory) / name
-                entries.append((path, _file_stamp(path)))
+                path = directory / name
+                entries.append((path, _source_stamp(path)))
         return tuple(sorted(entries))
+
+    def _unit_file_groups(self):
+        # qmd_sources() hat den Katalog vor jedem Aufruf abgeglichen.
+        catalog = getattr(self.documents, 'catalog', None)
+        groups = getattr(catalog, 'unit_files', None)
+        base = self.config.root / 'unterricht'
+        if groups is not None and not base.is_symlink():
+            yield from groups
+            return
+        for directory, children, files in os.walk(base):
+            children[:] = [p for p in children if not p.startswith('.') and p not in IGNORED_DIR_NAMES]
+            yield Path(directory), files
 
     def folder(self, value):
         folder = self.config.safe_visible_path(value)
@@ -257,6 +296,14 @@ class UnitService:
             self.linked_material_path(folder, name)
         if 'verlinkte_materialien' in data:
             data['verlinkte_materialien'] = list(dict.fromkeys(linked))
+        unused = data.get('nicht_verwendet', [])
+        if not isinstance(unused, list) or any(not isinstance(name, str) or not name for name in unused):
+            raise InvalidInput('nicht_verwendet muss eine Liste von Materialpfaden sein.')
+        for name in unused:
+            if name not in linked:
+                target = self.config.safe_visible_path(str(folder.relative_to(self.config.root) / name))
+                if Path(name).is_absolute() or not target.is_relative_to(folder):
+                    raise InvalidInput('Material muss innerhalb der Einheit liegen.')
         uses = data.get('einsatz', [])
         if not isinstance(uses, list):
             raise InvalidInput('einsatz muss eine Liste sein.')
@@ -289,20 +336,34 @@ class UnitService:
 
     def _sources_by_folder(self, sources):
         """Ordne Quellen einmalig ihren Einheiten und den uebergeordneten Reihen zu."""
-        by_folder, parents = {}, set()
+        by_parent = {}
         for path in sources:
-            parts = path.relative_to(self.config.root).parts
-            if parts[0] != 'unterricht' or not any(re.fullmatch(r'klasse-\d+', part) for part in parts):
+            by_parent.setdefault(path.parent, []).append(path)
+        by_folder, parents = {}, set()
+        for parent, paths in by_parent.items():
+            parts = parent.relative_to(self.config.root).parts
+            if not parts or parts[0] != 'unterricht' or not any(re.fullmatch(r'klasse-\d+', part) for part in parts):
                 continue
             try:
-                safe = self.config.safe_visible_path(str(path))
-            except InvalidInput:
+                safe_parent = self.config.safe_visible_path(str(parent))
+            except (InvalidInput, OSError, RuntimeError):
                 continue
-            parents.add(path.parent)
-            for ancestor in path.parents:
+            safe_paths = []
+            for path in paths:
+                try:
+                    if path.is_symlink() or path.name.startswith('.'):
+                        safe_paths.append(self.config.safe_visible_path(str(path)))
+                    else:
+                        safe_paths.append(safe_parent / path.name)
+                except (InvalidInput, OSError, RuntimeError):
+                    continue
+            if not safe_paths:
+                continue
+            parents.add(parent)
+            for ancestor in (parent, *parent.parents):
                 if ancestor == self.config.root:
                     break
-                by_folder.setdefault(ancestor, []).append(safe)
+                by_folder.setdefault(ancestor, []).extend(safe_paths)
         return by_folder, parents
 
     def _read(self, folder, sources=None, entries=None, dependencies=None):
@@ -340,7 +401,7 @@ class UnitService:
             for name in referenced:
                 dependency = folder / name
                 if dependency not in dependencies:
-                    dependencies[dependency] = _file_stamp(dependency)
+                    dependencies[dependency] = _reference_stamp(dependency)
         unit = {'path': folder.relative_to(self.config.root).as_posix(),
                 'klasse': parts[index], 'fach': parts[1], 'data': data,
                 'revision': revision(text), 'gespeichert': path.exists(),
@@ -379,10 +440,12 @@ class UnitService:
                 'solution': solution_filename(path) or kind == 'Lösung' or 'Lösung' in parse_tags(metadata.get('tags')),
                 'loesung': DocumentService.header_text(metadata, 'loesung'),
                 'tags': parse_tags(metadata.get('tags')),
+                'onlinePractice': metadata.get('online') is True and online_material_role(metadata) == 'foerder',
             }
         declared_kind = meta.get('declaredKind', '')
         tags = meta.get('tags', [])
         inferred_exam = is_exam_name(meta['kind'])
+        draft = is_material_draft(path)
         solution = meta['solution'] or is_solution_file(path)
         exam = (path.suffix == '.qmd' and not solution and (
             is_exam_name(declared_kind) or any(is_exam_name(tag) for tag in tags)
@@ -397,6 +460,9 @@ class UnitService:
             'loesung': meta.get('loesung', ''),
             'tags': tags,
             **({'exam': True} if exam else {}),
+            **({'draft': True} if draft else {}),
+            **({'onlinePractice': True} if not draft and meta.get('onlinePractice') and path.suffix == '.qmd'
+               and not exam and not solution and meta['kind'] != 'Notiz' else {}),
         }
 
     def linked_material_entries(self, folder, names):
@@ -411,7 +477,7 @@ class UnitService:
         return entries
 
     def completion_materials(self, folder, sources=None, entries=None):
-        """Arbeitsblaetter und Praesentationen der Einheit; Loesungen zaehlen nicht mit."""
+        """Arbeitsblaetter und Praesentationen der Einheit ohne Loesungen und Entwuerfe."""
         if sources is None:
             candidates = []
             for path in self.documents.qmd_sources():
@@ -426,7 +492,7 @@ class UnitService:
         result = {}
         for path in candidates:
             entry = entries[path] if entries is not None else self.material_entry(folder, path)
-            if not entry or entry['solution']:
+            if not entry or entry['solution'] or entry.get('draft'):
                 continue
             if entry['kind'] == 'Arbeitsblatt' or path.stem == 'ab' or path.stem.startswith(('ab_', 'ab-')):
                 result[entry['path']] = {'kind': 'worksheet'}
@@ -469,62 +535,79 @@ class UnitService:
         return units
 
     def overview(self):
-        """Uebersicht bei geaenderten Dateistaenden oder nach fuenf Minuten erneuern."""
+        """Uebersicht und unveraenderte Einheiten anhand ihrer Dateistaende wiederverwenden."""
         with self._overview_lock:
             with self._stamp_lock:
                 cached, epoch = self._overview, self._overview_epoch
-            manifests = self._manifest_stamp(include_exam_pdfs=True)
             sources = tuple(self.documents.qmd_sources())
-            if (cached is not None and cached.manifests == manifests and cached.sources == sources
-                    and time.monotonic() - cached.built_at < OVERVIEW_MAX_AGE
-                    and all(_file_stamp(path) == stamp for path, stamp in cached.files.items())):
-                with self._stamp_lock:
-                    if epoch == self._overview_epoch:
-                        return cached.value
-            dependencies = {path: _file_stamp(path) for path in sources}
-            value = self._build_overview(sources, dependencies)
+            manifests = self._manifest_stamp(include_exam_pdfs=True)
+            current_files = dict.fromkeys(sources)
+            if cached is not None:
+                current_files.update(cached.files)
+            current_files = {path: _source_stamp(path) for path in current_files}
+            current_references = {}
+            if cached is not None:
+                current_references = {path: _reference_stamp(path) for path in cached.references}
+                if (cached.manifests == manifests and cached.sources == sources
+                        and time.monotonic() - cached.built_at < OVERVIEW_MAX_AGE
+                        and cached.files == current_files and cached.references == current_references):
+                    with self._stamp_lock:
+                        if epoch == self._overview_epoch:
+                            return cached.value
+            overview = self._build_overview(sources, manifests, current_files, current_references, cached)
             with self._stamp_lock:
                 if epoch == self._overview_epoch:
-                    self._overview = _Overview(manifests, sources, dependencies, time.monotonic(), value)
-            return value
+                    self._overview = overview
+            return overview.value
 
-    def _build_overview(self, sources, dependencies):
-        folders = set()
+    def _build_overview(self, sources, manifests, current_files, current_references, previous):
+        files = {path: current_files[path] for path in sources}
+        fresh = previous is not None and time.monotonic() - previous.built_at < OVERVIEW_MAX_AGE
+        if (fresh and previous.sources == sources
+                and all(previous.files.get(path) == stamp for path, stamp in files.items())):
+            source_layout = previous.source_layout
+        else:
+            source_layout = self._sources_by_folder(sources)
+        by_folder, parents = source_layout
+        folders = set(parents)
+        manifest_stamps = {}
         exam_pdfs_by_folder = {}
-        # Eigene Einheiten für Manifeste und benannte Klausur-PDFs ohne QMD-Quelle.
-        base = self.config.root / 'unterricht'
-        for directory, children, files in os.walk(base):
-            children[:] = [p for p in children if not p.startswith('.') and p not in IGNORED_DIR_NAMES]
-            folder = Path(directory)
-            has_manifest = FILENAME in files
-            if has_manifest:
+        # Verwende die im selben Scan erfassten Manifeste und Klausur-PDFs.
+        for path, stamp in manifests:
+            folder = path.parent
+            if path.name == FILENAME:
                 folders.add(folder)
-            for name in files:
-                if not exam_pdf_candidate(name, declared_unit=has_manifest):
-                    continue
-                pdf = folder / name
-                source = pdf.with_suffix('.qmd')
-                if source not in dependencies:
-                    dependencies[source] = _file_stamp(source)
-                if source.is_file():
-                    continue
-                try:
-                    safe = self.config.safe_visible_path(str(pdf))
-                except InvalidInput:
-                    continue
-                if safe.parent != folder or not safe.is_file():
-                    continue
-                if exam_pdf_candidate(name):
-                    folders.add(folder)
-                exam_pdfs_by_folder.setdefault(folder, []).append(safe)
-        by_folder, parents = self._sources_by_folder(sources)
-        folders.update(parents)
-        # Class folders contain planning metadata, but are not teaching units.
+                manifest_stamps[path] = stamp
+                continue
+            source = path.with_suffix('.qmd')
+            if source not in files:
+                files[source] = current_files[source] if source in current_files else _source_stamp(source)
+            if source.is_file():
+                continue
+            try:
+                safe = self.config.safe_visible_path(str(path))
+            except InvalidInput:
+                continue
+            if safe.parent != folder or not safe.is_file():
+                continue
+            if exam_pdf_candidate(path.name):
+                folders.add(folder)
+            exam_pdfs_by_folder.setdefault(folder, []).append((safe, stamp))
+        for folder in parents:
+            # Der Materialkatalog kann auch Quellen unter übersprungenen Ordnern
+            # liefern. Deren Manifest bleibt eine Abhängigkeit der impliziten Einheit.
+            parts = folder.relative_to(self.config.root).parts
+            if any(part in IGNORED_DIR_NAMES for part in parts[1:]):
+                path = folder / FILENAME
+                stamp = current_files[path] if path in current_files else _source_stamp(path)
+                files[path] = manifest_stamps[path] = stamp
+        # Klassenordner selbst sind keine Einheiten. Lernstandspakete besitzen ihre Unterordner.
         folders = {folder for folder in folders if not re.fullmatch(r'klasse-\d+', folder.name)}
-        # A diagnostic package is one unit even when its materials live in subfolders.
         owners = set()
         for folder in folders:
             manifest = folder / FILENAME
+            if manifest_stamps.get(manifest) is None:
+                continue
             try:
                 self.config.safe_visible_path(str(manifest))
                 _, raw = self._load_manifest(manifest)
@@ -532,47 +615,77 @@ class UnitService:
                     owners.add(folder)
             except (InvalidInput, YAMLError, OSError, UnicodeError):
                 pass
-        folders = {folder for folder in folders if not any(folder != owner and folder.is_relative_to(owner) for owner in owners)}
-        units, errors = [], []
+        rows, errors, references = {}, [], {}
+        old_rows = previous.rows if fresh else {}
         for folder in sorted(folders):
-            try:
-                validated_folder = self.folder(folder.relative_to(self.config.root).as_posix())
-                candidates = sorted(by_folder.get(folder, []))
-                known = {path: self.material_entry(folder, path) for path in candidates}
-                unit, tracked = self._read(validated_folder, candidates, known, dependencies)
-                # A parent sequence includes child units too. Each child keeps its own summary.
-                entries = [entry for entry in known.values() if entry]
-                entries.extend(self.linked_material_entries(folder, unit['data'].get('verlinkte_materialien', [])))
-                pdfs = [self.material_entry(folder, path) for path in sorted(exam_pdfs_by_folder.get(folder, []))]
-                exam_pdfs = [pdf for pdf in pdfs if pdf.get('exam')]
-                if unit['data'].get('typ') == 'klausur' and not any(entry.get('exam') for entry in entries) and not exam_pdfs:
-                    pdfs.extend(entry for entry in entries if entry['kind'] == 'Original-PDF'
-                                and exam_pdf_candidate(entry['sourcePath'], declared_unit=True))
-                    if len(pdfs) == 1:
-                        exam_pdfs = [{**pdfs[0], 'exam': True}]
-                if exam_pdfs:
-                    unit['examPdfs'] = exam_pdfs
-                unit['materials'] = [entry['path'] for entry in entries]
-                unit['materialEntries'] = entries
-                for entry in unit['materialEntries']:
-                    material = tracked.get(entry['path'], {})
-                    entry['worksheet'] = material.get('kind') == 'worksheet'
-                    entry['presentation'] = material.get('kind') == 'presentation'
-                    entry['fertig'] = material.get('fertig', unit['data'].get('fertig', False))
-                if 'lernstand' in unit['data']:
-                    from material_core.lernstand import audit
-                    diagnostic = unit['data']['lernstand']
-                    for item in diagnostic['materialien']:
-                        for key in ('quelle', 'loesung'):
-                            if key in item:
-                                dependency = folder / item[key]
-                                if dependency not in dependencies:
-                                    dependencies[dependency] = _file_stamp(dependency)
-                    unit['lernstandStatus'] = audit(diagnostic, folder, self.config.root)
-                units.append(unit)
-            except (InvalidInput, OSError) as error:
-                errors.append(f'{folder.relative_to(self.config.root)}: {error}')
-        return {'units': units, 'errors': errors, 'project': str(self.config.root)}
+            if any(owner in owners for owner in folder.parents):
+                continue
+            candidates = sorted(by_folder.get(folder, []))
+            pdfs = sorted(exam_pdfs_by_folder.get(folder, []))
+            for path in candidates:
+                if path not in files:
+                    files[path] = current_files[path] if path in current_files else _source_stamp(path)
+            inputs = (manifest_stamps.get(folder / FILENAME), tuple((path, files[path]) for path in candidates), tuple(pdfs))
+            old = old_rows.get(folder)
+            if (old is not None and old.inputs == inputs
+                    and all(current_references[path] == stamp for path, stamp in old.references.items())):
+                row = old
+            else:
+                dependencies = {}
+                try:
+                    value = self._build_overview_unit(folder, candidates, [path for path, _ in pdfs], dependencies)
+                except (InvalidInput, OSError) as error:
+                    errors.append(f'{folder.relative_to(self.config.root)}: {error}')
+                    for path, stamp in dependencies.items():
+                        references.setdefault(path, stamp)
+                    continue
+                row = _OverviewRow(inputs, dependencies, value)
+            rows[folder] = row
+            # Keep the first stat when a shared reference changes during this build.
+            for path, stamp in row.references.items():
+                references.setdefault(path, stamp)
+        value = {'units': [row.value for row in rows.values()], 'errors': errors, 'project': str(self.config.root)}
+        old_value = previous.value if previous is not None else None
+        if old_value is not None and all(old_value[key] == value[key] for key in value):
+            value['overviewRevision'] = old_value['overviewRevision']
+        else:
+            value['overviewRevision'] = uuid4().hex
+        return _Overview(manifests, sources, files, references, source_layout, rows, time.monotonic(), value)
+
+    def _build_overview_unit(self, folder, candidates, pdf_paths, dependencies):
+        validated_folder = self.folder(folder.relative_to(self.config.root).as_posix())
+        known = {path: self.material_entry(folder, path) for path in candidates}
+        unit, tracked = self._read(validated_folder, candidates, known, dependencies)
+        # A parent sequence includes child units too. Each child keeps its own summary.
+        entries = [entry for entry in known.values() if entry]
+        entries.extend(self.linked_material_entries(folder, unit['data'].get('verlinkte_materialien', [])))
+        pdfs = [self.material_entry(folder, path) for path in pdf_paths]
+        exam_pdfs = [pdf for pdf in pdfs if pdf.get('exam')]
+        if unit['data'].get('typ') == 'klausur' and not any(entry.get('exam') for entry in entries) and not exam_pdfs:
+            pdfs.extend(entry for entry in entries if entry['kind'] == 'Original-PDF'
+                        and exam_pdf_candidate(entry['sourcePath'], declared_unit=True))
+            if len(pdfs) == 1:
+                exam_pdfs = [{**pdfs[0], 'exam': True}]
+        if exam_pdfs:
+            unit['examPdfs'] = exam_pdfs
+        unit['materials'] = [entry['path'] for entry in entries]
+        unit['materialEntries'] = entries
+        for entry in entries:
+            material = tracked.get(entry['path'], {})
+            entry['worksheet'] = material.get('kind') == 'worksheet'
+            entry['presentation'] = material.get('kind') == 'presentation'
+            entry['fertig'] = material.get('fertig', unit['data'].get('fertig', False))
+        if 'lernstand' in unit['data']:
+            from material_core.lernstand import audit
+            diagnostic = unit['data']['lernstand']
+            for item in diagnostic['materialien']:
+                for key in ('quelle', 'loesung'):
+                    if key in item:
+                        dependency = folder / item[key]
+                        if dependency not in dependencies:
+                            dependencies[dependency] = _reference_stamp(dependency)
+            unit['lernstandStatus'] = audit(diagnostic, folder, self.config.root)
+        return unit
 
     @contextmanager
     def reference_updates(self, source, target):
@@ -654,6 +767,16 @@ class UnitService:
                             states[destination.relative_to(new_folder).as_posix()] = done
                     if states != data['arbeitsblaetter_fertig']:
                         data['arbeitsblaetter_fertig'] = states
+                        changed = True
+                if 'nicht_verwendet' in data:
+                    names = []
+                    for name in data['nicht_verwendet']:
+                        destination = moved_path((folder / name).resolve())
+                        # Wie beim Einsatz: Verlässt lokales Material die Einheit, entfällt der Vermerk.
+                        if name in linked or destination.is_relative_to(new_folder):
+                            names.append(os.path.relpath(destination, new_folder))
+                    if names != data['nicht_verwendet']:
+                        data['nicht_verwendet'] = names
                         changed = True
                 for use in data.get('einsatz', []):
                     if not use.get('material'):
@@ -782,8 +905,12 @@ class UnitService:
         dates = payload.get('dates', [])
         updates = payload.get('updates', [])
         removals = payload.get('remove', [])
+        unused = payload.get('unused')
+        if unused is not None and (not isinstance(unused, bool) or not payload.get('material')
+                                   or dates or updates or removals):
+            raise InvalidInput('„Nicht verwendet“ gilt für genau ein Material und ohne Datum.')
         if (not isinstance(dates, list) or not isinstance(updates, list) or not isinstance(removals, list)
-                or not 1 <= len(dates) + len(updates) + len(removals) <= 100):
+                or not 1 <= len(dates) + len(updates) + len(removals) + (unused is not None) <= 100):
             raise InvalidInput('Bitte mindestens ein Datum angeben (höchstens 100).')
         if any(not isinstance(value, str) or not value for value in dates):
             raise InvalidInput('Bitte gültige Datumsangaben angeben.')
@@ -839,6 +966,27 @@ class UnitService:
                     uses.append(use)
                 if status:
                     use['status'] = status
+            if material and (dates or unused is not None):
+                names = [name for name in data.get('nicht_verwendet', []) if name != material]
+                if unused:
+                    if any(use.get('material') == material and use.get('status') == 'verwendet' for use in uses):
+                        raise InvalidInput('Für dieses Material ist bereits ein Einsatz als verwendet eingetragen.')
+                    # Der Unterrichtstermin bleibt bei der Einheit, nur der Materialbezug entfällt.
+                    kept = [use for use in uses if use.get('material') != material]
+                    for use in (use for use in uses if use.get('material') == material):
+                        same = next((other for other in kept if not other.get('material')
+                                     and other['datum'] == use['datum']
+                                     and other.get('lerngruppe', '') == use.get('lerngruppe', '')), None)
+                        if same is None:
+                            kept.append({key: value for key, value in use.items() if key not in ('material', 'status')})
+                        elif use.get('notiz') and use['notiz'] != same.get('notiz'):
+                            same['notiz'] = ' · '.join(filter(None, [same.get('notiz'), use['notiz']]))
+                    data['einsatz'] = kept
+                    names.append(material)
+                if names:
+                    data['nicht_verwendet'] = names
+                else:
+                    data.pop('nicht_verwendet', None)
             return self.save(payload['path'], data, payload['revision'])
 
     def link_material(self, payload, *, remove=False):
@@ -863,6 +1011,8 @@ class UnitService:
                 if any(use.get('material') == name for use in current['data'].get('einsatz', [])):
                     raise InvalidInput('Bitte zuerst die Einsätze dieses Materials in der Einheit entfernen.')
                 linked = [item for item in linked if item != name]
+                if name in current['data'].get('nicht_verwendet', []):
+                    current['data']['nicht_verwendet'].remove(name)
             else:
                 entry = self.material_entry(folder, path) if path.is_file() and path.suffix == '.qmd' else None
                 if (not entry or entry['solution']
@@ -1123,5 +1273,5 @@ class UnitService:
             stream = StringIO()
             YAML().dump(data, stream)
             atomic_write_text(path, stream.getvalue(), before_replace=check)
-        self.invalidate_overview_cache()
+        self.invalidate_overview_cache(retain_snapshot=True)
         return self.read(folder)

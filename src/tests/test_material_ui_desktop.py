@@ -201,11 +201,9 @@ def test_server_readiness_detects_changed_source(monkeypatch):
 
 
 def test_server_stop_checks_identity_before_terminating(tmp_path, monkeypatch):
-    import project_tasks
-
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     restart = Mock()
-    monkeypatch.setattr(project_tasks, "_restart_existing_material_ui", restart)
+    monkeypatch.setattr(desktop, "stop_existing_server", restart)
     monkeypatch.setattr(desktop, "server_status", lambda url=desktop.BASE_URL: {"root": str(desktop.ROOT)})
     desktop.manage_server("stop")
     restart.assert_called_once_with("127.0.0.1", 8765)
@@ -260,14 +258,12 @@ def test_ensure_server_starts_background_process_and_waits_for_readiness(tmp_pat
 
 @pytest.mark.parametrize("version", ["old", None])
 def test_ensure_server_restarts_outdated_ui(tmp_path, monkeypatch, version):
-    import project_tasks
-
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setattr(desktop, "server_status", Mock(side_effect=[
         {"version": version}, {"version": desktop.application_version()},
     ]))
     operations = Mock()
-    monkeypatch.setattr(project_tasks, "_restart_existing_material_ui", operations.stop)
+    monkeypatch.setattr(desktop, "stop_existing_server", operations.stop)
     monkeypatch.setattr(desktop.subprocess, "Popen", operations.start)
     desktop.ensure_server()
     operations.stop.assert_called_once_with("127.0.0.1", 8765)

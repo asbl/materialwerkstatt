@@ -419,6 +419,25 @@ def test_material_use_records_status_and_keeps_the_same_entry(unit_app):
         browser.close()
 
 
+def test_material_can_be_marked_unused_without_date(unit_app):
+    app, service, parent = unit_app
+    folder = parent / '01_einstieg'
+    unit = service.read(folder)
+    unit['data']['einsatz'][0]['status'] = 'geplant'
+    unit = service.save(unit['path'], unit['data'], unit['revision'])
+    base = {'path': unit['path'], 'material': 'ab.qmd'}
+
+    saved = service.append_dates({**base, 'revision': unit['revision'], 'unused': True})
+    assert saved['data']['nicht_verwendet'] == ['ab.qmd']
+    assert [set(use) & {'material', 'status'} for use in saved['data']['einsatz']] == [set()]
+
+    saved = service.append_dates({**base, 'revision': saved['revision'],
+                                  'dates': ['2026-12-01'], 'status': 'verwendet'})
+    assert 'nicht_verwendet' not in saved['data']
+    with pytest.raises(InvalidInput):
+        service.append_dates({**base, 'revision': saved['revision'], 'unused': True})
+
+
 def test_folder_rename_rolls_back_if_reference_write_fails(unit_app, monkeypatch):
     import material_ui.units as module
     app, service, parent = unit_app
@@ -720,6 +739,60 @@ def test_compact_unit_material_rows_pair_solutions_and_open_sources(tmp_path):
             assert (folder / 'ab_rechengesetze.qmd').exists()
             from playwright.sync_api import expect
             expect(card.locator('[data-delete-material]')).to_have_count(len(files) - 3)
+            browser.close()
+    finally:
+        runtime.close()
+
+
+def test_online_practice_collapses_with_solutions_and_preserves_material_completion(tmp_path):
+    from test_material_ui import LiveServer, free_port, sync_playwright, write_qmd
+    from material_ui.app import create_app
+    if sync_playwright is None:
+        pytest.skip('Playwright fehlt')
+    from playwright.sync_api import expect
+    folder = tmp_path / 'unterricht/mathematik/klasse-05/grundrechenarten/klausur-2'
+    files = {
+        'ab_selbstdiagnose.qmd': 'title: Selbstdiagnose\nonline: true\n',
+        'ab_workout.qmd': 'title: Workout Dividieren\nonline: true\nrolle: foerder\n',
+        'ab_workout-loesung.qmd': 'title: Lösungen Workout Dividieren\n',
+        'ab_foerderung.qmd': 'title: Förderblatt\nrolle: foerder\n',
+    }
+    for name, metadata in files.items():
+        write_qmd(folder / name, f'---\n{metadata}---\nText\n')
+    (folder / FILENAME).write_text(
+        'titel: Klausur 2\ntyp: klausur\nthema: Grundrechenarten\nkurzbeschreibung: ""\n'
+        'einsatz:\n  - datum: "2026-11-10"\n'
+        'arbeitsblaetter_fertig:\n  ab_selbstdiagnose.qmd: true\n', encoding='utf-8')
+    app = create_app(config=AppConfig(tmp_path))
+    runtime = app.extensions['material_runtime']
+    try:
+        with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
+            page.goto(url, wait_until='networkidle')
+            page.locator('#viewButton-units').click()
+            card = page.locator('.unit-card')
+            expand_unit(card)
+            teaching = card.get_by_role('list', name='Materialien')
+            expect(teaching.get_by_role('link', name='Arbeitsblatt: Selbstdiagnose')).to_be_visible()
+            expect(teaching.get_by_role('link', name='Arbeitsblatt: Förderblatt')).to_be_visible()
+            practice = card.locator('.unit-online-practice')
+            summary = practice.locator('summary')
+            expect(summary).to_have_text('Online-Übungen (1)')
+            workout = practice.get_by_role('link', name='Online-Übung: Workout Dividieren', include_hidden=True)
+            expect(workout).to_be_hidden()
+            summary.click()
+            expect(workout).to_be_visible()
+            solution = workout.locator('..').get_by_role('link', name='Lösung: Lösungen Workout Dividieren')
+            expect(solution).to_be_visible()
+            with page.expect_response(lambda response: response.url.endswith('/api/units')
+                                      and response.request.method == 'POST') as saved:
+                practice.get_by_role('checkbox', name='Workout Dividieren fertig').check()
+            assert saved.value.json()['data']['arbeitsblaetter_fertig'] == {
+                'ab_foerderung.qmd': False, 'ab_selbstdiagnose.qmd': True, 'ab_workout.qmd': True,
+            }
+            expect(solution).to_be_visible()
             browser.close()
     finally:
         runtime.close()
@@ -2213,6 +2286,7 @@ def test_presentation_done_toggle_in_material_list(unit_app):
         card = page.locator(f'[data-unit-path="{path}"]')
         expand_unit(card)
         deck = card.locator('[data-worksheet-done="01_einstieg/slide.qmd"]')
+        deck.wait_for(state='attached')  # Details-Inhalt rendert erst nach dem toggle-Event
         assert deck.count() == 1 and not deck.is_checked()
         # Notizen bleiben Arbeitsblättern vorbehalten.
         assert deck.locator('xpath=ancestor::li').locator('[data-worksheet-note]').count() == 0
@@ -2419,6 +2493,20 @@ def test_planning_unlocks_next_year_only_after_final_lesson():
     assert result.returncode == 0, result.stderr
 
 
+def test_draft_stays_visible_without_reopening_unit(units):
+    service, folder = units
+    draft = folder / 'ab_bibi-draft.qmd'
+    draft.write_text('---\ntitle: Bibi & Tina\nonline: true\nrolle: foerder\n---\n')
+    service.documents.qmd_sources = lambda: [folder / 'ab_bibi.qmd', draft]
+    unit = service.read(folder)
+    unit['data']['arbeitsblaetter_fertig'] = {'ab_bibi.qmd': True}
+    service.save(unit['path'], unit['data'], unit['revision'])
+    overview = service.overview()['units'][0]
+    assert overview['data']['fertig'] is True
+    entry = next(item for item in overview['materialEntries'] if item['path'] == draft.name)
+    assert entry['draft'] and not entry['worksheet'] and not entry.get('onlinePractice')
+
+
 def test_worksheet_completion_aggregates_and_reopens(units):
     service, folder = units
     paths = [folder / name for name in ('ab_bibi.qmd', 'ab_zwei.qmd', 'ab_zwei-loesung.qmd', 'slide.qmd')]
@@ -2494,6 +2582,8 @@ def test_presentation_only_unit_keeps_free_status_until_toggled(units):
 
 @pytest.mark.parametrize('name, text, expected', [
     ('ab_x.qmd', '---\ntitle: AB\n---\n', 'worksheet'),
+    ('ab_x-draft-neu.qmd', '---\ntitle: AB\n---\n', 'worksheet'),
+    ('slide-DRAFT.qmd', '---\ntitle: Deck\nkind: Präsentation\n---\n', None),
     ('slide.qmd', '---\ntitle: Deck\n---\n', 'presentation'),
     ('01 slide.qmd', '---\ntitle: Deck\n---\n', 'presentation'),
     ('slides.qmd', '---\ntitle: Deck\n---\n', 'presentation'),
@@ -2911,6 +3001,7 @@ def test_view_switch_reuses_loaded_calendar_terms(unit_app):
     from test_material_ui import LiveServer, free_port, sync_playwright
     if sync_playwright is None:
         pytest.skip('Playwright fehlt')
+    from playwright.sync_api import expect
     app, service, parent = unit_app
     with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -2924,8 +3015,15 @@ def test_view_switch_reuses_loaded_calendar_terms(unit_app):
         page.on('request', lambda request: calendar_requests.append(request.url)
                 if '/api/plugins/kalender/events' in request.url else None)
         page.locator('#folderViewButton').click()
-        page.locator('#viewButton-units').click()
-        page.wait_for_selector('.unit-card')
+        held_requests = []
+        page.route('**/api/units', lambda route: held_requests.append(route))
+        with page.expect_request('**/api/units'):
+            page.locator('#viewButton-units').click()
+        expect(page.locator('.units-view')).to_be_visible()
+        expect(page.locator('.unit-card')).to_have_count(2)
+        with page.expect_response('**/api/units') as refreshed:
+            held_requests[0].continue_()
+        assert refreshed.value.status == 304
         page.wait_for_function("!document.querySelector('[data-groups]')?.hasAttribute('aria-busy')")
         assert page.locator('.unit-card').count() == 2
         assert calendar_requests == [], 'Ansichtswechsel sollen die geladenen Termine weiterverwenden'
@@ -2998,7 +3096,11 @@ def test_unit_expansion_survives_rerender_and_menu_escape(unit_app):
         # Ein Filterwechsel baut die Sektion neu auf; der Zuklappzustand bleibt.
         page.locator('[data-show-undated]').check()
         page.wait_for_function("document.querySelector('[data-show-undated]').checked")
-        assert page.locator(f'[data-unit-path="{path}"]').get_attribute('open') is None
+        card = page.locator(f'[data-unit-path="{path}"]')
+        assert card.get_attribute('open') is None
+        assert card.locator('[data-materials]').count() == 0
+        expand_unit(card)
+        card.locator('.unit-material-link').first.wait_for(state='visible')
 
         # Esc schliesst das Menue und gibt den Fokus an seinen Ausloeser zurueck.
         open_unit_menu(page, '.unit-filters')
@@ -3051,6 +3153,42 @@ def test_overview_cache_follows_file_state_instead_of_ttl(tmp_path):
     second = service.overview()
     assert second is not first
     assert second['units'][0]['materialEntries'][0]['title'] == 'Neu'
+
+
+def test_overview_revalidates_etag_and_rebuilds_only_changed_unit(units, monkeypatch):
+    from flask import Flask
+    from material_ui.documents import DocumentService
+    from material_ui.storage import DocumentRepository
+    from material_ui.unit_routes import register_unit_routes
+
+    service, first = units
+    second = first.with_name('division')
+    second.mkdir()
+    source = second / 'ab.qmd'
+    source.write_text('---\ntitle: Division\n---\n', encoding='utf-8')
+    service.documents = DocumentService(service.config, DocumentRepository(), builds=None)
+    app = Flask(__name__)
+    register_unit_routes(app, SimpleNamespace(services=SimpleNamespace(units=service)))
+    client = app.test_client()
+    initial = client.get('/api/units')
+    headers = {'If-None-Match': initial.headers['ETag']}
+    cached = client.get('/api/units', headers=headers)
+    assert cached.status_code == 304 and not cached.data
+
+    rebuilt = []
+    build = service._build_overview_unit
+
+    def record_build(folder, *args):
+        rebuilt.append(folder)
+        return build(folder, *args)
+
+    monkeypatch.setattr(service, '_build_overview_unit', record_build)
+    original = service.read(first)
+    service.save(original['path'], {**original['data'], 'tags': ['geändert']}, original['revision'])
+    changed = client.get('/api/units', headers=headers)
+    assert changed.status_code == 200 and changed.headers['ETag'] != initial.headers['ETag']
+    assert {unit['path']: unit for unit in changed.json['units']}[original['path']]['data']['tags'] == ['geändert']
+    assert rebuilt == [first]
 
 
 def test_overview_sees_new_linked_material(tmp_path):

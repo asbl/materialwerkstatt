@@ -383,10 +383,13 @@ body:has(> .startup-screen) > :is(.skip-link, .app-header, .workspace, [role="al
   min-height: 0;
   display: grid;
   grid-template-columns: var(--index-width, 300px) minmax(0, var(--editor-share, 1fr)) minmax(0, var(--preview-share, 1fr));
-  gap: 10px;
+  /* Kein Spaltenabstand: Die Leisten grenzen direkt aneinander, damit die Trenner beim Verschieben nahtlos greifen. */
+  gap: 10px 0;
   padding: 10px;
 }
 
+/* Eckige Leisten ohne Rundung: Zusammen mit dem Spaltenabstand 0 wirkt der
+   Arbeitsbereich wie ein Block aus einem Guss. */
 .editor-pane,
 .preview-pane,
 .workspace-index {
@@ -394,7 +397,6 @@ body:has(> .startup-screen) > :is(.skip-link, .app-header, .workspace, [role="al
   min-height: 0;
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-1);
 }
 
@@ -506,8 +508,7 @@ body:has(> .startup-screen) > :is(.skip-link, .app-header, .workspace, [role="al
 
 .index-rail-expand {
   display: none;
-  order: 1;
-  margin-top: auto;
+  order: 2;
 }
 
 .workspace.index-collapsed .index-rail-expand {

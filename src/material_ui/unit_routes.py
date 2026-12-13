@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import request
+from flask import current_app, request
 
 from material_ui.errors import InvalidInput
 
@@ -10,7 +10,14 @@ def register_unit_routes(app, runtime):
 
     @app.get('/api/units')
     def units():
-        return service.overview()
+        overview = service.overview()
+        revision = overview['overviewRevision']
+        if request.if_none_match.contains_weak(revision):
+            response = current_app.response_class(status=304)
+        else:
+            response = current_app.json.response(overview)
+        response.set_etag(revision, weak=True)
+        return response
 
     @app.get('/api/units/folders')
     def unit_folders():

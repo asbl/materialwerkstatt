@@ -2,17 +2,31 @@
 from collections import OrderedDict
 from pathlib import Path
 import os
+import stat
 import threading
 import time
 
 from material_core.metadata import read_metadata_fast, split_frontmatter
 
 HEAD_LIMIT = 16 * 1024
+DISCOVERED_SUFFIXES = (".qmd", ".md", ".excalidraw")
+IGNORED_DIRECTORIES = {"node_modules", "build", "h5p", "libraries"}
+# These top-level collections have their own pipelines and can be several GB.
+IGNORED_ROOT_DIRECTORIES = {"archiv", "foerderempfehlungen", "_eingang", "ressourcen", "wissen"}
+UNIT_MANIFEST = "einheit.yaml"
+UNIT_IGNORED_DIRECTORIES = IGNORED_DIRECTORIES | {"assets", "images", "kurse", "ressourcen"}
 
 
 def fingerprint(path):
-    stat = path.stat()
-    return stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino
+    info = path.stat()
+    return info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino
+
+
+def _directory_stamp(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise NotADirectoryError(path)
+    return info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino
 
 
 class SourceCatalog:
@@ -20,7 +34,9 @@ class SourceCatalog:
         self.config = config
         self.lock = threading.RLock()
         self.directories = {}
-        self.paths = {".qmd": (), ".md": (), ".excalidraw": ()}
+        self.directory_entries = {}
+        self.paths = dict.fromkeys(DISCOVERED_SUFFIXES, ())
+        self.unit_files = None
         self.expires = 0.0
         self.generation = 0
         self.texts = OrderedDict()
@@ -41,7 +57,7 @@ class SourceCatalog:
             changed = time.monotonic() >= self.expires
             if not changed:
                 try:
-                    changed = any(fingerprint(path) != stamp for path, stamp in self.directories.items())
+                    changed = any(_directory_stamp(path) != stamp for path, stamp in self.directories.items())
                 except OSError:
                     changed = True
             if changed:
@@ -49,30 +65,30 @@ class SourceCatalog:
             return self.generation, tuple(list(self.paths[suffix]) for suffix in suffixes)
 
     def _scan(self):
-        paths = {".qmd": [], ".md": [], ".excalidraw": []}
+        paths = {suffix: [] for suffix in DISCOVERED_SUFFIXES}
         directories = {}
+        directory_entries = {}
+        unit_files = []
         root = self.config.root
-        for directory, children, filenames in os.walk(root):
-            parent = Path(directory)
-            # Record before listing descendants; concurrent changes cause another scan.
+        pending = [root]
+        while pending:
+            parent = pending.pop()
             try:
-                directories[parent] = fingerprint(parent)
+                stamp = _directory_stamp(parent)
+                if self.directories.get(parent) == stamp:
+                    children, sources, unit_names = self.directory_entries[parent]
+                else:
+                    children, sources, unit_names = self._scan_directory(parent)
             except OSError:
                 continue
-            excluded = {"node_modules", "build", "h5p", "libraries"}
-            if parent == root:
-                # _eingang/ressourcen/wissen sind getrennte Pipelines/Repos (siehe CLAUDE.md)
-                # ohne Notiz-Dateien, aber zusammen zig GB gross: ohne diesen Ausschluss
-                # durchlaeuft jeder Katalog-Rescan sie unnoetig komplett mit.
-                excluded.update({"archiv", "foerderempfehlungen", "_eingang", "ressourcen", "wissen"})
-            children[:] = [name for name in children if not name.startswith(".") and name not in excluded
-                           and self.scan_result_visible(parent / name)]
-            for name in filenames:
-                if name.startswith((".", "material-ui-render-")):
-                    continue
-                path = parent / name
-                if path.suffix in paths and not (path.suffix == ".qmd" and name.endswith("-old.qmd")):
-                    paths[path.suffix].append(path)
+            # Stamp before reading entries so a concurrent directory edit triggers a new scan.
+            directories[parent] = stamp
+            directory_entries[parent] = (children, sources, unit_names)
+            if unit_names:
+                unit_files.append((parent, unit_names))
+            pending.extend(children)
+            for suffix, path in sources:
+                paths[suffix].append(path)
         new_paths = {suffix: tuple(sorted(items)) for suffix, items in paths.items()}
         # Generation nur bei tatsaechlicher Aenderung der Dateiliste erhoehen, nicht bei
         # jeder TTL-getriebenen Reconciliation ohne Befund: sonst erzwingt eine reine
@@ -82,6 +98,8 @@ class SourceCatalog:
         changed = new_paths != self.paths
         self.paths = new_paths
         self.directories = directories
+        self.directory_entries = directory_entries
+        self.unit_files = tuple(unit_files)
         if changed:
             self.generation += 1
         self.expires = time.monotonic() + self.config.qmd_cache_ttl
@@ -96,10 +114,38 @@ class SourceCatalog:
             if path not in live:
                 self.metas.pop(path, None)
 
-    def scan_result_visible(self, path):
-        """Cheap visibility re-check for a path reached via `_scan()`'s os.walk.
+    def _scan_directory(self, parent):
+        children, sources, unit_names = [], [], []
+        parts = parent.parts[len(self.config.root.parts):]
+        unit_scope = parts[:1] == ("unterricht",) and not UNIT_IGNORED_DIRECTORIES.intersection(parts[1:])
+        excluded = IGNORED_DIRECTORIES
+        if parent == self.config.root:
+            excluded = excluded | IGNORED_ROOT_DIRECTORIES
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    is_directory = entry.is_dir()
+                except OSError:
+                    is_directory = False
+                if is_directory:
+                    if entry.name not in excluded and not entry.is_symlink():
+                        children.append(parent / entry.name)
+                else:
+                    if unit_scope and (entry.name == UNIT_MANIFEST or entry.name.lower().endswith(".pdf")):
+                        unit_names.append(entry.name)
+                    if not entry.name.startswith("material-ui-render-"):
+                        path = parent / entry.name
+                        suffix = path.suffix
+                        if suffix in DISCOVERED_SUFFIXES and not (suffix == ".qmd" and entry.name.endswith("-old.qmd")):
+                            sources.append((suffix, path))
+        return children, sources, unit_names
 
-        os.walk (followlinks=False) never recurses into a symlinked directory, so every
+    def scan_result_visible(self, path):
+        """Cheap visibility re-check for a path reached via source discovery.
+
+        Discovery never recurses into a symlinked directory, so every
         directory on the way to `path` is already a canonical path free of escapes; only
         `path` itself can still be a symlink pointing outside the root (e.g. into
         foerderempfehlungen/). Callers that hold a path discovered through `sources()`
@@ -121,11 +167,6 @@ class SourceCatalog:
             known = path in self.paths.get(path.suffix, ())
             if known != path.is_file():
                 self.expires = 0.0
-            elif known and path.parent in self.directories:
-                # Atomic replacement changes the directory stamp as well as the file.
-                # Our explicit edit is already accounted for; periodic reconciliation
-                # still catches unrelated concurrent external changes.
-                self.directories[path.parent] = fingerprint(path.parent)
 
     def _discard(self, path):
         self._discard_text(path)

@@ -11,7 +11,7 @@ from typing import Any
 
 import pymupdf
 
-import pdf_erschliessung
+from material_core import pdf_erschliessung
 from material_core.builds import BuildFailure, BuildService
 from material_core.filesystem import atomic_write_bytes, atomic_write_text
 from material_ui.errors import InvalidInput

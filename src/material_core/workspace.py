@@ -23,7 +23,8 @@ import tempfile
 from pathlib import Path
 
 CODE_ROOT = Path(__file__).resolve().parents[2]
-CODE_SRC = CODE_ROOT / "src"
+CODE_SRC = Path(__file__).resolve().parents[1]
+WORKSPACE_BUNDLE = Path(__file__).resolve().parent / "_workspace"
 ENV = "MATERIAL_HOME"
 MANIFEST = ".material-werkzeuge.json"
 # Liegt im Programmverzeichnis einer Paketinstallation (z. B. /usr/share/material-ui).
@@ -87,7 +88,8 @@ def configured(code_root: Path | None = None) -> Path | None:
 def installed(code_root: Path | None = None) -> bool:
     """Paketinstallation: das Programmverzeichnis darf nicht beschrieben werden."""
     code_root = code_root or CODE_ROOT
-    return (code_root / SYSTEM_MARKER).exists() or not os.access(code_root, os.W_OK)
+    return (_has_bundle(code_root) or (code_root / SYSTEM_MARKER).exists()
+            or not os.access(code_root, os.W_OK))
 
 
 def _documents() -> Path:
@@ -209,13 +211,18 @@ def save(value: str, *, create: bool = False, code_root: Path | None = None) -> 
     return target
 
 
-def _tool_files(code_root: Path) -> dict[str, Path]:
+def _has_bundle(code_root: Path) -> bool:
+    return code_root == CODE_ROOT and WORKSPACE_BUNDLE.is_dir()
+
+
+def _tool_files(code_root: Path, *, skip_dirs: frozenset[str] = frozenset()) -> dict[str, Path]:
+    skipped = SKIPPED_DIRS | skip_dirs
     files = {name: code_root / name for name in MIRRORED_FILES if (code_root / name).is_file()}
     for pattern in MIRRORED_GLOBS:
         files.update({path.relative_to(code_root).as_posix(): path for path in code_root.glob(pattern)})
     for tree in MIRRORED_TREES:
         for directory, names, filenames in os.walk(code_root / tree):
-            names[:] = [name for name in names if name not in SKIPPED_DIRS]
+            names[:] = [name for name in names if name not in skipped]
             for filename in filenames:
                 path = Path(directory) / filename
                 files[path.relative_to(code_root).as_posix()] = path
@@ -233,7 +240,8 @@ def prepare(target: Path, code_root: Path | None = None) -> list[str]:
         previous = set(json.loads(manifest.read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError):
         previous = set()
-    wanted = _tool_files(code_root)
+    bundled = _has_bundle(code_root)
+    wanted = _tool_files(WORKSPACE_BUNDLE if bundled else code_root)
     changed = []
     for name, source in wanted.items():
         destination = target / name
@@ -243,16 +251,18 @@ def prepare(target: Path, code_root: Path | None = None) -> list[str]:
         shutil.copyfile(source, destination)
         changed.append(name)
     shim = target / "tasks.py"
-    if not shim.exists() or shim.read_text(encoding="utf-8") != TASKS_SHIM:
+    if not bundled and (not shim.exists() or shim.read_text(encoding="utf-8") != TASKS_SHIM):
         shim.write_text(TASKS_SHIM, encoding="utf-8")
         changed.append("tasks.py")
-    # Nur entfernen, was frueher von hier kam.
-    for name in previous - set(wanted):
-        stale = target / name
-        if not Path(name).is_absolute() and ".." not in Path(name).parts and stale.is_file():
-            stale.unlink()
-            changed.append(name)
-    if changed or not manifest.is_file():
+    # Ein Wheel kann einen Arbeitsbereich übernehmen, dessen bisheriges
+    # Programm zusätzliche Ressourcen bereitgestellt hat.
+    if not bundled and (code_root / "_quarto.yml").is_file() and (code_root / "src/quarto").is_dir():
+        for name in previous - set(wanted):
+            stale = target / name
+            if not Path(name).is_absolute() and ".." not in Path(name).parts and stale.is_file():
+                stale.unlink()
+                changed.append(name)
+    if previous != wanted.keys() or not manifest.is_file():
         manifest.write_text(json.dumps(sorted(wanted), indent=1), encoding="utf-8")
     return changed
 

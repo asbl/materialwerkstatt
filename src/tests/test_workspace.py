@@ -65,6 +65,33 @@ def test_abgleich_aktualisiert_entfernt_und_schont_eigenes(setup):
     assert "src/quarto/filters/notiz.txt" not in json.loads((home / workspace.MANIFEST).read_text())
 
 
+def test_wheel_uebernimmt_arbeitsbereich_und_erhaelt_zusaetzliche_vorlagen(setup, tmp_path, monkeypatch):
+    code, home = setup
+    extra = "src/quarto/templates/alt.typ"
+    (code / extra).parent.mkdir()
+    (code / extra).write_text("alte Vorlage")
+    workspace.prepare(home, code)
+
+    installed = tmp_path / "venv"
+    bundle = installed / "site-packages/material_core/_workspace"
+    monkeypatch.setattr(workspace, "CODE_ROOT", installed)
+    monkeypatch.setattr(workspace, "WORKSPACE_BUNDLE", bundle)
+    source = "src/quarto/filters/exam.lua"
+    (bundle / source).parent.mkdir(parents=True)
+    (bundle / source).write_text("-- Wheel")
+    (bundle / "_quarto.yml").write_text("project: {type: default}\n")
+    (bundle / "src/quarto/templates").mkdir()
+    (bundle / "src/quarto/templates/neu.typ").write_text("neue Vorlage")
+
+    assert workspace.installed()
+    workspace.prepare(home)
+    assert (home / source).read_text() == "-- Wheel"
+    assert (home / "_quarto.yml").read_text() == "project: {type: default}\n"
+    assert (home / extra).read_text() == "alte Vorlage"
+    assert (home / "src/quarto/templates/neu.typ").read_text() == "neue Vorlage"
+    assert workspace.prepare(home) == []
+
+
 def test_ungeeignete_ordner(setup, tmp_path):
     code, home = setup
     other = tmp_path / "anderes-programm"
