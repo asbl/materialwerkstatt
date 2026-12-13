@@ -11,8 +11,15 @@ const icons = {
   reveal: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6",
   grid: "M3 3h18v18H3Z M9 3v18 M15 3v18 M3 9h18 M3 15h18",
   export: "M12 3v12 M7 10l5 5 5-5 M4 17v4h16v-4",
-  pen: "m4 20 4-1L20 7l-3-3L5 16l-1 4Z M14 7l3 3", marker: "m4 16 6 4L21 7l-6-4L4 16Z M3 21h8",
-  eraser: "m3 14 9-10 9 8-8 9H9l-6-7Z M8 9l9 8", selection: "m5 3 14 10-7 1-3 7L5 3Z",
+  pen: "m4 20 4-1L20 7l-3-3L5 16l-1 4Z M14 7l3 3",
+  // Marker = Textmarker mit breiter Spitze + dicker Hervorhebungslinie unten;
+  // Radierer = schraeger Radierblock mit Trennlinie + weggewischte Linie.
+  // Bewusst unterschiedlich: Marker traegt eine breite Farbspur, der
+  // Radierer wischt eine Linie weg (Luecke in der Grundlinie).
+  marker: [{ d: "M13.5 3.5l7 7-8 8h-7v-7l8-8Z" }, { d: "M15.5 5.5l3 3" }, { d: "M3 21h9", w: 3.6 }],
+  eraser: [{ d: "M4.5 15.5l6.5-8.5 8 8-4.5 4.5H9l-4.5-4Z" }, { d: "M10 8.5l7 7" }, { d: "M2.5 21.5h5.5" }, { d: "M11.5 21.5h10" }],
+  selection: "m5 3 14 10-7 1-3 7L5 3Z",
+  lasso: [{ d: "M12 6.5c-3.6 0-6 2-6 5s2.4 5 6 5 6-2 6-5-2.4-5-6-5Z", dash: "3 2.2" }, { d: "M16.5 4.5 21 2.5" }],
   hand: "M8 12V5a2 2 0 0 1 4 0v6-7a2 2 0 0 1 4 0v7-5a2 2 0 0 1 4 0v9c0 5-3 7-7 7-3 0-5-2-7-5l-3-5a2 2 0 0 1 3-2l2 2Z",
   undo: "M9 5 3 11l6 6 M3 11h11a6 6 0 0 1 0 12", redo: "m15 5 6 6-6 6 M21 11H10a6 6 0 0 0 0 12",
   shapes: "M3 3h8v8H3Z M16 14l6 8H10l6-8Z M21 6a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
@@ -25,7 +32,11 @@ const icons = {
   ruler: "m3 17 14-14 5 5L8 22 3 17Z M7 13l3 3 M11 9l3 3 M15 5l3 3",
 };
 export function Icon({ name }) {
-  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name] || icons.settings} /></svg>;
+  const icon = icons[name] || icons.settings;
+  const paths = Array.isArray(icon) ? icon : [{ d: icon }];
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {paths.map((p, i) => <path key={i} d={p.d} strokeWidth={p.w ?? 1.7} strokeDasharray={p.dash} />)}
+  </svg>;
 }
 
 export function Dropup({ label, icon, children, color }) {

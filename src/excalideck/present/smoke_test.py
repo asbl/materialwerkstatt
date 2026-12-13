@@ -768,6 +768,10 @@ def main():
 
     writing = subprocess.run([sys.executable, str(Path(__file__).with_name("writing_gestures_test.py"))], timeout=120)
     check("Schreiben: Geometrie, Zoom, History, Speichern, Kopie und PDF", writing.returncode == 0)
+    shapes = subprocess.run([sys.executable, str(Path(__file__).with_name("shape_lasso_test.py"))], timeout=180)
+    check("Formerkennung, Lasso, Marker/Radierer (Audit-Regressionen)", shapes.returncode == 0)
+    unit = subprocess.run(["node", str(Path(__file__).with_name("shape_lasso_unit_test.mjs"))], timeout=60, capture_output=True, text=True)
+    check("Node-Unittests shape-recognition/lasso", unit.returncode == 0, (unit.stdout + unit.stderr)[-400:])
     print()
     if failures:
         print("FEHLER:", ", ".join(failures))

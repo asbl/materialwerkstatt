@@ -333,21 +333,27 @@ export default function WorksheetImport({ owner, insert, close }) {
 
   return <dialog ref={dialog} className="deck-worksheet-import" aria-label="Aus AB einfügen" onCancel={e => { e.preventDefault(); if (!busy) close(); }} onKeyDown={e => e.stopPropagation()}>
     <header><strong>Aus AB einfügen</strong><button onClick={close} disabled={busy}>Schließen</button></header>
-    <p>Rahmen ziehen, um alle Aufgaben im Rechteck zu sammeln, oder Aufgaben einzeln antippen. „Einfügen“ legt den Rahmen in die Zeichenfläche, „In Markdown einfügen“ sammelt die Aufgaben in der Notiz. Zoomen mit Mausrad oder zwei Fingern.</p>
+    <p className="deck-worksheet-hint">Rahmen ziehen oder Aufgabe antippen, um Aufgaben zu sammeln. „Einfügen“ legt den Ausschnitt in die Zeichenfläche, „In Markdown einfügen“ in die Notiz. Zoomen mit Mausrad oder zwei Fingern.</p>
     <div className="deck-worksheet-controls">
-      <label>Quelle <select aria-label="Quelle" value={source} disabled={busy} onChange={e => { setSource(e.target.value); setPage(1); }}>
-        <option value={owner}>Arbeitsblatt</option>{solution && <option value={solution.path}>Lösung</option>}
-      </select></label>
-      <button disabled={busy || !preview || page <= 1} onClick={() => setPage(page - 1)}>Zurück</button>
-      <span>Seite {page} / {preview?.count || "…"}</span>
-      <button disabled={busy || !preview || page >= preview.count} onClick={() => setPage(page + 1)}>Weiter</button>
-      <button disabled={busy} onClick={() => { setCrop(null); setSelected([]); }}>Ganze Seite</button>
-      <label>Einfügen in <select aria-label="Einfügen in" value={target} disabled={busy} onChange={e => setTarget(e.target.value)}>
-        <option value="current">Aktuelle Zeichenfläche</option><option value="new">Neue Seite</option>
-      </select></label>
-      <button className="deck-worksheet-insert" disabled={busy || !preview || !imageReady} onClick={add}>Einfügen</button>
-      <button className="deck-worksheet-markdown" title="Gesammelte Aufgaben als Bilder in die Notiz-Markdown einfügen"
-        disabled={busy || !preview || !imageReady || !(selected.length || crop)} onClick={toMarkdown}>In Markdown einfügen</button>
+      <div className="deck-worksheet-group">
+        <label>Quelle <select aria-label="Quelle" value={source} disabled={busy} onChange={e => { setSource(e.target.value); setPage(1); }}>
+          <option value={owner}>Arbeitsblatt</option>{solution && <option value={solution.path}>Lösung</option>}
+        </select></label>
+        <span className="deck-worksheet-sep" aria-hidden="true" />
+        <button disabled={busy || !preview || page <= 1} onClick={() => setPage(page - 1)}>Zurück</button>
+        <span className="deck-worksheet-page">Seite {page} / {preview?.count || "…"}</span>
+        <button disabled={busy || !preview || page >= preview.count} onClick={() => setPage(page + 1)}>Weiter</button>
+        <button disabled={busy} onClick={() => { setCrop(null); setSelected([]); }}>Ganze Seite</button>
+      </div>
+      <div className="deck-worksheet-group">
+        <label>Einfügen in <select aria-label="Einfügen in" value={target} disabled={busy} onChange={e => setTarget(e.target.value)}>
+          <option value="current">Aktuelle Zeichenfläche</option><option value="new">Neue Seite</option>
+        </select></label>
+        <span className="deck-worksheet-sep" aria-hidden="true" />
+        <button className="deck-worksheet-insert" disabled={busy || !preview || !imageReady} onClick={add}>Einfügen</button>
+        <button className="deck-worksheet-markdown" title="Gesammelte Aufgaben als Bilder in die Notiz-Markdown einfügen"
+          disabled={busy || !preview || !imageReady || !(selected.length || crop)} onClick={toMarkdown}>In Markdown einfügen</button>
+      </div>
       <span className="deck-worksheet-zoom">
         <button aria-label="Verkleinern" disabled={!imageReady} onClick={() => { const box = stage.current.getBoundingClientRect(); zoomAt(box.width / 2, box.height / 2, 1 / 1.25); }}>−</button>
         <span aria-live="polite">{imageReady ? Math.round(view.zoom * 100) : "…"} %</span>
@@ -369,8 +375,8 @@ export default function WorksheetImport({ owner, insert, close }) {
         onClick={() => chooseTask(task, index)}>{task.label}</button>)}
       {selected.length > 0 && <span role="status">{selected.length} gesammelt</span>}
     </div>}
-    {source !== owner && <p>Die Lösung wird als verdeckbarer Lösungsschritt eingefügt.</p>}
-    <p role="status">{message}</p>
+    {source !== owner && <p className="deck-worksheet-note">Die Lösung wird als verdeckbarer Lösungsschritt eingefügt.</p>}
+    <p role="status" className="deck-worksheet-status">{message}</p>
     {preview && <div className={`deck-worksheet-stage${panMode ? " panning" : ""}`} ref={stage}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

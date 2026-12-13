@@ -45,7 +45,21 @@ die aktuelle Folie und eine schlanke Steuerleiste sind sichtbar.
     halbtransparenter Strich zum Hervorheben), Text, Laserpointer
     (verblasst automatisch, wird nicht gespeichert), Radierer,
     Auswahl (Anmerkungen verschieben oder einzeln löschen),
+    Lasso (frei umfahren, um alles Darinliegende auszuwählen),
     Verschieben (Hand-Werkzeug: Leinwand schieben, ohne zu zeichnen).
+    Marker und Radierer tragen sichtbare Beschriftungen, damit sie nicht
+    verwechselt werden; der Marker zeigt zusätzlich eine Farbspur.
+  - Formerkennung (in „Weitere Werkzeuge“ schaltbar, standardmäßig an):
+    Hält man einen Stift-Strich am Ende kurz an, wird eine erkannte
+    Strecke, ein Kreis, ein Dreieck oder ein Rechteck in die saubere
+    Form umgewandelt. Die Umwandlung ist ein eigener Rückgängig-Schritt:
+    Erstes Rückgängig stellt den Freihandstrich wieder her, zweites
+    entfernt ihn. Marker-Striche werden nicht erkannt.
+  - Lasso-Schutz: Das Lasso selektiert nur sichtbare, nicht gesperrte
+    Elemente der aktuellen Folie — ausgeblendete Lösungsschritte und
+    Anmerkungen anderer Folien können nicht versehentlich mit
+    ausgewählt und gelöscht werden. Nach der Auswahl liegt der Fokus
+    wieder auf der Zeichenfläche (Entf löscht sofort).
   - Handballen: standardmäßig aktiv – nur der Stift zeichnet, der Finger
     verschiebt die Folie (bei aktivem Zeichenwerkzeug; mit Auswahl-Werkzeug
     malt der Finger wie gewohnt eine Markise, Zwei-Finger-Gesten zoomen und
