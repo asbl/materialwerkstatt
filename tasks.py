@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT_DIR / "src"))
 from material_core import workspace as _workspace
 
 try:
-    _workspace.activate()
+    WORKSPACE_DIR = _workspace.activate()
 except _workspace.WorkspaceError as _error:
     raise SystemExit(str(_error)) from None
 
@@ -32,11 +32,12 @@ namespace.add_collection(Collection.from_module(_lernstand_tasks), name="lernsta
 
 # Optional packages own their Invoke tasks. The tools repository has no dependency
 # on an individual plugin; uninstalling one simply removes its task namespace.
+# Plugins receive the content workspace (blog/, unterricht/ ...), not the code directory.
 from importlib.metadata import entry_points
 import warnings
 
 for _extension in entry_points(group="material_ui.tasks"):
     try:
-        namespace.add_collection(_extension.load()(ROOT_DIR), name=_extension.name)
+        namespace.add_collection(_extension.load()(WORKSPACE_DIR), name=_extension.name)
     except Exception as _error:
         warnings.warn(f"Plugin-Tasks {_extension.name} konnten nicht geladen werden: {_error}", RuntimeWarning)
