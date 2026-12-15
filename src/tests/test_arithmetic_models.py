@@ -69,6 +69,25 @@ def test_dot_array_gesucht_replaces_column_counts_with_question_mark(tmp_path):
     assert "4" in texts and "40" in texts and "8" in texts  # Zeilenzahl und Produkte bleiben
 
 
+def test_dot_array_gesucht_rest_hides_only_last_part(tmp_path):
+    result = render("[Modell punktefeld | zeilen=5 | spalten=13 | teilung=10 | seiten=ja | gesucht=rest]", "typst", tmp_path)
+    assert result.returncode == 0, result.stderr
+    drawing = ET.parse(next(tmp_path.glob("*.svg"))).getroot()
+    texts = [element.text for element in drawing.findall(".//svg:text", SVG)]
+    assert texts.count("?") == 1
+    assert "10" in texts and "5" in texts and "3" not in texts
+
+
+def test_dot_array_rest_draws_incomplete_column_beside_field(tmp_path):
+    result = render("[Modell punktefeld | zeilen=5 | spalten=9 | produkt=ja | seiten=ja | rest=2]", "typst", tmp_path)
+    assert result.returncode == 0, result.stderr
+    drawing = ET.parse(next(tmp_path.glob("*.svg"))).getroot()
+    dots = drawing.findall(".//svg:circle", SVG)
+    assert len(dots) == 5 * 9 + 2
+    width = float(drawing.attrib["viewBox"].split()[2])
+    assert max(float(dot.attrib["cx"]) for dot in dots) < width
+
+
 def test_number_line_subtraction_jumps_go_from_right_to_left(tmp_path):
     result = render("[Modell rechenstrich | knoten=100,80,50 | spruenge=-20,-30]", "typst", tmp_path)
     assert result.returncode == 0, result.stderr
@@ -577,6 +596,9 @@ def test_elevation_profile_color_tints_only_the_sum_arc(tmp_path):
     "[Modell punktefeld | zeilen=4 | spalten=6 | ergebnis=24]",
     "[Modell punktefeld | zeilen=4 | spalten=6 | gesucht=ja]",
     "[Modell punktefeld | zeilen=4 | spalten=6 | seiten=ja | gesucht=nein]",
+    "[Modell punktefeld | zeilen=4 | spalten=12 | seiten=ja | gesucht=rest]",
+    "[Modell punktefeld | zeilen=4 | spalten=6 | rest=4]",
+    "[Modell punktefeld | zeilen=4 | spalten=6 | rest=0]",
     "[Modell flaeche | oben=20,-6 | links=10,4]",
     "[Modell flaeche | oben=20,6,1 | links=10,4]",
     "[Modell flaeche | oben=26]",

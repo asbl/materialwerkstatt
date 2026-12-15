@@ -109,6 +109,9 @@ leicht durchsichtig, sodass diese darunter noch ansatzweise erkennbar sind.
 `gesucht=ja` (braucht `seiten=ja`) ersetzt die Spaltenzahlen oben durch ein `?`, damit bei
 Divisionsaufgaben erkennbar ist, welcher Teil berechnet wird; Zeilenzahl und Produkte bleiben stehen.
 `gesucht=feld` setzt dort stattdessen ein leeres Schreibfeld, in das die Spaltenzahl eingetragen wird.
+`gesucht=rest` (braucht zusätzlich `teilung`) setzt das `?` nur über das letzte Teilfeld; die
+übrigen Spaltenzahlen bleiben lesbar. `rest=3` zeichnet übrige Punkte als unvollständige Spalte
+mit Abstand rechts neben das Feld (1 bis `zeilen` − 1), für Division mit Rest.
 Beispiel: `[Modell punktefeld | zeilen=6 | spalten=14 | teilung=10 | produkt=ja | seiten=ja | bildbreite=60mm]`
 zeigt 6 · 10 = 60 und 6 · 4 = 24 als zwei Teilfelder.
 

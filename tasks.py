@@ -20,8 +20,11 @@ except _workspace.WorkspaceError as _error:
 
 import project_tasks as _project_tasks
 import course_sync_tasks as _course_sync_tasks
+import agent_tasks as _agent_tasks
 
 namespace = Collection.from_module(_project_tasks)
+for _task in (_agent_tasks.vorschau, _agent_tasks.shortcuts):
+    namespace.add_task(_task)
 namespace.add_collection(Collection.from_module(_course_sync_tasks), name="kurse")
 
 import lernstand_tasks as _lernstand_tasks

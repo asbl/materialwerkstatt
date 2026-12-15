@@ -6,13 +6,17 @@ Pruefen bleiben dem Menschen ueberlassen.
 
 Aufrufe (stdlib genuegt, daher auch mit ``python3 -I`` lauffaehig):
 
-    conventions_guard.py hook                 # Claude-Code-Hook (PostToolUse), JSON auf stdin
+    conventions_guard.py hook                 # Claude-Code-Hook (PostToolUse Write/Edit), JSON auf stdin
+    conventions_guard.py bash-hook            # Claude-Code-Hook (PostToolUse Bash): seit dem letzten
+                                              # Aufruf geaenderte Materialdateien pruefen
     conventions_guard.py files --root DIR F…  # Git-pre-commit: F… relativ zu DIR (Repo-Wurzel)
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 if __package__ in {None, ""}:  # direkter Aufruf: src/ in den Suchpfad, nicht den Modulordner
@@ -23,6 +27,10 @@ from material_core.conventions import SKIP_DIRS, check_conventions, check_file_n
 
 MATERIAL_DIR = "unterricht"
 MAX_LINES = 8
+# Zeitstempel des letzten Bash-Hooks; build/ ist ignoriert und wird nicht synchronisiert.
+BASH_STAMP = Path("build") / ".konventionen-hook-stempel"
+# Beim ersten Aufruf ohne Stempel nur juengst geaenderte Dateien pruefen.
+FIRST_WINDOW = 600.0
 
 
 def is_material(path: Path, material_root: Path) -> bool:
@@ -74,6 +82,52 @@ def hook(stdin: str, project_dir: Path) -> tuple[int, str]:
     return 2, report(lines, "Bitte in dieser Datei beheben (Regeln: AGENTS.md, „Konventionsprüfung“; Details mit `inv konventionen --pfad <datei>`).")
 
 
+def changed_material(material_root: Path, since: float) -> list[Path]:
+    """Materialdateien (QMD, Hinweisdateien, .typ) unter ``material_root``, geaendert nach ``since``."""
+    changed: list[Path] = []
+    if not material_root.is_dir():
+        return changed
+    for directory, subdirectories, filenames in os.walk(material_root):
+        subdirectories[:] = sorted(name for name in subdirectories if name not in SKIP_DIRS and not name.startswith("."))
+        for filename in filenames:
+            if not filename.endswith((".qmd", ".md", ".typ")):
+                continue
+            path = Path(directory) / filename
+            try:
+                if path.stat().st_mtime > since:
+                    changed.append(path)
+            except OSError:
+                continue
+    return sorted(changed)
+
+
+def bash_hook(project_dir: Path, now: float | None = None) -> tuple[int, str]:
+    """Claude-Code-Hook nach Bash-Befehlen: Aenderungen per sed, Python usw. pruefen.
+
+    Der Write/Edit-Hook sieht nur Dateien, die ueber diese Werkzeuge geschrieben werden. Hier
+    werden alle Materialdateien geprueft, die seit dem letzten Bash-Hook geaendert wurden.
+    """
+    now = time.time() if now is None else now
+    stamp = project_dir / BASH_STAMP
+    try:
+        since = stamp.stat().st_mtime
+    except OSError:
+        since = now - FIRST_WINDOW
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+        os.utime(stamp, (now, now))
+    except OSError:
+        pass
+    lines: list[str] = []
+    for path in changed_material(project_dir / MATERIAL_DIR, since):
+        lines.extend(violations(path))
+    if not lines:
+        return 0, ""
+    return 2, report(lines, "Diese Dateien wurden seit dem letzten Befehl geändert. Bitte die Verstöße beheben "
+                            "(Regeln: AGENTS.md, „Konventionsprüfung“; Details mit `inv konventionen --pfad <datei>`).")
+
+
 def check_files(root: Path, names: list[str]) -> tuple[int, str]:
     """Git-pre-commit: prueft die uebergebenen Dateien relativ zur Repo-Wurzel ``root``."""
     lines: list[str] = []
@@ -88,9 +142,12 @@ def check_files(root: Path, names: list[str]) -> tuple[int, str]:
 
 def main(argv: list[str]) -> int:
     mode = argv[0] if argv else ""
+    project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2])
     if mode == "hook":
-        project = Path(__import__("os").environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2])
         code, message = hook(sys.stdin.read(), project)
+    elif mode == "bash-hook":
+        sys.stdin.read()
+        code, message = bash_hook(project)
     elif mode == "files" and len(argv) >= 3 and argv[1] == "--root":
         code, message = check_files(Path(argv[2]), argv[3:])
     else:
