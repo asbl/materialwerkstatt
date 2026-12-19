@@ -255,6 +255,9 @@ def collect_candidates(entries, today, klasse=None):
                 "uebungen": [] if klausur else list(m.get("uebungen") or []),
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
                 "rolle": m.get("rolle") or "unterricht",
+                # URL-basierte Materialien (Kind qmd): gerendertes HTML + Quelle statt PDF.
+                **({"html": m["html"], "quelle": m["quelle"]}
+                   if m.get("html") and m.get("quelle") else {}),
             })
         # Termine der Klausur dieser Einheit (Einsatz einer gesperrten Klausurdatei): Eine Stunde
         # mit Selbstdiagnosebogen davor bleibt bis zum Vortag „Heute dran“ (siehe build_manifest).
@@ -405,19 +408,37 @@ def stage_materials(root, target, manifest, apps=None):
     copied = []
     for stunde in manifest["stunden"]:
         for m in stunde["material"]:
-            src = root / m["pdf"]
-            dst = material_dir / stunde["einheit"].replace("/", "__") / Path(m["pdf"]).name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            pdf_ohne_autor(src, dst)
-            m["pdf"] = dst.relative_to(target).as_posix()
-            m["sha256"] = file_hash(dst)
-            copied.append(m["pdf"])
-            # Vorschaubild der ersten Seite (nicht für Lösungen): erkennt man auf der Einstiegsseite wieder.
-            if m.get("kind") != "loesung":
-                bild = dst.with_suffix(".jpg")
-                if vorschaubild(dst, bild):
-                    m["thumb"] = bild.relative_to(target).as_posix()
-                    copied.append(m["thumb"])
+            if m.get("pdf"):
+                src = root / m["pdf"]
+                dst = material_dir / stunde["einheit"].replace("/", "__") / Path(m["pdf"]).name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                pdf_ohne_autor(src, dst)
+                m["pdf"] = dst.relative_to(target).as_posix()
+                m["sha256"] = file_hash(dst)
+                copied.append(m["pdf"])
+                # Vorschaubild der ersten Seite (nicht für Lösungen): erkennt man auf der Einstiegsseite wieder.
+                if m.get("kind") != "loesung":
+                    bild = dst.with_suffix(".jpg")
+                    if vorschaubild(dst, bild):
+                        m["thumb"] = bild.relative_to(target).as_posix()
+                        copied.append(m["thumb"])
+            if m.get("url") or m.get("quelle"):
+                # URL-basierte Materialien (Kind qmd): gerendertes HTML und QMD-Quelle ins Paket
+                # unter dokumente/<einheit>/<datei> — dieselbe Ablage-Idee wie material/ für PDFs.
+                # sha256 bleibt der Hash des Hauptauszugs (PDF, sonst HTML); Inhaltswechsel der
+                # Quelle allein wird über den url-Pfad in manifest_changes mitverwaltet.
+                ablage = target / "dokumente" / stunde["einheit"].replace("/", "__")
+                for feld in ("url", "quelle"):
+                    if not m.get(feld):
+                        continue
+                    src = root / m[feld]
+                    dst = ablage / Path(m[feld]).name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
+                    m[feld] = dst.relative_to(target).as_posix()
+                    copied.append(m[feld])
+                    if feld == "url" and not m.get("pdf"):
+                        m["sha256"] = file_hash(dst)
     # Lernapps: eigenständige HTML-Dateien, eine Kopie je benutzter App im Klassenordner (apps/<datei>).
     for name, src in sorted((apps or {}).items()):
         dst = target / "apps" / name
@@ -452,12 +473,12 @@ def manifest_changes(previous, current):
                 ("Förderangebot", stunde.get("foerder", []), "id"),
             ):
                 for item in items:
-                    if kind == "Material" and not item.get("pdf"):
+                    if kind == "Material" and not (item.get("pdf") or item.get("url")):
                         continue
                     item_kind = "Lösung" if item.get("kind") == "loesung" else kind
                     key = (*slot, item_kind, item.get(identity), item.get("zu"))
                     details = {field: item.get(field) for field in
-                               ("titel", "pdf", "rolle", "lizenz", "url", "pflicht", "gruppe", "diagnose")}
+                               ("titel", "pdf", "rolle", "lizenz", "url", "quelle", "pflicht", "gruppe", "diagnose")}
                     details.update(due=stunde.get("due"), stunde=stunde.get("titel"))
                     label = {"datum": slot[0], "lerngruppe": slot[1], "stunde": stunde.get("titel"),
                              "art": item_kind, "titel": item.get("titel") or item.get(identity)}
@@ -548,11 +569,16 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
         pflicht = set(online.get("pflicht") or [])
         material, sets = [], []
         for m in c["materials"]:
-            if not (m["online"] and m["pdf"]):
+            # PDF-Materialien wie bisher; URL-basierte (Kind qmd) mit gerendertem HTML + Quelle
+            # (beide Pflicht — der Server lehnt url ohne quelle ab).
+            if not (m["online"] and (m["pdf"] or (m.get("html") and m.get("quelle")))):
                 continue
             # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
             # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
-            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur")}
+            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle")}
+            if m.get("html") and m.get("quelle"):
+                item["url"] = m["html"]
+                item["quelle"] = m["quelle"]
             material.append(item)
             loesung = m.get("loesung")
             if loesung_frei(loesung, datum, loesungen_bis.get(c.get("klasse"))):

@@ -14,43 +14,64 @@ publicen Server).
 
 ## 2. Artefakt-Vertrag (Manifest Schema 1, additiv)
 
-Zwei neue `kind`-Werte in `stunden[].material[]`, abwärtskompatibel:
+Ein neuer `kind`-Wert plus eine neue Variante des etablierten Deck-Kinds in
+`stunden[].material[]`, abwärtskompatibel. **`presentation` ist der in beiden Repos
+etablierte Kind für Decks** (Materialwerkstatt `units.py` vergibt ihn, Webroot
+`zeitstrahl.js` rendert `folie: m.kind === 'presentation'`, Server-`lernstatistik.py`
+kennt ihn) — kein paralleles Kind erfinden:
 
 ```json
-{ "name": "deck.qmd", "titel": "Brüche kürzen", "kind": "folien",
-  "url": "folien/brueche/index.html",      // Präsentations-HTML im Paket
-  "quelle": "folien/brueche.qmd",           // Pflicht: Originaldatei
-  "pdf": "material/.../deck.pdf",           // optional: Druckfassung
+{ "name": "deck.qmd", "titel": "Brüche kürzen", "kind": "presentation",
+  "pdf": "material/.../deck.pdf",           // Alt-Variante: PDF-Deck wie bisher
   "thumb": "..." }
+{ "name": "deck.qmd", "titel": "Brüche kürzen", "kind": "presentation",
+  "url": "folien/brueche/index.html",      // Neu: HTML-Folien im Paket
+  "quelle": "folien/brueche.qmd",           // Pflicht bei URL-Variante: Originaldatei
+  "pdf": "material/.../deck.pdf" }          // optional: Druckfassung dazu
 { "name": "uebung.qmd", "titel": "Übungsblatt", "kind": "qmd",
   "quelle": "dokumente/uebung.qmd",          // Pflicht: .qmd als Source
   "url": "dokumente/uebung.html" }           // gerendertes HTML
 ```
 
-`quelle` ist Pflicht (Re-Render-Fähigkeit für künftige Instanzen). Ablage wie heute
-`apps/*.html` und `material/*.pdf`: statische Dateien unter `{klasse}/folien/` bzw.
-`{klasse}/dokumente/`.
+Regeln (Server, PR #23): `qmd` ist immer URL-basiert (`url` + `quelle` Pflicht, PDF
+optional); `presentation` darf PDF (Alt) **oder** `url` + `quelle` (HTML-Folien);
+Arbeitsblätter und alle anderen Kinds behalten die PDF-Pflicht (`qualitaet()` liest bei
+Diagnose-Zielen direkt `material[blatt]['pdf']`). `quelle` ist Pflicht bei URL-Varianten
+(Re-Render-Fähigkeit für künftige Instanzen). Ablage wie heute `apps/*.html` und
+`material/*.pdf`: statische Dateien unter `{klasse}/folien/` bzw. `{klasse}/dokumente/`.
 
 ## 3. Producer (alle in der Materialwerkstatt)
 
-| Art | Erzeugung | Paket-Inhalt | Online-Darstellung |
-|---|---|---|---|
-| Excalideck | Present-Bundle via `present_build.py`, Online-Modus (read-only, Deck per URL-Parameter) | `folien/present/` + `folien/<name>.excalidraw` | statisch im Browser |
-| QMD-Folien | neuer HTML-Folien-Writer neben `pandoc_typst.py` (z. B. Pandoc → reveal.js, Assets lokal) | `folien/<name>/index.html` + Assets, `quelle` | gerendertes HTML |
-| PDF-Decks | vorhandener Typst/LaTeX-Build wie Arbeitsblätter | `material/.../deck.pdf` + `thumb` | Browser-PDF-Viewer |
-| QMD-Dokumente | HTML-Writer über vorhandene Pipeline, Neutral-Varianten wie `public_pdf` | `dokumente/<name>.qmd` + `.html` | gerendertes HTML, Source anklickbar |
+| Art | Erzeugung | Paket-Inhalt | Online-Darstellung | Stand |
+|---|---|---|---|---|
+| Excalideck | Present-Bundle via `present_build.py`, Online-Modus (read-only, Deck per URL-Parameter) | `folien/present/` + `folien/<name>.excalidraw` | statisch im Browser | offen (Folien-Writer) |
+| QMD-Folien | neuer HTML-Folien-Writer neben `pandoc_typst.py` (z. B. Pandoc → reveal.js, Assets lokal) | `folien/<name>/index.html` + Assets, `quelle` | gerendertes HTML | offen (Folien-Writer) |
+| PDF-Decks | vorhandener Typst/LaTeX-Build wie Arbeitsblätter | `material/.../deck.pdf` + `thumb` | Browser-PDF-Viewer | besteht unverändert |
+| QMD-Dokumente | `public_html()` (PR #25) via `_ready_plan`, Neutral-Variante ohne Autorangaben/aktive Inhalte | `dokumente/<name>.qmd` + `.html` | gerendertes HTML, Source anklickbar | **umgesetzt** (Branch `feature/qmd-paketbau`) |
 
 Derselbe Writer erzeugt lokale Vorschau und Online-Artefakt — einmal geschrieben, zweimal
 aufgerufen.
 
 ## 4. Änderungen je Repo
 
-- **materialwerkstatt:** Paketbau in `plugins/online/publication.py` um YAML-Listen
-  `folien:`/`dokumente:` erweitern (analog `arbeitsblaetter:`, gleiche Freigabelogik
-  `online: true`/`lizenz_frei`); Writer in `material_core`; `gemeinsam.py`-Flow unverändert.
+- **materialwerkstatt:** Umgesetzt im Branch `feature/qmd-paketbau` (gestapelt auf PR #25)
+  für **QMD-Dokumente** (Kind `qmd` aus Frontmatter `kind: qmd`):
+  `completion_materials` (`units.py`) erkennt das Kind; `_entries` (`plugins/online/__init__.py`)
+  setzt Meta `html` (Zielpfad unter `build/neutral/`) + `quelle` und `pdf: None` — gleiche
+  Freigabelogik wie PDFs (`online: true` + freie Lizenz, sonst Publish-Sperre);
+  `_check_pdfs` prüft die HTML-Aktualität (mtime gegen Quelle, „HTML fehlt/veraltet“ in
+  `pending`); `_ready_plan` rendert nach via `public_html()`; `build_manifest` lässt
+  URL-basierte Einträge durch das Gate `online and (pdf or html)` und schreibt `url` +
+  `quelle`; `stage_materials` kopiert HTML + QMD-Quelle nach `dokumente/<einheit>/` und
+  schreibt Web-Pfade + `sha256`; `PublicationPlan.revision()` hasht `urls`/`quellen`
+  mit (Legacy-Hash ohne URL-Materialien unverändert); `manifest_changes` erfasst
+  `url`/`quelle`. **Offen:** der Folien-Writer (HTML-Folien für `presentation`,
+  Excalideck-Bundle) — die Paket-Infrastruktur (Gate, Staging, Server-Vertrag) ist
+  dafür bereits vorbereitet.
 - **online-material:** `_manifest` in `app/publish.py` akzeptiert neue Felder/Kinds
   (`quelle` in `_referenz`). Umgesetzt in PR #23 (Branch `feat/manifest-folien-qmd`):
-  Kinds `folien`/`qmd` sind URL-basiert — `name`, `url` und `quelle` Pflicht, PDF optional;
+  `qmd` ist URL-basiert (`url` + `quelle` Pflicht, PDF optional); `presentation`
+  (etablierter Deck-Kind) darf PDF wie bisher **oder** `url` + `quelle`;
   **alle anderen Materialien behalten die bisherige PDF-Pflicht** (bewusst konservativ:
   `qualitaet()` greift bei Diagnose-Zielen direkt auf `material[blatt]['pdf']` zu, und
   Alt-Pakete bleiben unverändert valide). Content-Type für `.qmd` ist Host-nginx-Sache
@@ -65,6 +86,9 @@ aufgerufen.
    ein Paket sie benutzt). **Erledigt als PR #23** (online-material, `feat/manifest-folien-qmd`);
    Deploy nach Merge.
 3. Materialwerkstatt: Writer + Paketbau + Tests; pro Folien-Art ein Pilot-Paket.
+   **QMD-Dokumente umgesetzt** (Branch `feature/qmd-paketbau`, PR auf PR #25 gestapelt,
+   inkl. End-to-End-Test über die Build-Route); **Folien-Writer (HTML-Folien,
+   Excalideck) als Folge-Schritt offen** — Infrastruktur steht.
 4. Anzeige in Webroot und Classroom nachziehen. Alt-Pakete laufen unverändert weiter.
 
 ## 6. Zukunftsoptionen (nicht gleichzeitig umsetzen)
@@ -133,7 +157,7 @@ datenminimiert wie im Protokoll gefordert:
 | Overview-Feld | Quelle | Bemerkung |
 |---|---|---|
 | `titel` | `material[].titel` | |
-| `kind` | `material[].kind` (`worksheet`/`folien`/`qmd`) | |
+| `kind` | `material[].kind` (`worksheet`/`presentation`/`qmd`) | |
 | `url` | **öffentliche Lesefassung**: `public_html()`-Ausgabe unter `build/neutral/` (kind `qmd`/`folien`) bzw. neutrales PDF via `public_pdf()` (kind `worksheet`) | niemals Autor-PDF; ohne aktive Inhalte (Script, Event-Handler, javascript:-URLs) |
 | `thumb` | `material[].thumb` | Vorschaubild |
 | — | `author`, `quelle` (qmd/excalidraw), Print-PDF | **bewusst nicht enthalten** (Datenminimierung) |

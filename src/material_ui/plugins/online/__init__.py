@@ -72,8 +72,15 @@ class PublicationPlan:
         from material_ui.plugins.online.publication import file_hash
 
         source = {key: value for key, value in self.manifest.items() if key != "generated"}
-        pdfs = {item["pdf"] for day in source["stunden"] for item in day["material"]}
+        material = [item for day in source["stunden"] for item in day["material"]]
+        # Build-Quellpfade (vor stage_materials): PDFs wie bisher, dazu HTML und Quelle der
+        # URL-basierten Materialien. Ohne URL-Materialien bleibt der Hash identisch zum Alt-Stand.
+        pdfs = {item["pdf"] for item in material if item.get("pdf")}
         source["pdfs"] = {name: file_hash(root / name) for name in pdfs}
+        for feld, schluessel in (("url", "urls"), ("quelle", "quellen")):
+            namen = {item[feld] for item in material if item.get(feld)}
+            if namen:
+                source[schluessel] = {name: file_hash(root / name) for name in namen}
         source["apps"] = {name: file_hash(path) for name, path in self.apps.items()}
         return hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
 
@@ -86,6 +93,7 @@ def register(ctx) -> None:
     from flask import Blueprint, request
 
     from material_core.lernstand import pdf_path
+    from material_core.publication_assets import public_html
     from material_ui.metadata import read_metadata
     from material_ui.plugins.online import delivery, publication
     from material_ui.units import is_exam_name, is_solution_file
@@ -206,6 +214,12 @@ def register(ctx) -> None:
                 online_datei = _online_datei(metadata)
                 lizenz_meta = {"online": online, "lizenz": lizenz, "pdf": pdf_rel, "online_datei": online_datei}
                 titel = entry.get("title") or name
+                kind = materials[name].get("kind")
+                klausur = _klausur(path, entry, metadata)
+                # URL-basierte Materialien (Frontmatter `kind: qmd`): gerendertes HTML via public_html
+                # (build/neutral/) + QMD-Quelle statt PDF — niemals PDF-only, der Server verlangt für
+                # Kind qmd url + quelle. Gleiche Freigabelogik wie bei PDFs: online + freie Lizenz.
+                url_basiert = bool(kind == "qmd" and online and not klausur and publication.lizenz_frei(lizenz))
                 sets, set_fehler = ([], [])
                 if auswahl is not None and online:
                     sets, set_fehler = auswahl.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
@@ -216,10 +230,12 @@ def register(ctx) -> None:
                     "titel": titel,
                     "online": online,
                     # Auszuliefernde Datei: bei nicht freier Lizenz nur die bereinigte online_datei.
-                    "pdf": publication.ausliefer_pdf(lizenz_meta),
+                    # Kind qmd ist immer URL-basiert (html + quelle), nie PDF.
+                    "pdf": None if kind == "qmd" else publication.ausliefer_pdf(lizenz_meta),
                     "lizenz": str(lizenz or ""),
-                    "lizenz_gesperrt": publication.lizenz_gesperrt(lizenz_meta),
-                    "klausur": _klausur(path, entry, metadata),
+                    "lizenz_gesperrt": (bool(online and not publication.lizenz_frei(lizenz))
+                                        if kind == "qmd" else publication.lizenz_gesperrt(lizenz_meta)),
+                    "klausur": klausur,
                     "loesung": _loesung(folder, path, metadata, titel, links) if online else None,
                     "uebungen": sets,
                     # Selbstdiagnosebogen: Nummern für die Eingabe der eigenen Einschätzung auf der Einstiegsseite
@@ -227,6 +243,9 @@ def register(ctx) -> None:
                                  if online and publication.ist_selbstdiagnose(name, metadata) else []),
                     # Fördermaterial (`rolle: foerder`) steht auf der Einstiegsseite in einem eigenen Bereich.
                     "rolle": publication.rolle(metadata),
+                    # Gerendertes HTML + Quelle (Build-Quellpfade; stage_materials schreibt Web-Pfade).
+                    **({"html": (Path("build/neutral") / path.relative_to(root).with_suffix(".html")).as_posix(),
+                        "quelle": path.relative_to(root).as_posix()} if url_basiert else {}),
                 }
             unit_sets = []
             if auswahl is not None:
@@ -249,22 +268,34 @@ def register(ctx) -> None:
     def _check_pdfs(candidates, bis):
         pending = {}
 
+        def pend(source, reason):
+            pending[source] = f"{pending[source]}; {reason}" if source in pending else reason
+
         @cache
         def current(source, pdf):
+            """PDF aktuell? Nur PDF-Probleme landen in pending — HTML-Probleme getrennt."""
             if not ctx.config.safe_path(pdf).is_file():
-                pending[source] = "PDF fehlt"
-            else:
-                state = ctx.builds.pdf_is_current(source)
-                if state is not True:
-                    pending[source] = "PDF veraltet" if state is False else "Render-Nachweis fehlt"
-            return source not in pending
+                pend(source, "PDF fehlt")
+                return False
+            state = ctx.builds.pdf_is_current(source)
+            if state is not True:
+                pend(source, "PDF veraltet" if state is False else "Render-Nachweis fehlt")
+                return False
+            return True
 
         for day in candidates:
             for item in day["materials"]:
                 if not item["online"]:
                     continue
+                source = root / day["einheit"] / item["name"]
+                if item.get("html"):
+                    # Gerendertes HTML (public_html) fehlt oder ist älter als die QMD-Quelle.
+                    html = root / item["html"]
+                    if not html.is_file() or html.stat().st_mtime < source.stat().st_mtime:
+                        item["html"] = None
+                        pend(source, "HTML fehlt" if not html.is_file() else "HTML veraltet")
                 if (item["pdf"] and publication.lizenz_frei(item["lizenz"])
-                        and not current(root / day["einheit"] / item["name"], item["pdf"])):
+                        and not current(source, item["pdf"])):
                     item["pdf"] = None
                 solution = item.get("loesung")
                 if (publication.loesung_frei(solution, day["datum"], bis.get(day["klasse"]))
@@ -397,16 +428,19 @@ def register(ctx) -> None:
         _require_licenses(data)
         if not data.pending:
             return data
-        for source in data.pending:
+        for source, reason in data.pending.items():
             try:
-                ctx.builds.build_document(source)
+                if "PDF" in reason or "Render" in reason:
+                    ctx.builds.build_document(source)
+                if "HTML" in reason:
+                    public_html(root, source)
             except (OSError, ValueError) as error:
-                raise InvalidInput(f"PDF-Neubau fehlgeschlagen: {source.relative_to(root)}: {error}") from error
+                raise InvalidInput(f"Neubau fehlgeschlagen: {source.relative_to(root)}: {error}") from error
         data = _payload(klasse, auswahl)
         _require_licenses(data)
         if data.pending:
             paths = ", ".join(str(path.relative_to(root)) for path in data.pending)
-            raise InvalidInput(f"PDF nach Neubau nicht aktuell: {paths}. Veröffentlichung erneut prüfen.")
+            raise InvalidInput(f"Nach Neubau nicht aktuell: {paths}. Veröffentlichung erneut prüfen.")
         return data
 
     def _build_package(target, data):

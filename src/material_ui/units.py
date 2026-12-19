@@ -498,6 +498,10 @@ class UnitService:
                 result[entry['path']] = {'kind': 'worksheet'}
             elif PRESENTATION_KIND.search(entry['kind'] or '') or PRESENTATION_STEM.search(path.stem):
                 result[entry['path']] = {'kind': 'presentation'}
+            elif str(entry['kind'] or '').strip().lower() == 'qmd':
+                # Ausdruecklich als QMD-Dokument deklariert (Frontmatter `kind: qmd`): Das Plugin
+                # online-material publiziert es als gerendertes HTML mit Quelle (url + quelle).
+                result[entry['path']] = {'kind': 'qmd'}
         return result
 
     def scheduled_units(self):
