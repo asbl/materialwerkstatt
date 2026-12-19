@@ -49,15 +49,21 @@ aufgerufen.
   `folien:`/`dokumente:` erweitern (analog `arbeitsblaetter:`, gleiche Freigabelogik
   `online: true`/`lizenz_frei`); Writer in `material_core`; `gemeinsam.py`-Flow unverändert.
 - **online-material:** `_manifest` in `app/publish.py` akzeptiert neue Felder/Kinds
-  (`quelle` in `_referenz`; Prüfung „Material ohne Name oder PDF" lockern zu
-  „Name + (pdf oder url)"); Content-Type für `.qmd`; Webroot-Seiten verlinken nur.
+  (`quelle` in `_referenz`). Umgesetzt in PR #23 (Branch `feat/manifest-folien-qmd`):
+  Kinds `folien`/`qmd` sind URL-basiert — `name`, `url` und `quelle` Pflicht, PDF optional;
+  **alle anderen Materialien behalten die bisherige PDF-Pflicht** (bewusst konservativ:
+  `qualitaet()` greift bei Diagnose-Zielen direkt auf `material[blatt]['pdf']` zu, und
+  Alt-Pakete bleiben unverändert valide). Content-Type für `.qmd` ist Host-nginx-Sache
+  (Config liegt außerhalb des Repos; Download als octet-stream ist akzeptabel, Online-Anzeige
+  läuft über die gerenderte HTML-`url`); Webroot-Seiten verlinken nur.
 - **classroom / om-statistik:** nur Anzeige/Filter beim Manifest-Konsum, keine Render-Logik.
 
 ## 5. Rollout
 
 1. Vertrag in den Docs beider Repos festschreiben (dieses Dokument).
 2. online-material zuerst: Validierung + Tests + Deploy (akzeptiert neue Felder, bevor
-   ein Paket sie benutzt).
+   ein Paket sie benutzt). **Erledigt als PR #23** (online-material, `feat/manifest-folien-qmd`);
+   Deploy nach Merge.
 3. Materialwerkstatt: Writer + Paketbau + Tests; pro Folien-Art ein Pilot-Paket.
 4. Anzeige in Webroot und Classroom nachziehen. Alt-Pakete laufen unverändert weiter.
 
