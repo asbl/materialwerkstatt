@@ -214,15 +214,17 @@ def render_html(inputs: LatexInput, source: Path, staged: Path, destination: Pat
         command.extend(["--toc-depth", str(options["toc-depth"])])
     if "toc-title" in options:
         metadata["toc-title"] = options["toc-title"]
-    pdf_link = quote(Path(os.path.relpath(pdf, destination.parent)).as_posix())
-    formats = staged.with_name("formats.html")
-    formats.write_text(f'<p><a href="{pdf_link}">PDF</a></p>\n', encoding="utf-8")
-    command.extend(["--include-before-body", str(formats)])
+    if pdf is not None:  # öffentliche Fassung (public_html): Link setzt die Anzeige, nicht das Dokument
+        pdf_link = quote(Path(os.path.relpath(pdf, destination.parent)).as_posix())
+        formats = staged.with_name("formats.html")
+        formats.write_text(f'<p><a href="{pdf_link}">PDF</a></p>\n', encoding="utf-8")
+        command.extend(["--include-before-body", str(formats)])
     if PAGEBREAK_SHORTCODE.search(inputs.text):
         command.extend(["--lua-filter", str(Path(__file__).with_name("pagebreak.lua"))])
     for path in inputs.filters:
         command.extend(["--lua-filter", str(path)])
-    command.extend(["--lua-filter", str(Path(__file__).with_name("html_links.lua")), "-o", str(staged)])
+    command.extend(["--lua-filter", str(Path(__file__).with_name("html_raw_typst.lua")),
+                    "--lua-filter", str(Path(__file__).with_name("html_links.lua")), "-o", str(staged)])
     link_base = quote(Path(os.path.relpath(source.parent, destination.parent)).as_posix())
     kwargs = dict(input=dump_text(inputs.text, metadata), cwd=source.parent,
                   env={**env, "MATERIAL_HTML_LINK_BASE": link_base}, text=True, encoding="utf-8",
