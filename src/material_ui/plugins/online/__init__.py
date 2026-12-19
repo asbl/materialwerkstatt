@@ -93,6 +93,7 @@ def register(ctx) -> None:
     from flask import Blueprint, request
 
     from material_core.lernstand import pdf_path
+    from material_core.folien_html import folien_html
     from material_core.publication_assets import public_html
     from material_ui.metadata import read_metadata
     from material_ui.plugins.online import delivery, publication
@@ -216,10 +217,14 @@ def register(ctx) -> None:
                 titel = entry.get("title") or name
                 kind = materials[name].get("kind")
                 klausur = _klausur(path, entry, metadata)
-                # URL-basierte Materialien (Frontmatter `kind: qmd`): gerendertes HTML via public_html
-                # (build/neutral/) + QMD-Quelle statt PDF — niemals PDF-only, der Server verlangt für
-                # Kind qmd url + quelle. Gleiche Freigabelogik wie bei PDFs: online + freie Lizenz.
-                url_basiert = bool(kind == "qmd" and online and not klausur and publication.lizenz_frei(lizenz))
+                # URL-basierte Materialien: Kind qmd (Dokument via public_html, build/neutral/) oder
+                # Präsentation mit Frontmatter `online_folien: true` (Foliensatz via folien_html,
+                # build/folien/ — zusätzlich zum PDF, das bleibt). Nie PDF-only bei qmd (Server
+                # verlangt url + quelle). Gleiche Freigabelogik wie bei PDFs: online + freie Lizenz.
+                frei = publication.lizenz_frei(lizenz)
+                url_basiert = bool(online and not klausur and frei and (
+                    kind == "qmd" or (kind == "presentation" and metadata.get("online_folien") is True)))
+                html_art = "folien" if kind == "presentation" else "neutral"
                 sets, set_fehler = ([], [])
                 if auswahl is not None and online:
                     sets, set_fehler = auswahl.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
@@ -244,8 +249,9 @@ def register(ctx) -> None:
                     # Fördermaterial (`rolle: foerder`) steht auf der Einstiegsseite in einem eigenen Bereich.
                     "rolle": publication.rolle(metadata),
                     # Gerendertes HTML + Quelle (Build-Quellpfade; stage_materials schreibt Web-Pfade).
-                    **({"html": (Path("build/neutral") / path.relative_to(root).with_suffix(".html")).as_posix(),
-                        "quelle": path.relative_to(root).as_posix()} if url_basiert else {}),
+                    **({"html": (Path("build") / html_art / path.relative_to(root).with_suffix(".html")).as_posix(),
+                        "quelle": path.relative_to(root).as_posix(),
+                        "html_art": html_art} if url_basiert else {}),
                 }
             unit_sets = []
             if auswahl is not None:
@@ -289,11 +295,12 @@ def register(ctx) -> None:
                     continue
                 source = root / day["einheit"] / item["name"]
                 if item.get("html"):
-                    # Gerendertes HTML (public_html) fehlt oder ist älter als die QMD-Quelle.
+                    # Gerendertes HTML (public_html bzw. folien_html) fehlt oder ist älter als die Quelle.
                     html = root / item["html"]
                     if not html.is_file() or html.stat().st_mtime < source.stat().st_mtime:
                         item["html"] = None
-                        pend(source, "HTML fehlt" if not html.is_file() else "HTML veraltet")
+                        art = "Folien" if item.get("html_art") == "folien" else "HTML"
+                        pend(source, f"{art} fehlt" if not html.is_file() else f"{art} veraltet")
                 if (item["pdf"] and publication.lizenz_frei(item["lizenz"])
                         and not current(source, item["pdf"])):
                     item["pdf"] = None
@@ -432,7 +439,9 @@ def register(ctx) -> None:
             try:
                 if "PDF" in reason or "Render" in reason:
                     ctx.builds.build_document(source)
-                if "HTML" in reason:
+                if "Folien" in reason:
+                    folien_html(root, source)
+                elif "HTML" in reason:
                     public_html(root, source)
             except (OSError, ValueError) as error:
                 raise InvalidInput(f"Neubau fehlgeschlagen: {source.relative_to(root)}: {error}") from error

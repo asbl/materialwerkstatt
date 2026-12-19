@@ -1221,3 +1221,70 @@ def test_build_route_publiziert_qmd_als_html_mit_quelle(tmp_path, monkeypatch):
         assert (target / eintrag["quelle"]).is_file()
     finally:
         app.extensions["material_runtime"].close()
+
+
+def test_build_route_publiziert_praesentation_als_foliensatz_zum_pdf(tmp_path, monkeypatch):
+    """End-to-end: Präsentation (stem slide) mit `online_folien: true` bekommt zusätzlich
+    zum PDF einen HTML-Foliensatz (url + quelle unter folien/); Vorschau meldet
+    'Folien fehlt', der Build rendert über folien_html und baut das PDF nach."""
+    from material_ui.app import create_app
+    from material_core.builds import BuildService
+    from material_core.lernstand import pdf_path
+    import material_core.folien_html as folien_modul
+
+    folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    folder.mkdir(parents=True)
+    (folder / "slide.qmd").write_text(
+        "---\ntitle: Deck\nonline: true\nlizenz: eigen\nonline_folien: true\n---\n"
+        "## Erste Folie\nText\n", encoding="utf-8")
+    (folder / "einheit.yaml").write_text(
+        "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
+        "einsatz:\n  - datum: '2020-01-06'\n    material: slide.qmd\n    lerngruppe: 5a\n",
+        encoding="utf-8")
+
+    gerenderte_folien = []
+    gebaute_pdf = []
+
+    def fake_folien_html(root, source):
+        root = Path(root)
+        dest = root / "build/folien" / Path(source).relative_to(root).with_suffix(".html")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("<html><section class=\"folie\">Folie</section></html>", encoding="utf-8")
+        gerenderte_folien.append(dest)
+        return dest
+
+    def fake_build_document(self, source, **kwargs):
+        ziel = pdf_path(Path(source), tmp_path)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_bytes(b"%PDF-dummy")
+        gebaute_pdf.append(ziel)
+        return ziel
+
+    monkeypatch.setattr(folien_modul, "folien_html", fake_folien_html)
+    monkeypatch.setattr(BuildService, "build_document", fake_build_document)
+    monkeypatch.setattr(BuildService, "pdf_is_current", lambda self, source, text=None: True)
+
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    try:
+        client = app.test_client()
+        preview = client.get("/api/plugins/online-material/preview?klasse=05")
+        assert preview.status_code == 200
+        gruende = {p["grund"] for p in preview.get_json()["pdf_probleme"]}
+        assert any("Folien fehlt" in g for g in gruende), gruende
+
+        response = client.post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        assert gerenderte_folien and gebaute_pdf
+
+        target = tmp_path / "build/online/klasse-05"
+        manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+        eintrag = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "slide.qmd")
+        assert eintrag["kind"] == "presentation"
+        # PDF bleibt (material/), Foliensatz und Quelle liegen unter folien/
+        assert eintrag["pdf"].startswith("material/") and (target / eintrag["pdf"]).is_file()
+        assert eintrag["url"].startswith("folien/") and eintrag["url"].endswith("slide.html")
+        assert eintrag["quelle"].startswith("folien/") and eintrag["quelle"].endswith("slide.qmd")
+        assert (target / eintrag["url"]).is_file() and (target / eintrag["quelle"]).is_file()
+    finally:
+        app.extensions["material_runtime"].close()

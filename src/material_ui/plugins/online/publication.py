@@ -255,8 +255,8 @@ def collect_candidates(entries, today, klasse=None):
                 "uebungen": [] if klausur else list(m.get("uebungen") or []),
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
                 "rolle": m.get("rolle") or "unterricht",
-                # URL-basierte Materialien (Kind qmd): gerendertes HTML + Quelle statt PDF.
-                **({"html": m["html"], "quelle": m["quelle"]}
+                # URL-basierte Materialien (Kind qmd, Folien): gerendertes HTML + Quelle statt/zusätzlich PDF.
+                **({"html": m["html"], "quelle": m["quelle"], "html_art": m.get("html_art", "neutral")}
                    if m.get("html") and m.get("quelle") else {}),
             })
         # Termine der Klausur dieser Einheit (Einsatz einer gesperrten Klausurdatei): Eine Stunde
@@ -423,11 +423,12 @@ def stage_materials(root, target, manifest, apps=None):
                         m["thumb"] = bild.relative_to(target).as_posix()
                         copied.append(m["thumb"])
             if m.get("url") or m.get("quelle"):
-                # URL-basierte Materialien (Kind qmd): gerendertes HTML und QMD-Quelle ins Paket
-                # unter dokumente/<einheit>/<datei> — dieselbe Ablage-Idee wie material/ für PDFs.
+                # URL-basierte Materialien: gerendertes HTML und QMD-Quelle ins Paket —
+                # Folien (Kind presentation) unter folien/, Dokumente unter dokumente/<einheit>/.
                 # sha256 bleibt der Hash des Hauptauszugs (PDF, sonst HTML); Inhaltswechsel der
                 # Quelle allein wird über den url-Pfad in manifest_changes mitverwaltet.
-                ablage = target / "dokumente" / stunde["einheit"].replace("/", "__")
+                ablage = target / ("folien" if m.get("kind") == "presentation" else "dokumente") \
+                    / stunde["einheit"].replace("/", "__")
                 for feld in ("url", "quelle"):
                     if not m.get(feld):
                         continue
@@ -575,7 +576,7 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
                 continue
             # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
             # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
-            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle")}
+            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle", "html_art")}
             if m.get("html") and m.get("quelle"):
                 item["url"] = m["html"]
                 item["quelle"] = m["quelle"]
