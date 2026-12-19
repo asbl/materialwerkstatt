@@ -425,21 +425,41 @@ def stage_materials(root, target, manifest, apps=None):
             if m.get("url") or m.get("quelle"):
                 # URL-basierte Materialien: gerendertes HTML und QMD-Quelle ins Paket —
                 # Folien (Kind presentation) unter folien/, Dokumente unter dokumente/<einheit>/.
-                # sha256 bleibt der Hash des Hauptauszugs (PDF, sonst HTML); Inhaltswechsel der
-                # Quelle allein wird über den url-Pfad in manifest_changes mitverwaltet.
+                # sha256 bleibt der Hash des Hauptauszugs (PDF, sonst HTML bzw. Deck); Inhaltswechsel
+                # der Quelle allein wird über den url-Pfad in manifest_changes mitverwaltet.
                 ablage = target / ("folien" if m.get("kind") == "presentation" else "dokumente") \
                     / stunde["einheit"].replace("/", "__")
-                for feld in ("url", "quelle"):
-                    if not m.get(feld):
-                        continue
-                    src = root / m[feld]
-                    dst = ablage / Path(m[feld]).name
+                if m.get("url"):
+                    url_pfad, _, query = str(m["url"]).partition("?")
+                    if m.get("html_art") == "excalideck":
+                        # Present-Bundle als Ordner (index.html + assets/ + deck.excalidraw);
+                        # der ?deck=-Parameter bleibt relativ zur index.html gültig.
+                        src_dir = (root / url_pfad).parent
+                        dst_dir = ablage / src_dir.name
+                        if dst_dir.exists():
+                            shutil.rmtree(dst_dir)
+                        shutil.copytree(src_dir, dst_dir)
+                        m["url"] = (dst_dir / "index.html").relative_to(target).as_posix() \
+                            + (f"?{query}" if query else "")
+                        copied.append(m["url"])
+                        if not m.get("pdf"):
+                            m["sha256"] = file_hash(dst_dir / "deck.excalidraw")
+                    else:
+                        src = root / url_pfad
+                        dst = ablage / Path(url_pfad).name
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst)
+                        m["url"] = dst.relative_to(target).as_posix() + (f"?{query}" if query else "")
+                        copied.append(m["url"])
+                        if not m.get("pdf"):
+                            m["sha256"] = file_hash(dst)
+                if m.get("quelle"):
+                    src = root / m["quelle"]
+                    dst = ablage / Path(m["quelle"]).name
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dst)
-                    m[feld] = dst.relative_to(target).as_posix()
-                    copied.append(m[feld])
-                    if feld == "url" and not m.get("pdf"):
-                        m["sha256"] = file_hash(dst)
+                    m["quelle"] = dst.relative_to(target).as_posix()
+                    copied.append(m["quelle"])
     # Lernapps: eigenständige HTML-Dateien, eine Kopie je benutzter App im Klassenordner (apps/<datei>).
     for name, src in sorted((apps or {}).items()):
         dst = target / "apps" / name
@@ -576,7 +596,7 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
                 continue
             # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
             # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
-            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle", "html_art")}
+            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle")}
             if m.get("html") and m.get("quelle"):
                 item["url"] = m["html"]
                 item["quelle"] = m["quelle"]

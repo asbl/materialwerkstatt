@@ -1288,3 +1288,73 @@ def test_build_route_publiziert_praesentation_als_foliensatz_zum_pdf(tmp_path, m
         assert (target / eintrag["url"]).is_file() and (target / eintrag["quelle"]).is_file()
     finally:
         app.extensions["material_runtime"].close()
+
+
+def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypatch):
+    """End-to-end: Folien-QMD mit `online_folien: excalideck` -> Present-Bundle + Deck-Artefakt
+    als Ordner unter folien/, Manifest-url mit ?deck=-Parameter; Vorschau meldet 'Deck fehlt'."""
+    from material_ui.app import create_app
+    from material_core.builds import BuildService
+    from material_core.lernstand import pdf_path
+    from material_ui.slides import SlidesService
+    import material_ui.deck_routes as deck_routes
+
+    folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    folder.mkdir(parents=True)
+    (folder / "slide.qmd").write_text(
+        "---\ntitle: Deck\nonline: true\nlizenz: eigen\nonline_folien: excalideck\n---\n"
+        "## Erste Folie\nText\n", encoding="utf-8")
+    (folder / "einheit.yaml").write_text(
+        "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
+        "einsatz:\n  - datum: '2020-01-06'\n    material: slide.qmd\n    lerngruppe: 5a\n",
+        encoding="utf-8")
+
+    dist = tmp_path / "present-dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>present</html>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("// app", encoding="utf-8")
+
+    def fake_ensure(self, source):
+        deck = self.deck_path(source)
+        deck.parent.mkdir(parents=True, exist_ok=True)
+        deck.write_text('{"elements": []}', encoding="utf-8")
+        return deck, True
+
+    def fake_build_document(self, source, **kwargs):
+        ziel = pdf_path(Path(source), tmp_path)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_bytes(b"%PDF-dummy")
+        return ziel
+
+    monkeypatch.setattr(SlidesService, "ensure", fake_ensure)
+    monkeypatch.setattr(SlidesService, "is_current", lambda self, source: True)
+    monkeypatch.setattr(BuildService, "build_document", fake_build_document)
+    monkeypatch.setattr(BuildService, "pdf_is_current", lambda self, source, text=None: True)
+    monkeypatch.setattr(deck_routes, "PRESENT_DIST", dist)
+
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    try:
+        client = app.test_client()
+        preview = client.get("/api/plugins/online-material/preview?klasse=05")
+        assert preview.status_code == 200
+        gruende = {p["grund"] for p in preview.get_json()["pdf_probleme"]}
+        assert any("Deck fehlt" in g for g in gruende), gruende
+
+        response = client.post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+
+        target = tmp_path / "build/online/klasse-05"
+        manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+        eintrag = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "slide.qmd")
+        assert eintrag["kind"] == "presentation"
+        assert eintrag["url"].startswith("folien/")
+        assert eintrag["url"].endswith("/slide/index.html?deck=deck.excalidraw")
+        bundle = (target / eintrag["url"].partition("?")[0]).parent
+        assert (bundle / "index.html").is_file()
+        assert (bundle / "assets" / "app.js").is_file()
+        assert (bundle / "deck.excalidraw").is_file()
+        assert eintrag["quelle"].startswith("folien/") and (target / eintrag["quelle"]).is_file()
+        assert eintrag["pdf"].startswith("material/") and (target / eintrag["pdf"]).is_file()
+    finally:
+        app.extensions["material_runtime"].close()

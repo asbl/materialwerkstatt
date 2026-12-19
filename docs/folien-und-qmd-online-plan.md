@@ -44,7 +44,7 @@ Diagnose-Zielen direkt `material[blatt]['pdf']`). `quelle` ist Pflicht bei URL-V
 
 | Art | Erzeugung | Paket-Inhalt | Online-Darstellung | Stand |
 |---|---|---|---|---|
-| Excalideck | Present-Bundle via `present_build.py`, Online-Modus (read-only, Deck per URL-Parameter) | `folien/present/` + `folien/<name>.excalidraw` | statisch im Browser | **offen** — Befund 2026-12: Die Present-App lädt Decks nur über die Server-API `/api/deck?path=…` (Material-UI-Modus mit Token); für statisches Hosting fehlt ein Read-only-Modus mit direktem Dateiabruf (`?deck=…`). Braucht React-Änderung in `src/excalideck/present` + npm/Vite-Build — eigenes Teilprojekt |
+| Excalideck | Present-Bundle (dist, vite base `./`) + Deck-Artefakt via `SlidesService.ensure()`; Opt-in `online_folien: excalideck`; statischer Modus `?deck=…` in der Present-App (fetch ohne API, Speichern lädt herunter) | `folien/<einheit>/<name>/` (index.html + assets/ + deck.excalidraw) + `folien/<einheit>/<name>.qmd`, PDF bleibt unter `material/` | Present-App im Browser (Tafelsoftware: zeichnen während der Präsentation) | **umgesetzt** (Branch `feature/excalideck-online`; Browser-Test `static_mode_test.py`: Laden per URL, keine /api/-Aufrufe, Navigation) — **offen:** hand gepflegte Decks in `slides/`-Unterordnern (Deck-Assoziation wie folders.py) |
 | QMD-Folien | `folien_html()` (`material_core/folien_html.py`): public_html-Render + Split an `#`/`##` (Semantik wie slide-pages.lua/outline.py) + schlanker Viewer (Tastatur, Zähler, Deep-Link, Druckansicht); Opt-in über Frontmatter `online_folien: true` | `folien/<name>.html` (eine Datei, Ressourcen eingebettet, MathML) + `folien/<name>.qmd`, PDF bleibt unter `material/` | Foliensatz im Browser | **umgesetzt** (Branch `feature/folien-html`) |
 | PDF-Decks | vorhandener Typst/LaTeX-Build wie Arbeitsblätter | `material/.../deck.pdf` + `thumb` | Browser-PDF-Viewer | besteht unverändert |
 | QMD-Dokumente | `public_html()` (PR #25) via `_ready_plan`, Neutral-Variante ohne Autorangaben/aktive Inhalte | `dokumente/<name>.qmd` + `.html` | gerendertes HTML, Source anklickbar | **umgesetzt** (Branch `feature/qmd-paketbau`) |
@@ -72,7 +72,15 @@ aufgerufen.
   (`build/folien/`) + `quelle` + `html_art`, das PDF bleibt; `_check_pdfs` meldet
   „Folien fehlt/veraltet“, `_ready_plan` dispatcht an `folien_html()`; `stage_materials`
   legt Folien unter `folien/<einheit>/` ab (Dokumente weiter unter `dokumente/`).
-  **Offen:** Excalideck-Online-Modus (siehe Tabelle Abschnitt 3) und Classroom-Anzeige.
+  **Excalideck umgesetzt** im Branch `feature/excalideck-online` (gestapelt auf
+  `feature/folien-html`): statischer Modus `?deck=…` in der Present-App
+  (`src/excalideck/present/src/App.jsx`), Writer `plugins/online/excalideck.py`
+  (Present-dist + Deck-Artefakt via `SlidesService.ensure()` als Ordner unter
+  `build/folien/<rel>/`), `_entries` mit `online_folien: excalideck` und
+  Template-Erkennung (`template_slide_design`), `_check_pdfs` prüft Bundle gegen
+  Deck-Artefakt (Hash + Signatur), `stage_materials` kopiert Bundle-Ordner mit
+  Query-Erhalt, `revision()` hasht das Deck mit. Browser-Test `static_mode_test.py`.
+  **Offen:** hand gepflegte Decks in `slides/`-Unterordnern und Classroom-Anzeige.
 - **online-material:** `_manifest` in `app/publish.py` akzeptiert neue Felder/Kinds
   (`quelle` in `_referenz`). Umgesetzt in PR #23 (Branch `feat/manifest-folien-qmd`):
   `qmd` ist URL-basiert (`url` + `quelle` Pflicht, PDF optional); `presentation`
@@ -99,8 +107,9 @@ aufgerufen.
    **QMD-Dokumente umgesetzt** (Branch `feature/qmd-paketbau`, PR #27 auf PR #25 gestapelt,
    inkl. End-to-End-Test über die Build-Route); **QMD-Folien umgesetzt** (Branch
    `feature/folien-html`, PR auf #27 gestapelt, inkl. echtem Pandoc-Render-Test und
-   End-to-End über die Build-Route); **Excalideck-Online-Modus offen** (eigenes
-   Teilprojekt, siehe Abschnitt 3).
+   End-to-End über die Build-Route); **Excalideck-Online-Modus umgesetzt** (Branch
+   `feature/excalideck-online`, PR auf #28 gestapelt, inkl. Playwright-Browser-Test
+   des statischen Modus); **offen:** hand gepflegte Decks in `slides/`-Unterordnern.
 4. Anzeige in Webroot und Classroom nachziehen. **Webroot-Links umgesetzt** (PR #23,
    Commit 28ea282); Classroom-Anzeige offen. Alt-Pakete laufen unverändert weiter.
 

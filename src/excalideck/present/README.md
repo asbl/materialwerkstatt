@@ -14,6 +14,11 @@ React-Komponente `@excalidraw/excalidraw`; der Build erfolgt mit Vite.
 - Standalone: `inv deck-present` baut (falls nötig) und liefert die App unter
   `http://127.0.0.1:4180/` aus. Das Deck wird über „Öffnen“ oder Drag-and-Drop
   geladen; „Speichern“ lädt die bearbeitete Szene als Datei herunter.
+- Statisch (z. B. online aus dem Klassenpaket): `index.html?deck=<url>` lädt eine
+  `.excalidraw`-Datei direkt per `fetch` — ohne Material-UI-API, ohne Server.
+  „Speichern“ lädt die Szene herunter (Standalone-Verhalten). Der URL-Pfad ist
+  relativ zur `index.html` auflösbar; alles Ausgelieferte ist öffentliches
+  Klassenmaterial. Geprüft durch `static_mode_test.py` (Playwright).
 
 ## Bedienung
 

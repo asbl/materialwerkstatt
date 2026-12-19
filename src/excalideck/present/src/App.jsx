@@ -573,6 +573,42 @@ export default function App() {
     };
   }, [loadMaterialDeck]);
 
+  // Statischer Modus (z. B. online aus dem Klassenpaket): ?deck=<url> laedt eine
+  // .excalidraw-Datei direkt per fetch — ohne Material-UI-API. materialPath bleibt
+  // null, damit gilt das Standalone-Verhalten: kein Revisionsabgleich, kein
+  // Server-Speichern; „Speichern“ laedt die Szene als Datei herunter. Nur relative
+  // oder Same-Origin-URLs sind sinnvoll (CORS begrenzt fremde Ursprünge
+  // ohnehin); alles Ausgelieferte im Webroot ist oeffentliches Klassenmaterial.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const deck = params.get("deck");
+    if (!deck || window.__MATERIAL_TOKEN__) return;
+    let cancelled = false;
+    const name = deck.split("?")[0].split("#")[0].split("/").pop() || "deck.excalidraw";
+    const applyWhenReady = (scene, versuch = 0) => {
+      if (cancelled) return;
+      if (!apiRef.current) {
+        // Die Excalidraw-API ist beim Mount bereits da; zur Sicherheit kurz warten.
+        if (versuch < 20) setTimeout(() => applyWhenReady(scene, versuch + 1), 100);
+        else setLoadError("Deck konnte nicht geladen werden.");
+        return;
+      }
+      applyScene(scene, name);
+    };
+    fetch(deck)
+      .then(response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then(data => applyWhenReady(validateScene(data)))
+      .catch(() => {
+        if (!cancelled) setLoadError("Deck konnte nicht geladen werden.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyScene]);
+
   const activate = useCallback((type, asMarker = false) => {
     const key = profileKey(type, asMarker);
     switchingProfileRef.current = true;

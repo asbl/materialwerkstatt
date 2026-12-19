@@ -78,9 +78,17 @@ class PublicationPlan:
         pdfs = {item["pdf"] for item in material if item.get("pdf")}
         source["pdfs"] = {name: file_hash(root / name) for name in pdfs}
         for feld, schluessel in (("url", "urls"), ("quelle", "quellen")):
-            namen = {item[feld] for item in material if item.get(feld)}
+            namen = {str(item[feld]).partition("?")[0] for item in material if item.get(feld)}
             if namen:
                 source[schluessel] = {name: file_hash(root / name) for name in namen}
+        decks = {}
+        for item in material:
+            if item.get("html_art") == "excalideck" and item.get("url"):
+                deck = (root / str(item["url"]).partition("?")[0]).parent / "deck.excalidraw"
+                if deck.is_file():
+                    decks[str(deck.relative_to(root))] = file_hash(deck)
+        if decks:
+            source["decks"] = decks
         source["apps"] = {name: file_hash(path) for name, path in self.apps.items()}
         return hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
 
@@ -92,11 +100,14 @@ def _source_record(target):
 def register(ctx) -> None:
     from flask import Blueprint, request
 
-    from material_core.lernstand import pdf_path
+    from material_core.designs import template_slide_design
     from material_core.folien_html import folien_html
+    from material_core.lernstand import pdf_path
     from material_core.publication_assets import public_html
+    from material_ui.deck_routes import PRESENT_DIST
     from material_ui.metadata import read_metadata
     from material_ui.plugins.online import delivery, publication
+    from material_ui.plugins.online.excalideck import excalideck_bundle
     from material_ui.units import is_exam_name, is_solution_file
     from material_ui.worksheet_routes import solution_key
 
@@ -113,6 +124,13 @@ def register(ctx) -> None:
 
     def _pdf_rel(path):
         return pdf_path(path, root).relative_to(root).as_posix()
+
+    def _html_pfad(path, html_art):
+        """Build-Quellpfad des gerenderten HTML; Excalideck: Bundle-index.html mit Deck-Parameter."""
+        rel = path.relative_to(root)
+        if html_art == "excalideck":
+            return (Path("build/folien") / rel.with_suffix("") / "index.html").as_posix() + "?deck=deck.excalidraw"
+        return (Path("build") / html_art / rel.with_suffix(".html")).as_posix()
 
     def _online_datei(metadata):
         value = metadata.get("online_datei")
@@ -218,13 +236,30 @@ def register(ctx) -> None:
                 kind = materials[name].get("kind")
                 klausur = _klausur(path, entry, metadata)
                 # URL-basierte Materialien: Kind qmd (Dokument via public_html, build/neutral/) oder
-                # Präsentation mit Frontmatter `online_folien: true` (Foliensatz via folien_html,
-                # build/folien/ — zusätzlich zum PDF, das bleibt). Nie PDF-only bei qmd (Server
-                # verlangt url + quelle). Gleiche Freigabelogik wie bei PDFs: online + freie Lizenz.
+                # Folien-QMD mit Frontmatter `online_folien` — `true`/`html` für den HTML-Foliensatz
+                # (folien_html, build/folien/), `excalideck` für das Present-Bundle mit Deck-Artefakt
+                # (build/folien/<name>/). Beides zusätzlich zum PDF, das bleibt. Nie PDF-only bei
+                # qmd (Server verlangt url + quelle). Gleiche Freigabelogik: online + freie Lizenz.
                 frei = publication.lizenz_frei(lizenz)
+                folien_wunsch = metadata.get("online_folien")
+                folien_modus = ("excalideck" if folien_wunsch == "excalideck"
+                                else "html" if folien_wunsch else None)
+                ist_folie = kind == "presentation"
+                if not ist_folie and online and folien_modus:
+                    try:
+                        ist_folie = bool(template_slide_design(path.read_text(encoding="utf-8"))[0])
+                    except OSError:
+                        ist_folie = False
                 url_basiert = bool(online and not klausur and frei and (
-                    kind == "qmd" or (kind == "presentation" and metadata.get("online_folien") is True)))
-                html_art = "folien" if kind == "presentation" else "neutral"
+                    kind == "qmd" or (ist_folie and folien_modus)))
+                if kind == "qmd":
+                    html_art = "neutral"
+                elif folien_modus == "excalideck":
+                    html_art = "excalideck"
+                elif ist_folie:
+                    html_art = "folien"
+                else:
+                    html_art = "neutral"
                 sets, set_fehler = ([], [])
                 if auswahl is not None and online:
                     sets, set_fehler = auswahl.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
@@ -249,7 +284,7 @@ def register(ctx) -> None:
                     # Fördermaterial (`rolle: foerder`) steht auf der Einstiegsseite in einem eigenen Bereich.
                     "rolle": publication.rolle(metadata),
                     # Gerendertes HTML + Quelle (Build-Quellpfade; stage_materials schreibt Web-Pfade).
-                    **({"html": (Path("build") / html_art / path.relative_to(root).with_suffix(".html")).as_posix(),
+                    **({"html": _html_pfad(path, html_art),
                         "quelle": path.relative_to(root).as_posix(),
                         "html_art": html_art} if url_basiert else {}),
                 }
@@ -295,9 +330,22 @@ def register(ctx) -> None:
                     continue
                 source = root / day["einheit"] / item["name"]
                 if item.get("html"):
-                    # Gerendertes HTML (public_html bzw. folien_html) fehlt oder ist älter als die Quelle.
-                    html = root / item["html"]
-                    if not html.is_file() or html.stat().st_mtime < source.stat().st_mtime:
+                    html = root / str(item["html"]).partition("?")[0]
+                    if item.get("html_art") == "excalideck":
+                        # Present-Bundle: Index + Deck müssen zum aktuellen Deck-Artefakt passen
+                        # (SlidesService prueft die Quelle signaturbasiert).
+                        slides = getattr(getattr(ctx.runtime, "services", None), "slides", None)
+                        bundle_deck = html.parent / "deck.excalidraw"
+                        artifact = slides.deck_path(source) if slides is not None else None
+                        aktuell = bool(slides is not None and html.is_file() and bundle_deck.is_file()
+                                       and artifact is not None and artifact.is_file()
+                                       and slides.is_current(source)
+                                       and publication.file_hash(bundle_deck) == publication.file_hash(artifact))
+                        if not aktuell:
+                            item["html"] = None
+                            pend(source, "Deck fehlt" if not html.is_file() else "Deck veraltet")
+                    elif not html.is_file() or html.stat().st_mtime < source.stat().st_mtime:
+                        # Gerendertes HTML (public_html bzw. folien_html) fehlt oder ist älter als die Quelle.
                         item["html"] = None
                         art = "Folien" if item.get("html_art") == "folien" else "HTML"
                         pend(source, f"{art} fehlt" if not html.is_file() else f"{art} veraltet")
@@ -439,7 +487,12 @@ def register(ctx) -> None:
             try:
                 if "PDF" in reason or "Render" in reason:
                     ctx.builds.build_document(source)
-                if "Folien" in reason:
+                if "Deck" in reason:
+                    slides = getattr(getattr(ctx.runtime, "services", None), "slides", None)
+                    if slides is None:
+                        raise InvalidInput("Folienverwaltung fehlt — Excalideck online nicht verfügbar.")
+                    excalideck_bundle(root, source, slides, PRESENT_DIST)
+                elif "Folien" in reason:
                     folien_html(root, source)
                 elif "HTML" in reason:
                     public_html(root, source)
