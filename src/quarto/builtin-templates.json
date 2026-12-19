@@ -35,7 +35,8 @@
     "worksheet-mini-layout.typst",
     "worksheet-mini.typst",
     "worksheet-reiten.typst",
-    "worksheet-retro.typst"
+    "worksheet-retro.typst",
+    "zeichnungen/diagnose.typst"
   ],
   "release-stems": [
     "checkup-alice",
