@@ -190,6 +190,26 @@ def public_html(root, source):
     return dest
 
 
+_PRIVATE_MARKER = re.compile(r"(?:\.|:::\s*|class=[\"'])(?:notes|private|speaker-notes)\b")
+
+
+def has_private_blocks(text):
+    return bool(_PRIVATE_MARKER.search(text))
+
+
+def public_body(body):
+    """Erhalte unverändertes Markdown ohne private Blöcke, sonst denselben Filter wie im HTML anwenden."""
+    if not has_private_blocks(body):
+        return body
+    result = subprocess.run(
+        [os.environ.get("PANDOC", "pandoc"), "-f", "markdown+tex_math_single_backslash",
+         "-t", "markdown", "--wrap=none", "--lua-filter", str(Path(__file__).with_name("public_content.lua"))],
+        input=body, text=True, capture_output=True, timeout=60, check=False)
+    if result.returncode or has_private_blocks(result.stdout):
+        raise ValueError("Private Blöcke konnten nicht sicher entfernt werden.")
+    return result.stdout
+
+
 def public_qmd(source: Path) -> str:
     """Nur nach Freigabe: Lesetext ohne interne Kopfzeilen und HTML-Kommentare."""
     import yaml
@@ -201,11 +221,13 @@ def public_qmd(source: Path) -> str:
         metadata = yaml.safe_load(parts.header) or {}
         public = {key: metadata[key] for key in ("title", "subtitle", "lang", "lizenz")
                   if isinstance(metadata.get(key), str)}
-        text = parts.body
+        text = public_body(parts.body)
         if public:
             text = "---\n" + yaml.safe_dump(public, allow_unicode=True) + "---\n" + text
     elif text.lstrip("\ufeff").startswith("---"):
         raise ValueError(f"Unvollständiger QMD-Kopf: {source.name}")
+    else:
+        text = public_body(text)
     return re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
 
 
@@ -214,7 +236,7 @@ def publication_signature(builds, source: Path) -> str:
     text = source.read_text(encoding="utf-8")
     digest = hashlib.sha256(builds.render_signature(source, text).encode())
     digest.update(text.encode())
-    for name in ("publication_assets.py", "folien_html.py", "html_raw_typst.lua"):
+    for name in ("publication_assets.py", "folien_html.py", "html_raw_typst.lua", "public_content.lua"):
         path = Path(__file__).with_name(name)
         if path.is_file():
             digest.update(path.read_bytes())

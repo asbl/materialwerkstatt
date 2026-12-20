@@ -484,7 +484,8 @@ def register(ctx) -> None:
         with TemporaryDirectory(dir=target.parent) as folder:
             stage = Path(folder) / target.name
             try:
-                copied = publication.stage_materials(root, stage, manifest, data.apps)
+                warnings = set()
+                copied = publication.stage_materials(root, stage, manifest, data.apps, warnings=warnings)
             except ValueError as error:
                 raise InvalidInput(str(error)) from error
             if source_revision != data.revision(root):
@@ -502,7 +503,7 @@ def register(ctx) -> None:
             source_revision, publication.file_hash(target / "manifest.json"),
         ]))
         return {"target": target.relative_to(root).as_posix(), "stunden": len(manifest["stunden"]),
-                "pdfs": copied, "manifest": manifest}
+                "pdfs": copied, "manifest": manifest, "link_warnungen": sorted(warnings)}
 
     def _package_review(src, target, release_date):
         manifest_path = src / "manifest.json"
@@ -558,7 +559,7 @@ def register(ctx) -> None:
         with _package_lock(src):
             data = _ready_plan(klasse)
             vorschau = _preview(klasse, data)
-            _build_package(src, data)
+            vorschau["link_warnungen"] = _build_package(src, data)["link_warnungen"]
             review, _ = _package_review(src, target, vorschau["loesungen_bis"])
             return {**review, "vorschau": vorschau}
 

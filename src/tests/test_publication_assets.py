@@ -217,3 +217,13 @@ def test_public_html_ohne_notizen(tmp_path, fmt):
     assert "Intern" not in html and "Sichtbar" in html and "Ende" in html
     if "html" in fmt:
         assert resolve_pandoc(tmp_path, source, source.read_text()) is None
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_download_entfernt_verschachtelte_notizen(tmp_path):
+    source = tmp_path / "deck.qmd"
+    source.write_text("---\ntitle: Titel\n---\n\n## Start\n\n:::: {.notes}\n::: box\nGeheim\n:::\n::::\n\n"
+                      "::: private\nVertraulich\n:::\n\nEnde\n")
+    result = assets.public_qmd(source)
+    assert "Geheim" not in result and "Vertraulich" not in result
+    assert "Start" in result and "Ende" in result and "title: Titel" in result

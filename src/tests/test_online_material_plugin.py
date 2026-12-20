@@ -1283,3 +1283,23 @@ def test_build_route_publiziert_qmd_als_html_mit_quelle(tmp_path, monkeypatch):
         assert not list(target.rglob("*.qmd"))
     finally:
         app.extensions["material_runtime"].close()
+
+
+def test_paketlinks_folgen_ausgelieferten_dateien(tmp_path):
+    folder = tmp_path / "build/neutral/u"
+    folder.mkdir(parents=True)
+    (folder / "text.html").write_text('<a href="../../../u/Mein%20Blatt.pdf#page=2">PDF</a>\n'
+        '<a href="../../../u/privat.qmd">Privat</a><a href="#intern">Intern</a>'
+        '<a href="https://example.org">Web</a>')
+    (tmp_path / "Mein Blatt.pdf").write_bytes(b"pdf")
+    item = dict(kind="qmd", name="text.qmd", url="build/neutral/u/text.html")
+    manifest = {"stunden": [{"einheit": "u", "material": [
+        item, dict(name="ab.qmd", kind="worksheet", pdf="Mein Blatt.pdf")]}]}
+    warnings = set()
+    target = tmp_path / "target"
+    publication.stage_materials(tmp_path, target, manifest, warnings=warnings)
+    html = (target / item["url"]).read_text()
+    assert '../../material/u/Mein%20Blatt.pdf#page=2' in html
+    assert "privat.qmd" not in html and len(warnings) == 1
+    assert 'href="#intern"' in html and 'href="https://example.org"' in html
+    assert item["artifacts"][0]["sha256"] == publication.file_hash(target / item["url"])
