@@ -1385,6 +1385,7 @@ def test_folien_ohne_druckfassung(tmp_path, fmt, body):
         "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
         "einsatz:\n  - datum: '2020-01-06'\n    material: slide.qmd\n    lerngruppe: 5a\n")
     app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
     try:
         response = app.test_client().post("/api/plugins/online-material/build", json={"klasse": "05"})
         assert response.status_code == 200, response.get_data(as_text=True)
