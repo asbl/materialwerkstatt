@@ -14,6 +14,12 @@ function M.definition(name)
   end
   local path = directory() .. "/../templates/zeichnungen/" .. name .. ".typst"
   local handle = io.open(path, "r")
+  -- Gleiche Reihenfolge wie template_roots.template_dirs: eingebaut, dann privat.
+  local private = os.getenv("MATERIAL_PRIVATE_DIR") or "_local"
+  if private == "" then private = "_local" end
+  if not handle and not private:match("^/") and not ("/" .. private .. "/"):find("/../", 1, true) then
+    handle = io.open(directory() .. "/../" .. private .. "/templates/zeichnungen/" .. name .. ".typst", "r")
+  end
   if not handle then
     error("Zeichnung: Katalog " .. name .. " nicht gefunden (" .. path .. ").")
   end
