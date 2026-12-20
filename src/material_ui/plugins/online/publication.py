@@ -459,6 +459,7 @@ def stage_materials(root, target, manifest, apps=None, *, warnings=None):
         shutil.rmtree(target)
     (target / "material").mkdir(parents=True)
     copied, hashes = [], {}
+    viewer_hash = None
     for item, files in plan:
         checksums = {}
         for artifact in files:
@@ -490,8 +491,10 @@ def stage_materials(root, target, manifest, apps=None, *, warnings=None):
                     if item["thumb"] not in copied:
                         copied.append(item["thumb"])
         if "deck" in checksums:
-            viewer = {k: v for k, v in hashes.items() if k.startswith("viewer/")}
-            checksums["viewer"] = hashlib.sha256(json.dumps(viewer, sort_keys=True).encode()).hexdigest()
+            if viewer_hash is None:
+                viewer = {k: v for k, v in hashes.items() if k.startswith("viewer/")}
+                viewer_hash = hashlib.sha256(json.dumps(viewer, sort_keys=True).encode()).hexdigest()
+            checksums["viewer"] = viewer_hash
             item["url"] = "viewer/excalideck/index.html?deck=" + quote("../../" + item["deck"])
         if checksums:
             item["sha256"] = next(checksums[k] for k in ("pdf", "deck", "url") if k in checksums)

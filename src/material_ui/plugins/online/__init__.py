@@ -93,10 +93,7 @@ def _source_record(target):
 def register(ctx) -> None:
     from flask import Blueprint, request
 
-    try:
-        from material_core.folien_html import folien_html
-    except ImportError:  # QMD-Paketbau ohne den später gestapelten Folien-Writer
-        folien_html = None
+    from material_core.folien_html import VIEWER_FILE, VIEWER_JS, folien_html
     from material_core.lernstand import pdf_path
     from material_ui.deck_routes import PRESENT_DIST
     from material_core.publication_assets import has_private_blocks, public_html, publication_signature
@@ -324,7 +321,9 @@ def register(ctx) -> None:
                             pend(source, "Deck veraltet" if html.is_file() else "Deck fehlt", kind)
                     else:
                         stamp = html.with_suffix(".html.signature")
-                        if not (html.is_file() and stamp.is_file() and
+                        script = html.with_name(VIEWER_FILE)
+                        script_ok = kind != "folien" or (script.is_file() and script.read_bytes() == VIEWER_JS.encode())
+                        if not (script_ok and html.is_file() and stamp.is_file() and
                                 stamp.read_text() == publication_signature(ctx.builds, source) + publication.file_hash(html)):
                             item["html"] = None
                             label = "Folien" if kind == "folien" else "HTML"
@@ -473,8 +472,6 @@ def register(ctx) -> None:
                     else:
                         signature = publication_signature(ctx.builds, source)
                         writer = {"folien": folien_html, "neutral": public_html}[kind]
-                        if writer is None:
-                            raise InvalidInput("Folien-Writer nicht verfügbar.")
                         html = writer(root, source)
                         atomic_write_text(html.with_suffix(".html.signature"), signature + publication.file_hash(html))
             except (OSError, ValueError) as error:

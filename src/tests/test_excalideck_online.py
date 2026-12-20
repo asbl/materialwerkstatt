@@ -73,3 +73,11 @@ def test_fehlende_present_app_wird_vor_dem_schreibzugriff_abgelehnt(tmp_path, mo
     with pytest.raises(ValueError, match="Present-App nicht gebaut"):
         publication.stage_materials(tmp_path, target, manifest)
     assert sentinel.read_text() == "unveraendert"
+
+
+def test_deck_enthaelt_keine_notizen(tmp_path):
+    from excalideck.generator import generate_deck
+    source = tmp_path / "folie.md"
+    source.write_text("# Titel\n\n## Folie\n\nÖffentlich\n\n::: {.notes}\nTestnotiz\n:::\n")
+    deck = generate_deck(source).read_text()
+    assert "Testnotiz" not in deck and "Öffentlich" in deck
