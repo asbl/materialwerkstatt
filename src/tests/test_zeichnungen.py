@@ -11,7 +11,7 @@ pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc f
 SOURCE = """\
 ---
 title: Zeichnungen
-typst-zeichnungen: spongebob
+typst-zeichnungen: diagnose
 ---
 
 [Zeichnung kopf | A]
@@ -39,9 +39,8 @@ def render(writer, source=SOURCE):
 
 def test_zeichnungskatalog_wird_geladen():
     body = render("typst")
-    assert "#let kopf(gruppe, loesung: false)" in body
-    assert "#let quadratzahlen(" in body
-    assert body.index("#let kopf") < body.index("#kopf(\"A\")")
+    assert "#let diagnose_smiley(" in body
+    assert body.index("#let diagnose_smiley") < body.index("#kopf(\"A\")")
 
 
 def test_zeichnungs_marker_erzeugen_typst_aufrufe():
@@ -109,3 +108,13 @@ def test_spaltenbreite_bleibt_bei_ihrer_spalte():
     )
     body = render("typst", source)
     assert "#grid(columns: (67fr, 33fr)" in body
+
+def test_privater_katalog(tmp_path, monkeypatch):
+    support = tmp_path / "quarto"
+    shutil.copytree(FILTER.parent, support / "filters")
+    monkeypatch.setitem(globals(), "FILTER", support / "filters/exam.lua")
+    monkeypatch.setenv("MATERIAL_PRIVATE_DIR", "privat")
+    catalog = support / "privat/templates/zeichnungen/eigen.typst"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text("#let eigen() = [Probe]")
+    assert "#let eigen()" in render("typst", SOURCE.replace("diagnose", "eigen"))
