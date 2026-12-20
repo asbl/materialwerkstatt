@@ -1,102 +1,75 @@
-"""Tests für Excalideck online: Bundle-Writer, Staging der Bundle-Ordner, Revision."""
-from pathlib import Path
+"""Veröffentlichungsplan für mehrere Decks und optionale QMD-Downloads."""
+from copy import deepcopy
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from material_ui.plugins.online import publication
-from material_ui.plugins.online.excalideck import excalideck_bundle
+from material_ui.plugins.online import PublicationPlan, publication
 
 
-class FakeSlides:
-    """SlidesService-Ersatz: Deck-Artefakt unter build/artefakte/, signaturbasiert aktuell."""
+def test_gleiche_namen_getrennt_viewer_einmal(tmp_path, monkeypatch):
+    from material_ui import deck_routes
+    dist = tmp_path / "dist"
+    monkeypatch.setattr(deck_routes, "PRESENT_DIST", dist)
+    dist.mkdir()
+    (dist / "index.html").write_text("<html></html>")
+    script = dist / "app.js"
+    script.write_text("a")
+    items = []
+    for name in ("a", "b"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "deck.excalidraw").write_text(name)
+        (folder / "deck.qmd").write_text("---\nauthor: Privat\ntitle: Titel\n---\n<!-- Privat -->\n" + name)
+        (folder / "deck.pdf").write_bytes(name.encode())
+        items.append(dict(name=f"{name}/deck.qmd", kind="presentation", html_art="excalideck",
+                          url=f"{name}/deck.excalidraw", quelle=f"{name}/deck.qmd", pdf=f"{name}/deck.pdf"))
+    manifest = {"stunden": [{"einheit": "u", "material": items}]}
+    plan = PublicationPlan("", [], [], manifest, {}, {}, {})
+    rev = plan.revision(tmp_path)
+    target = tmp_path / "target"
 
-    def __init__(self, root, deck_text='{"elements": []}'):
-        self.root = Path(root)
-        self.deck_text = deck_text
+    def stage():
+        current = deepcopy(manifest)
+        publication.stage_materials(tmp_path, target, current)
+        return current
 
-    def deck_path(self, source):
-        rel = Path(source).relative_to(self.root)
-        return self.root / "build/artefakte" / rel.parent / f"{Path(source).stem}.excalidraw"
-
-    def ensure(self, source):
-        deck = self.deck_path(source)
-        deck.parent.mkdir(parents=True, exist_ok=True)
-        deck.write_text(self.deck_text, encoding="utf-8")
-        return deck, True
-
-    def is_current(self, source):
-        return True
-
-
-def _dist(tmp_path):
-    dist = tmp_path / "present-dist"
-    (dist / "assets").mkdir(parents=True)
-    (dist / "index.html").write_text("<html>present</html>", encoding="utf-8")
-    (dist / "assets" / "app.js").write_text("// app", encoding="utf-8")
-    return dist
-
-
-def test_excalideck_bundle_legt_ordner_mit_deck_an(tmp_path):
-    source = tmp_path / "unterricht/mathematik/klasse-05/Deck/slide.qmd"
-    source.parent.mkdir(parents=True)
-    source.write_text("---\ntitle: Deck\n---\n## Folie\nText\n", encoding="utf-8")
-
-    index = excalideck_bundle(tmp_path, source, FakeSlides(tmp_path), _dist(tmp_path))
-
-    assert index == tmp_path / "build/folien/unterricht/mathematik/klasse-05/Deck/slide/index.html"
-    assert (index.parent / "assets" / "app.js").is_file()
-    assert (index.parent / "deck.excalidraw").read_text(encoding="utf-8") == '{"elements": []}'
+    first = stage()
+    assert len(list(target.rglob("app.js"))) == 1
+    for name, item in zip(("a", "b"), first["stunden"][0]["material"]):
+        url = urlsplit(item["url"])
+        deck = (target / url.path).parent / parse_qs(url.query)["deck"][0]
+        assert deck.read_text() == name
+        assert (target / item["pdf"]).read_text() == name
+        assert "Privat" not in (target / item["quelle"]).read_text()
+    (tmp_path / "a/deck.excalidraw").write_text("neu")
+    second = stage()
+    assert len(publication.manifest_changes(first, second)["ersetzt"]) == 1
+    assert rev != plan.revision(tmp_path)
+    (tmp_path / "a/deck.qmd").write_text("Neu")
+    third = stage()
+    assert len(publication.manifest_changes(second, third)["ersetzt"]) == 1
+    script.write_text("b")
+    fourth = stage()
+    assert len(publication.manifest_changes(third, fourth)["ersetzt"]) == 2
+    items[1]["name"] = "a/deck.qmd"
+    with pytest.raises(ValueError, match="Doppeltes Ziel"):
+        stage()
+    assert (target / "viewer/excalideck/app.js").is_file()
 
 
-def test_excalideck_bundle_ohne_present_build_mit_fehler(tmp_path):
-    source = tmp_path / "slide.qmd"
-    source.write_text("---\ntitle: D\n---\n", encoding="utf-8")
+def test_fehlende_present_app_wird_vor_dem_schreibzugriff_abgelehnt(tmp_path, monkeypatch):
+    from material_ui import deck_routes
+    monkeypatch.setattr(deck_routes, "PRESENT_DIST", tmp_path / "fehlt")
+    (tmp_path / "deck.excalidraw").write_text('{"elements": []}')
+    target = tmp_path / "target"
+    target.mkdir()
+    sentinel = target / "vorhanden.txt"
+    sentinel.write_text("unveraendert")
+    manifest = {"stunden": [{"einheit": "u", "material": [{
+        "name": "deck.qmd", "kind": "presentation", "html_art": "excalideck",
+        "url": "deck.excalidraw"}]}]}
+
     with pytest.raises(ValueError, match="Present-App nicht gebaut"):
-        excalideck_bundle(tmp_path, source, FakeSlides(tmp_path), tmp_path / "gibt-es-nicht")
-
-
-def test_stage_materials_excalideck_bundle_als_ordner(tmp_path):
-    einheit = "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
-    bundle = tmp_path / "build/folien" / einheit / "slide"
-    (bundle / "assets").mkdir(parents=True)
-    (bundle / "index.html").write_text("<html>present</html>", encoding="utf-8")
-    (bundle / "assets" / "app.js").write_text("// app", encoding="utf-8")
-    (bundle / "deck.excalidraw").write_text('{"elements": []}', encoding="utf-8")
-    qmd = tmp_path / einheit / "slide.qmd"
-    qmd.parent.mkdir(parents=True, exist_ok=True)
-    qmd.write_text("# Deck", encoding="utf-8")
-    manifest = {"stunden": [{"einheit": einheit, "material": [{
-        "name": "slide.qmd", "kind": "presentation", "html_art": "excalideck",
-        "url": f"build/folien/{einheit}/slide/index.html?deck=deck.excalidraw",
-        "quelle": f"{einheit}/slide.qmd"}]}]}
-
-    target = tmp_path / "build/online/klasse-05"
-    publication.stage_materials(tmp_path, target, manifest)
-
-    m = manifest["stunden"][0]["material"][0]
-    assert m["url"].startswith("folien/") and m["url"].endswith("/slide/index.html?deck=deck.excalidraw")
-    bundle_ziel = (target / m["url"].partition("?")[0]).parent
-    assert (bundle_ziel / "assets" / "app.js").is_file()
-    assert (bundle_ziel / "deck.excalidraw").is_file()
-    assert m["sha256"] == publication.file_hash(bundle_ziel / "deck.excalidraw")
-    assert m["quelle"].endswith("slide.qmd") and (target / m["quelle"]).is_file()
-
-
-def test_revision_mit_excalideck_url_und_deck(tmp_path):
-    from material_ui.plugins.online import PublicationPlan
-    bundle = tmp_path / "build/folien/unterricht/slide"
-    bundle.mkdir(parents=True)
-    (bundle / "index.html").write_text("<html>p</html>", encoding="utf-8")
-    (bundle / "deck.excalidraw").write_text('{"elements": []}', encoding="utf-8")
-    qmd = tmp_path / "unterricht/slide.qmd"
-    qmd.parent.mkdir(parents=True, exist_ok=True)
-    qmd.write_text("# D", encoding="utf-8")
-    manifest = {"schema": 1, "generated": "g", "klasse": "k", "stunden": [{"datum": "d", "material": [{
-        "name": "slide.qmd", "kind": "presentation", "html_art": "excalideck",
-        "url": "build/folien/unterricht/slide/index.html?deck=deck.excalidraw",
-        "quelle": "unterricht/slide.qmd"}]}]}
-    plan = PublicationPlan("2026-12-04", [], [], manifest, {}, {}, {})
-
-    rev1 = plan.revision(tmp_path)
-    (bundle / "deck.excalidraw").write_text('{"elements": [{"id": "x"}]}', encoding="utf-8")
-    assert plan.revision(tmp_path) != rev1        # Deck-Wechsel ändert die Revision
+        publication.stage_materials(tmp_path, target, manifest)
+    assert sentinel.read_text() == "unveraendert"

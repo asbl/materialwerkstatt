@@ -32,6 +32,10 @@ kennt ihn) — kein paralleles Kind erfinden:
 { "name": "uebung.qmd", "titel": "Übungsblatt", "kind": "qmd",
   "url": "dokumente/uebung.html",           // gerendertes HTML, Pflicht
   "quelle": "dokumente/uebung.qmd" }        // optional: nur mit online_quelle: true
+{ "name": "deck.qmd", "kind": "presentation", "html_art": "excalideck",
+  "url": "viewer/excalideck/index.html?deck=../../folien/brueche/deck.excalidraw",
+  "deck": "folien/brueche/deck.excalidraw",
+  "hashes": { "deck": "...", "viewer": "..." } }
 ```
 
 Regeln (Server, PR #23 und Review-Korrekturen): `qmd` benötigt `url`; `presentation`
@@ -39,20 +43,23 @@ benötigt mindestens `pdf` oder `url`, beide sind auch gemeinsam möglich. `quel
 optional und wird nur nach gesonderter Freigabe mit `online_quelle: true` ausgeliefert.
 `public_qmd()` übernimmt dabei nur öffentliche Kopfangaben und entfernt HTML-Kommentare;
 der freigegebene Lesetext bleibt erhalten. Lokale Referenzen müssen im Paket vorhanden
-sein, externe HTTP(S)-Verweise bleiben Links. Arbeitsblätter und alle anderen Kinds
-behalten die PDF-Pflicht (`qualitaet()` liest bei Diagnose-Zielen direkt
-`material[blatt]['pdf']`).
+sein, externe HTTP(S)-Verweise bleiben Links. Excalideck benötigt zusätzlich das lokale
+Deck, den gemeinsamen Present-Viewer und passende Deck-/Viewer-Hashes. Arbeitsblätter
+und alle anderen Kinds behalten die PDF-Pflicht (`qualitaet()` liest bei Diagnose-Zielen
+direkt `material[blatt]['pdf']`).
 
 Die relative Verzeichnisstruktur bleibt erhalten; gleichnamige Dateien in verschiedenen
 Unterverzeichnissen kollidieren nicht. Statische Dateien liegen unter
-`{klasse}/folien/`, `{klasse}/dokumente/` und `{klasse}/material/`.
+`{klasse}/folien/`, `{klasse}/dokumente/` und `{klasse}/material/`. Der Present-Viewer
+liegt genau einmal unter `{klasse}/viewer/excalideck/`; alle Decks eines Pakets teilen
+ihn über den `?deck=…`-Parameter.
 
 ## 3. Producer (alle in der Materialwerkstatt)
 
 | Art | Erzeugung | Paket-Inhalt | Online-Darstellung | Stand |
 |---|---|---|---|---|
-| Excalideck | Present-Bundle (dist, vite base `./`) + Deck-Artefakt via `SlidesService.ensure()`; Opt-in `online_folien: excalideck`; statischer Modus `?deck=…` in der Present-App (fetch ohne API, Speichern lädt herunter) | `folien/<einheit>/<name>/` (index.html + assets/ + deck.excalidraw) + `folien/<einheit>/<name>.qmd`, PDF bleibt unter `material/` | Present-App im Browser (Tafelsoftware: zeichnen während der Präsentation) | **umgesetzt** (Branch `feature/excalideck-online`; Browser-Test `static_mode_test.py`: Laden per URL, keine /api/-Aufrufe, Navigation) — **offen:** hand gepflegte Decks in `slides/`-Unterordnern (Deck-Assoziation wie folders.py) |
-| QMD-Folien | `folien_html()` (`material_core/folien_html.py`): public_html-Render + Split an `#`/`##` (Semantik wie slide-pages.lua/outline.py) + schlanker Viewer (Tastatur, Zähler, Deep-Link, Druckansicht); Opt-in über Frontmatter `online_folien: true` | `folien/<name>.html` (eine Datei, Ressourcen eingebettet, MathML) + `folien/<name>.qmd`, PDF bleibt unter `material/` | Foliensatz im Browser | **umgesetzt** (Branch `feature/folien-html`) |
+| Excalideck | Deck-Artefakt via `SlidesService.ensure()` oder vorhandenes Frontmatter-`deck`; Opt-in `online_folien: excalideck`; statischer Modus `?deck=…` ohne Material-UI-API | ein Viewer unter `viewer/excalideck/` plus Decks unter `folien/<relative-pfad>/`; QMD und PDF optional | Present-App im Browser (Tafelsoftware: zeichnen während der Präsentation) | **umgesetzt** (Branch `feature/excalideck-online`; Browser-Test `static_mode_test.py`: Laden per URL, keine /api/-Aufrufe, Navigation) |
+| QMD-Folien | `folien_html()` (`material_core/folien_html.py`): public_html-Render + Split an `#`/`##` + Viewer für Tastatur, Touch, Zoom, Vollbild, Deep-Link und Druck; Opt-in über `online_folien: true` oder `html` | `folien/<relative-pfad>.html` plus versionierte lokale Viewer-JS; QMD und PDF optional | Foliensatz im Browser | **umgesetzt** (Branch `feature/folien-html`) |
 | PDF-Decks | vorhandener Typst/LaTeX-Build wie Arbeitsblätter | `material/.../deck.pdf` + `thumb` | Browser-PDF-Viewer | besteht unverändert |
 | QMD-Dokumente | `public_html()` (PR #25) via `_ready_plan`, Neutral-Variante ohne Autorangaben/aktive Inhalte | `dokumente/<relative-pfad>.html`; QMD-Download nur mit `online_quelle: true` | gerendertes HTML, Source optional anklickbar | **umgesetzt** (Branch `feature/qmd-paketbau`) |
 
@@ -61,47 +68,30 @@ aufgerufen.
 
 ## 4. Änderungen je Repo
 
-- **materialwerkstatt:** Umgesetzt im Branch `feature/qmd-paketbau` (gestapelt auf PR #25)
-  für **QMD-Dokumente** (Kind `qmd` aus Frontmatter `kind: qmd`):
-  `completion_materials` (`units.py`) erkennt das Kind; `_entries` (`plugins/online/__init__.py`)
-  setzt Meta `html` (Zielpfad unter `build/neutral/`) + `quelle` und `pdf: None` — gleiche
-  Freigabelogik wie PDFs (`online: true` + freie Lizenz, sonst Publish-Sperre);
-  `_check_pdfs` prüft die HTML-Aktualität (mtime gegen Quelle, „HTML fehlt/veraltet“ in
-  `pending`); `_ready_plan` rendert nach via `public_html()`; `build_manifest` lässt
-  URL-basierte Einträge durch das Gate `online and (pdf or html)` und schreibt `url` +
-  `quelle`; `stage_materials` kopiert HTML + QMD-Quelle nach `dokumente/<einheit>/` und
-  schreibt Web-Pfade + `sha256`; `PublicationPlan.revision()` hasht `urls`/`quellen`
-  mit (Legacy-Hash ohne URL-Materialien unverändert); `manifest_changes` erfasst
-  `url`/`quelle`. **Folien-Writer umgesetzt** im Branch `feature/folien-html`
-  (gestapelt auf `feature/qmd-paketbau`): `material_core/folien_html.py` rendert über
-  `public_html()` und teilt an `#`/`##` in Folien mit Viewer; `_entries` setzt für
-  Präsentationen mit Frontmatter `online_folien: true` zusätzlich `html`
-  (`build/folien/`) + `quelle` + `html_art`, das PDF bleibt; `_check_pdfs` meldet
-  „Folien fehlt/veraltet“, `_ready_plan` dispatcht an `folien_html()`; `stage_materials`
-  legt Folien unter `folien/<einheit>/` ab (Dokumente weiter unter `dokumente/`).
-  **Excalideck umgesetzt** im Branch `feature/excalideck-online` (gestapelt auf
-  `feature/folien-html`): statischer Modus `?deck=…` in der Present-App
-  (`src/excalideck/present/src/App.jsx`), Writer `plugins/online/excalideck.py`
-  (Present-dist + Deck-Artefakt via `SlidesService.ensure()` als Ordner unter
-  `build/folien/<rel>/`), `_entries` mit `online_folien: excalideck` und
-  Template-Erkennung (`template_slide_design`), `_check_pdfs` prüft Bundle gegen
-  Deck-Artefakt (Hash + Signatur), `stage_materials` kopiert Bundle-Ordner mit
-  Query-Erhalt, `revision()` hasht das Deck mit. Browser-Test `static_mode_test.py`.
-  **Offen:** hand gepflegte Decks in `slides/`-Unterordnern und Classroom-Anzeige.
-- **online-material:** `_manifest` in `app/publish.py` akzeptiert neue Felder/Kinds
-  (`quelle` in `_referenz`). Umgesetzt in PR #23 (Branch `feat/manifest-folien-qmd`):
-  `qmd` ist URL-basiert (`url` + `quelle` Pflicht, PDF optional); `presentation`
-  (etablierter Deck-Kind) darf PDF wie bisher **oder** `url` + `quelle`;
-  **alle anderen Materialien behalten die bisherige PDF-Pflicht** (bewusst konservativ:
-  `qualitaet()` greift bei Diagnose-Zielen direkt auf `material[blatt]['pdf']` zu, und
-  Alt-Pakete bleiben unverändert valide). Content-Type für `.qmd` ist Host-nginx-Sache
-  (Config liegt außerhalb des Repos; Download als octet-stream ist akzeptabel, Online-Anzeige
-  läuft über die gerenderte HTML-`url`). **Webroot-Verlinkung umgesetzt** (Commit 28ea282
-  auf PR #23): `folienZeile` verlinkt den HTML-Foliensatz (`url`) bevorzugt,
-  `blattKarte`/`blattZeile` behalten PDF wo vorhanden und fallen sonst auf „Öffnen“ (url)
-  zurück — Legacy-Materialien unverändert. **Ops-Hinweis CSP:** Der Folien-Viewer bringt
-  ein Inline-Script mit (Navigation); die Host-nginx-CSP muss für den `folien/`-Pfad
-  Inline-Scripts erlauben (wie bei `apps/`).
+- **materialwerkstatt:** `_entries` setzt die Build-Pfade für HTML, Deck und optionale
+  Quelle; `online_quelle: true` ist die gesonderte Freigabe für den QMD-Download.
+  `_check_outputs` prüft PDF, Deck und HTML getrennt. `publication_signature()` baut auf
+  `BuildService.render_signature()` auf und erfasst damit Quelle, Bilder, Filter,
+  Vorlagen und Renderer; `_ready_plan()` dispatcht über strukturierte Job-Arten statt
+  über Fehlertexte. `artifacts()` plant alle Zieldateien vor dem ersten Schreibzugriff,
+  erhält Unterverzeichnisse und verweist auf Kollisionen. `stage_materials()` verwendet
+  denselben Plan für Kopien und Hashes, bereinigt freigegebene QMDs mit `public_qmd()`
+  und legt den Present-Viewer nur einmal ab. `PublicationPlan.revision()` und
+  `manifest_changes()` nutzen Artefakt-Hashes; fehlende Hashes in Alt-Manifesten werden
+  als unbekannter Dateistand statt als gesicherter Austausch gemeldet. Handgepflegte
+  Decks werden über das vorhandene Frontmatter-`deck` zugeordnet. Der statische
+  Present-Modus lädt Decks same-origin ohne Credentials; `static_mode_test.py` prüft
+  Laden, Navigation, fehlende Decks und das Fehlen von `/api/`-Aufrufen.
+- **online-material:** `_manifest` in `app/publish.py` akzeptiert die additiven Felder;
+  `qmd` benötigt `url`, `presentation` mindestens `pdf` oder `url`, und `quelle` ist
+  optional. Für Excalideck prüft der Server Deck-Pfad, exakte Viewer-URL, vorhandene
+  Viewer-JavaScript-Dateien sowie Deck- und Viewer-Hashes. Content-Type für `.qmd` ist
+  Host-nginx-Sache; die Online-Anzeige läuft über die gerenderte HTML-`url`.
+  `materialLinks()` im Webroot bietet Hauptaktion sowie vorhandene PDF-, Deck- und
+  QMD-Links an und erhält externe HTTP(S)-Verweise sowie kodierte Query-Parameter.
+  Der Classroom zeigt Folien und Dokumente nur eingeloggten Lehrkräften; die öffentliche
+  Gastansicht enthält weiterhin keine Unterrichtsdaten. Die HTML-Folien-Navigation liegt
+  in einer separaten lokalen JavaScript-Datei, nicht in einem Inline-Script.
 - **classroom / om-statistik:** nur Anzeige/Filter beim Manifest-Konsum, keine Render-Logik.
 
 ## 5. Rollout
@@ -111,14 +101,15 @@ aufgerufen.
    ein Paket sie benutzt). **Erledigt als PR #23** (online-material, `feat/manifest-folien-qmd`);
    Deploy nach Merge.
 3. Materialwerkstatt: Writer + Paketbau + Tests; pro Folien-Art ein Pilot-Paket.
-   **QMD-Dokumente umgesetzt** (Branch `feature/qmd-paketbau`, PR #27 auf PR #25 gestapelt,
-   inkl. End-to-End-Test über die Build-Route); **QMD-Folien umgesetzt** (Branch
-   `feature/folien-html`, PR auf #27 gestapelt, inkl. echtem Pandoc-Render-Test und
-   End-to-End über die Build-Route); **Excalideck-Online-Modus umgesetzt** (Branch
-   `feature/excalideck-online`, PR auf #28 gestapelt, inkl. Playwright-Browser-Test
-   des statischen Modus); **offen:** hand gepflegte Decks in `slides/`-Unterordnern.
-4. Anzeige in Webroot und Classroom nachziehen. **Webroot-Links umgesetzt** (PR #23,
-   Commit 28ea282); Classroom-Anzeige offen. Alt-Pakete laufen unverändert weiter.
+   **QMD-Dokumente, QMD-Folien und Excalideck umgesetzt** in den gestapelten Branches
+   `feature/qmd-paketbau`, `feature/folien-html` und `feature/excalideck-online`.
+   Die Review-Korrekturen umfassen Quellenfreigabe, Kollisionsschutz, signaturbasierte
+   Aktualität, gemeinsamen Viewer und strukturierte Build-Jobs. Ein gemischtes Paket
+   mit Arbeitsblatt, QMD, HTML-Folien und zwei Excalidecks durchläuft den echten
+   Server-Entpack- und Validierungscode.
+4. Anzeige in Webroot und Classroom nachziehen. **Webroot-Links und Classroom-Anzeige
+   umgesetzt**; externe HTTP(S)-Materialien und optionale Formate folgen demselben
+   Vertrag. Alt-Pakete laufen unverändert weiter.
 
 ## 6. Zukunftsoptionen (nicht gleichzeitig umsetzen)
 
@@ -187,16 +178,17 @@ datenminimiert wie im Protokoll gefordert:
 |---|---|---|
 | `titel` | `material[].titel` | |
 | `kind` | `material[].kind` (`worksheet`/`presentation`/`qmd`) | |
-| `url` | `material[].url` (neutrales HTML oder HTML-Folien) bzw. `material[].pdf` | nur freigegebene Fassungen; HTML ohne aktive Inhalte und ohne externes Nachladen |
+| `url` | `material[].url` (neutrales HTML, HTML-Folien oder Present-Viewer) bzw. `material[].pdf` | nur freigegebene Fassungen; HTML ohne aktive Inhalte und ohne externes Nachladen |
 | `thumb` | `material[].thumb` | Vorschaubild |
 | — | `author`, nicht freigegebene `quelle`- und Print-PDF-Dateien | **bewusst nicht enthalten** (Datenminimierung) |
 
 `POST <api_base>/launch` (sobald die Spezifikation im Marketplace-Thread final ist;
 dortiger Stand: Single-Use-Ticket, Classroom redirectet die Lehrkraft nur auf die
 Ticket-URL): Abbildung „Folien präsentieren" als Lehrkraft-Aktion — Ticket für die
-jeweilige lokale `material[].url` unter `https://material.it-teaching.de/{klasse}/`.
-Launch-Ziel muss wegen der Herkunfts-Regel auf material.it-teaching.de liegen; externe
-Verweise werden nicht als Launch-Ziel verwendet.
+jeweilige lokale `material[].url` unter `https://material.it-teaching.de/{klasse}/`;
+bei Excalideck `viewer/excalideck/index.html?deck=…&ticket=…`. Launch-Ziel muss wegen
+der Herkunfts-Regel auf material.it-teaching.de liegen; externe Verweise werden nicht
+als Launch-Ziel verwendet.
 
 ### 7.4 Konsequenzen für diesen Plan
 

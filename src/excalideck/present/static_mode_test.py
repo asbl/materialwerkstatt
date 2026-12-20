@@ -55,17 +55,18 @@ def main():
     with socket.socket() as address:
         address.bind(("127.0.0.1", 0))
         port = address.getsockname()[1]
-    url = f"http://127.0.0.1:{port}/index.html"
+    url = f"http://127.0.0.1:{port}/viewer/excalideck/index.html"
 
     with tempfile.TemporaryDirectory() as tmp:
         served = Path(tmp) / "served"
-        shutil.copytree(DIST, served)
+        shutil.copytree(DIST, served / "viewer/excalideck")
+        (served / "folien").mkdir()
         outline = Path(tmp) / "static-deck.md"
         outline.write_text(OUTLINE, encoding="utf-8")
         deck = generate_deck(outline)
         data = json.loads(deck.read_text(encoding="utf-8"))
         slides = sum(1 for element in data["elements"] if element["type"] == "frame")
-        shutil.copy2(deck, served / "deck.excalidraw")
+        shutil.copy2(deck, served / "folien/Mein Deck.excalidraw")
 
         server = subprocess.Popen(
             [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "-d", str(served)],
@@ -82,7 +83,7 @@ def main():
                 page.on("request", lambda r: api_calls.append(r.url) if "/api/" in r.url else None)
 
                 # 1) Deck laedt per ?deck=-Parameter ohne jegliche Server-API.
-                page.goto(f"{url}?deck=deck.excalidraw")
+                page.goto(f"{url}?deck=../../folien/Mein%20Deck.excalidraw")
                 page.wait_for_selector("canvas", timeout=15000)
                 page.wait_for_timeout(1500)
                 check(

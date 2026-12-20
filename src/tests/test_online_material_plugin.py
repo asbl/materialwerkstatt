@@ -1411,13 +1411,10 @@ def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypa
         manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
         eintrag = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "slide.qmd")
         assert eintrag["kind"] == "presentation"
-        assert eintrag["url"].startswith("folien/")
-        assert eintrag["url"].endswith("/slide/index.html?deck=deck.excalidraw")
-        bundle = (target / eintrag["url"].partition("?")[0]).parent
-        assert (bundle / "index.html").is_file()
-        assert (bundle / "assets" / "app.js").is_file()
-        assert (bundle / "deck.excalidraw").is_file()
-        assert eintrag["quelle"].startswith("folien/") and (target / eintrag["quelle"]).is_file()
+        assert eintrag["url"].startswith("viewer/excalideck/index.html?deck=../../folien/")
+        assert (target / "viewer/excalideck/assets/app.js").is_file()
+        assert (target / eintrag["deck"]).is_file()
+        assert "quelle" not in eintrag and not list(target.rglob("*.qmd"))
         assert eintrag["pdf"].startswith("material/") and (target / eintrag["pdf"]).is_file()
     finally:
         app.extensions["material_runtime"].close()

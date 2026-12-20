@@ -595,7 +595,7 @@ export default function App() {
       }
       applyScene(scene, name);
     };
-    fetch(deck)
+    fetch(deck, { mode: "same-origin", credentials: "omit" })
       .then(response => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();
