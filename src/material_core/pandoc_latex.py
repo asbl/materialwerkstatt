@@ -68,7 +68,7 @@ class LatexInput:
     partials: dict[str, Path] | None = None
 
 
-def resolve_latex(root: Path, source: Path, text: str, *, public=False) -> LatexInput | None:
+def resolve_latex(root: Path, source: Path, text: str) -> LatexInput | None:
     inputs = resolve_pandoc(root, source, text)
     return inputs if inputs is not None and inputs.writer != "typst" else None
 
