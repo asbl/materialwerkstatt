@@ -77,6 +77,9 @@ class _ExternalScan(HTMLParser):
     def _scan(self, tag, attrs):
         if self.finding:
             return
+        if set((dict(attrs).get("class") or "").split()) & {"notes", "speaker-notes", "private"}:
+            self.finding = "privat " + tag
+            return
         if tag == 'script':
             self.finding = 'aktiv <script>'
             return
@@ -147,6 +150,8 @@ def checked_html(html, rel):
     html = re.sub(r"<!--.*?(?:-->|\Z)", "", html, flags=re.S)
     finding = external_resource(html)
     if finding:
+        if finding.startswith("privat "):
+            raise PublicationError("private", f"HTML-Fassung enthält private Blöcke: {rel}")
         if finding.startswith("aktiv "):
             raise PublicationError("active", f"HTML-Fassung enthält aktive Inhalte ({finding[6:]}): {rel}")
         raise PublicationError("external", f"HTML-Fassung lädt externe Inhalte nach ({finding}): {rel}")
