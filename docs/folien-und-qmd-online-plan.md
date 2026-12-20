@@ -26,19 +26,20 @@ kennt ihn) — kein paralleles Kind erfinden:
   "thumb": "..." }
 { "name": "deck.qmd", "titel": "Brüche kürzen", "kind": "presentation",
   "url": "folien/brueche/index.html",      // Neu: HTML-Folien im Paket
-  "quelle": "folien/brueche.qmd",           // Pflicht bei URL-Variante: Originaldatei
+  "quelle": "folien/brueche.qmd",           // optional: nur mit online_quelle: true
   "pdf": "material/.../deck.pdf" }          // optional: Druckfassung dazu
 { "name": "uebung.qmd", "titel": "Übungsblatt", "kind": "qmd",
-  "quelle": "dokumente/uebung.qmd",          // Pflicht: .qmd als Source
-  "url": "dokumente/uebung.html" }           // gerendertes HTML
+  "url": "dokumente/uebung.html",           // gerendertes HTML, Pflicht
+  "quelle": "dokumente/uebung.qmd" }        // optional: nur mit online_quelle: true
 ```
 
-Regeln (Server, PR #23): `qmd` ist immer URL-basiert (`url` + `quelle` Pflicht, PDF
-optional); `presentation` darf PDF (Alt) **oder** `url` + `quelle` (HTML-Folien);
-Arbeitsblätter und alle anderen Kinds behalten die PDF-Pflicht (`qualitaet()` liest bei
-Diagnose-Zielen direkt `material[blatt]['pdf']`). `quelle` ist Pflicht bei URL-Varianten
-(Re-Render-Fähigkeit für künftige Instanzen). Ablage wie heute `apps/*.html` und
-`material/*.pdf`: statische Dateien unter `{klasse}/folien/` bzw. `{klasse}/dokumente/`.
+Regeln (Server, PR #23 und Review-Korrekturen): `qmd` benötigt `url`; `presentation`
+benötigt mindestens `pdf` oder `url`. `quelle` ist optional und wird von der
+Materialwerkstatt nur nach gesonderter Freigabe mit `online_quelle: true` ausgeliefert;
+`public_qmd()` entfernt private Kopfangaben und HTML-Kommentare. Arbeitsblätter und alle
+anderen Kinds behalten die PDF-Pflicht (`qualitaet()` liest bei Diagnose-Zielen direkt
+`material[blatt]['pdf']`). Die relative Verzeichnisstruktur bleibt erhalten, damit
+gleichnamige Dateien in verschiedenen Unterverzeichnissen nicht kollidieren.
 
 ## 3. Producer (alle in der Materialwerkstatt)
 
@@ -47,7 +48,7 @@ Diagnose-Zielen direkt `material[blatt]['pdf']`). `quelle` ist Pflicht bei URL-V
 | Excalideck | Present-Bundle via `present_build.py`, Online-Modus (read-only, Deck per URL-Parameter) | `folien/present/` + `folien/<name>.excalidraw` | statisch im Browser | offen (Folien-Writer) |
 | QMD-Folien | neuer HTML-Folien-Writer neben `pandoc_typst.py` (z. B. Pandoc → reveal.js, Assets lokal) | `folien/<name>/index.html` + Assets, `quelle` | gerendertes HTML | offen (Folien-Writer) |
 | PDF-Decks | vorhandener Typst/LaTeX-Build wie Arbeitsblätter | `material/.../deck.pdf` + `thumb` | Browser-PDF-Viewer | besteht unverändert |
-| QMD-Dokumente | `public_html()` (PR #25) via `_ready_plan`, Neutral-Variante ohne Autorangaben/aktive Inhalte | `dokumente/<name>.qmd` + `.html` | gerendertes HTML, Source anklickbar | **umgesetzt** (Branch `feature/qmd-paketbau`) |
+| QMD-Dokumente | `public_html()` (PR #25) via `_ready_plan`, Neutral-Variante ohne Autorangaben/aktive Inhalte | `dokumente/<relative-pfad>.html`; QMD-Download nur mit `online_quelle: true` | gerendertes HTML, Source optional anklickbar | **umgesetzt** (Branch `feature/qmd-paketbau`) |
 
 Derselbe Writer erzeugt lokale Vorschau und Online-Artefakt — einmal geschrieben, zweimal
 aufgerufen.
@@ -55,23 +56,22 @@ aufgerufen.
 ## 4. Änderungen je Repo
 
 - **materialwerkstatt:** Umgesetzt im Branch `feature/qmd-paketbau` (gestapelt auf PR #25)
-  für **QMD-Dokumente** (Kind `qmd` aus Frontmatter `kind: qmd`):
-  `completion_materials` (`units.py`) erkennt das Kind; `_entries` (`plugins/online/__init__.py`)
-  setzt Meta `html` (Zielpfad unter `build/neutral/`) + `quelle` und `pdf: None` — gleiche
-  Freigabelogik wie PDFs (`online: true` + freie Lizenz, sonst Publish-Sperre);
-  `_check_pdfs` prüft die HTML-Aktualität (mtime gegen Quelle, „HTML fehlt/veraltet“ in
-  `pending`); `_ready_plan` rendert nach via `public_html()`; `build_manifest` lässt
-  URL-basierte Einträge durch das Gate `online and (pdf or html)` und schreibt `url` +
-  `quelle`; `stage_materials` kopiert HTML + QMD-Quelle nach `dokumente/<einheit>/` und
-  schreibt Web-Pfade + `sha256`; `PublicationPlan.revision()` hasht `urls`/`quellen`
-  mit (Legacy-Hash ohne URL-Materialien unverändert); `manifest_changes` erfasst
-  `url`/`quelle`. **Offen:** der Folien-Writer (HTML-Folien für `presentation`,
-  Excalideck-Bundle) — die Paket-Infrastruktur (Gate, Staging, Server-Vertrag) ist
-  dafür bereits vorbereitet.
+  für **QMD-Dokumente** (Kind `qmd` aus Frontmatter `kind: qmd`): `_entries` setzt HTML
+  unter `build/neutral/` und die Quelle nur bei `online_quelle: true`. `_check_outputs`
+  prüft PDF und HTML getrennt; `publication_signature()` basiert auf
+  `BuildService.render_signature()` und erfasst auch Bilder, Filter, Vorlagen und Renderer.
+  `_ready_plan()` dispatcht über strukturierte Job-Arten statt über Fehlertexte.
+  `artifacts()` plant alle Zieldateien vor dem ersten Schreibzugriff, erhält
+  Unterverzeichnisse und verweist auf Kollisionen. `stage_materials()` verwendet denselben
+  Plan für Kopien und Hashes und bereinigt freigegebene QMDs mit `public_qmd()`.
+  `PublicationPlan.revision()` und `manifest_changes()` nutzen diese Artefakt-Hashes;
+  fehlende Hashes in Alt-Manifesten gelten als unbekannter Dateistand.
+  **Offen:** der Folien-Writer (HTML-Folien für `presentation`, Excalideck-Bundle) — die
+  Paket-Infrastruktur (Gate, Staging, Server-Vertrag) ist dafür bereits vorbereitet.
 - **online-material:** `_manifest` in `app/publish.py` akzeptiert neue Felder/Kinds
   (`quelle` in `_referenz`). Umgesetzt in PR #23 (Branch `feat/manifest-folien-qmd`):
-  `qmd` ist URL-basiert (`url` + `quelle` Pflicht, PDF optional); `presentation`
-  (etablierter Deck-Kind) darf PDF wie bisher **oder** `url` + `quelle`;
+  `qmd` benötigt `url`; `presentation` (etablierter Deck-Kind) benötigt mindestens
+  `pdf` oder `url`; `quelle` ist optional;
   **alle anderen Materialien behalten die bisherige PDF-Pflicht** (bewusst konservativ:
   `qualitaet()` greift bei Diagnose-Zielen direkt auf `material[blatt]['pdf']` zu, und
   Alt-Pakete bleiben unverändert valide). Content-Type für `.qmd` ist Host-nginx-Sache

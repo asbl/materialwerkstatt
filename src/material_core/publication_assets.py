@@ -164,7 +164,7 @@ def public_html(root, source):
                              service.render_environment(text), 300)
         if result.returncode or not staged.is_file() or not staged.stat().st_size:
             raise ValueError(f'HTML-Fassung fehlgeschlagen: {rel}\n{(result.stdout or "")[-2000:]}')
-        html = staged.read_text(encoding='utf-8')
+        html = staged.read_text(encoding="utf-8")
         finding = external_resource(html)
         if finding:
             if finding.startswith('aktiv '):
@@ -175,3 +175,34 @@ def public_html(root, source):
         staged.write_text(re.sub(r"<!--.*?(?:-->|\Z)", "", html, flags=re.S), encoding="utf-8")
         os.replace(staged, dest)
     return dest
+
+
+def public_qmd(source: Path) -> str:
+    """Nur nach Freigabe: Lesetext ohne interne Kopfzeilen und HTML-Kommentare."""
+    import yaml
+    from material_core.metadata import split_frontmatter
+
+    text = source.read_text(encoding="utf-8")
+    parts = split_frontmatter(text)
+    if parts:
+        metadata = yaml.safe_load(parts.header) or {}
+        public = {key: metadata[key] for key in ("title", "subtitle", "lang", "lizenz")
+                  if isinstance(metadata.get(key), str)}
+        text = parts.body
+        if public:
+            text = "---\n" + yaml.safe_dump(public, allow_unicode=True) + "---\n" + text
+    elif text.lstrip("\ufeff").startswith("---"):
+        raise ValueError(f"Unvollständiger QMD-Kopf: {source.name}")
+    return re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
+
+
+def publication_signature(builds, source: Path) -> str:
+    import hashlib
+    text = source.read_text(encoding="utf-8")
+    digest = hashlib.sha256(builds.render_signature(source, text).encode())
+    digest.update(text.encode())
+    for name in ("publication_assets.py", "folien_html.py", "html_raw_typst.lua"):
+        path = Path(__file__).with_name(name)
+        if path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
