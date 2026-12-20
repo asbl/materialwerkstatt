@@ -1,6 +1,6 @@
 # Einheitlicher Upload für Folien und QMDs — Plan und Marketplace-Alignment
 
-Stand: 2026-12-19. Zugehöriger Thread: „Einheitlicher Upload für Folien und QMDs".
+Stand: 2026-12-20. Zugehöriger Thread: „Einheitlicher Upload für Folien und QMDs".
 Verwandt: [online-material-eigener-server-plan.md](online-material-eigener-server-plan.md),
 PR #25 (öffentliche HTML-Lesefassung, Branch `feature/public-html-lesefassung`).
 
@@ -94,6 +94,39 @@ aufgerufen.
   in einer separaten lokalen JavaScript-Datei, nicht in einem Inline-Script.
 - **classroom / om-statistik:** nur Anzeige/Filter beim Manifest-Konsum, keine Render-Logik.
 
+### Freigabe und Prüfung
+
+Der öffentliche Export unterstützt auch reine HTML-QMDs. Die Klassen `.notes`,
+`.speaker-notes` und `.private` markieren private Pandoc-Blöcke und Spans.
+Bei Online-Folien mit solchen Markierungen oder reinem HTML-Format entfällt die
+zusätzliche Druckfassung. Die Quelle bleibt lokal, außer wenn `online_quelle: true`
+gesetzt ist. Das erzeugt eine bereinigte QMD mit ausgewählten Kopffeldern. Bei
+markierten Blöcken kann Pandoc die Markdown-Formatierung normalisieren. Freitext
+und separat verknüpfte, handgepflegte Decks vor der Freigabe selbst prüfen.
+
+Links in HTML werden auf die tatsächlich veröffentlichten Ziele umgeschrieben.
+Fehlende lokale Ziele erscheinen beim Vorbereiten als Warnung und der Linktext
+bleibt ohne anklickbare Adresse erhalten.
+
+Die optionale Liste `artifacts` im Materialeintrag enthält für jede Paketdatei
+`role`, `path` und `sha256`. Rollen sind `url`, `pdf`, `quelle`, `deck` und
+`script`. Der gemeinsam verwendete Present-Viewer behält seinen Verzeichnishash.
+Schema 1 bleibt für ältere Clients lesbar.
+
+### Lokaler Vertragstest mit beiden Repositories
+
+Nach `inv deck-present-build` mit einem Checkout von online-material und dessen
+Python-Umgebung aus dem Stamm der Materialwerkstatt starten:
+
+```sh
+OM_TEST_REPO=/pfad/online-material OM_TEST_PYTHON=/pfad/online-material/.venv/bin/python \
+  PYTHONPATH=src python3 -m pytest -q src/tests/test_online_contract.py
+```
+
+Der Test nutzt ein temporäres Webroot, veröffentlicht synthetische Materialien
+per TestClient, prüft die Ablehnung eines beschädigten Pakets und führt einen
+Rollback aus. Es werden keine Live-Daten übertragen.
+
 ## 5. Rollout
 
 1. Vertrag in den Docs beider Repos festschreiben (dieses Dokument).
@@ -105,7 +138,7 @@ aufgerufen.
    `feature/qmd-paketbau`, `feature/folien-html` und `feature/excalideck-online`.
    Die Review-Korrekturen umfassen Quellenfreigabe, Kollisionsschutz, signaturbasierte
    Aktualität, gemeinsamen Viewer und strukturierte Build-Jobs. Ein gemischtes Paket
-   mit Arbeitsblatt, QMD, HTML-Folien und zwei Excalidecks durchläuft den echten
+   mit Arbeitsblatt, QMD, HTML-Folien und einem Excalideck durchläuft den echten
    Server-Entpack- und Validierungscode.
 4. Anzeige in Webroot und Classroom nachziehen. **Webroot-Links und Classroom-Anzeige
    umgesetzt**; externe HTTP(S)-Materialien und optionale Formate folgen demselben
