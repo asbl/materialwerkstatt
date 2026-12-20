@@ -98,8 +98,8 @@ def register(ctx) -> None:
     except ImportError:  # QMD-Paketbau ohne den später gestapelten Folien-Writer
         folien_html = None
     from material_core.lernstand import pdf_path
-    from material_core.publication_assets import public_html, publication_signature
     from material_ui.deck_routes import PRESENT_DIST
+    from material_core.publication_assets import has_private_blocks, public_html, publication_signature
     from material_ui.metadata import read_metadata
     from material_ui.plugins.online import delivery, publication
     from material_ui.units import is_exam_name, is_solution_file
@@ -241,6 +241,8 @@ def register(ctx) -> None:
                         html_art = "neutral"
                     elif kind == "presentation" and mode:
                         html_art = "excalideck" if mode == "excalideck" else "folien"
+                # Der normale Druck-Build enthält ggf. Lehrkraftnotizen und ist dann nicht freigegeben.
+                skip_pdf = kind == "qmd" or (html_art and has_private_blocks(path.read_text(encoding="utf-8")))
                 sets, set_fehler = ([], [])
                 if auswahl is not None and online:
                     sets, set_fehler = auswahl.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
@@ -251,8 +253,8 @@ def register(ctx) -> None:
                     "titel": titel,
                     "online": online,
                     # Auszuliefernde Datei: bei nicht freier Lizenz nur die bereinigte online_datei.
-                    # Kind qmd ist immer URL-basiert (html + quelle), nie PDF.
-                    "pdf": None if kind == "qmd" else publication.ausliefer_pdf(lizenz_meta),
+                    # Kind qmd ist immer URL-basiert (HTML, Quelle optional), nie PDF.
+                    "pdf": None if skip_pdf else publication.ausliefer_pdf(lizenz_meta),
                     "lizenz": str(lizenz or ""),
                     "lizenz_gesperrt": (bool(online and not publication.lizenz_frei(lizenz))
                                         if kind == "qmd" else publication.lizenz_gesperrt(lizenz_meta)),
@@ -490,7 +492,8 @@ def register(ctx) -> None:
         with TemporaryDirectory(dir=target.parent) as folder:
             stage = Path(folder) / target.name
             try:
-                copied = publication.stage_materials(root, stage, manifest, data.apps)
+                warnings = set()
+                copied = publication.stage_materials(root, stage, manifest, data.apps, warnings=warnings)
             except ValueError as error:
                 raise InvalidInput(str(error)) from error
             if source_revision != data.revision(root):
@@ -508,7 +511,7 @@ def register(ctx) -> None:
             source_revision, publication.file_hash(target / "manifest.json"),
         ]))
         return {"target": target.relative_to(root).as_posix(), "stunden": len(manifest["stunden"]),
-                "pdfs": copied, "manifest": manifest}
+                "pdfs": copied, "manifest": manifest, "link_warnungen": sorted(warnings)}
 
     def _package_review(src, target, release_date):
         manifest_path = src / "manifest.json"
@@ -564,7 +567,7 @@ def register(ctx) -> None:
         with _package_lock(src):
             data = _ready_plan(klasse)
             vorschau = _preview(klasse, data)
-            _build_package(src, data)
+            vorschau["link_warnungen"] = _build_package(src, data)["link_warnungen"]
             review, _ = _package_review(src, target, vorschau["loesungen_bis"])
             return {**review, "vorschau": vorschau}
 

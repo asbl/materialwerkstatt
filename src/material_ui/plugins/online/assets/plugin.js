@@ -186,6 +186,7 @@ export function register(ctx) {
 
       function renderPreview(data) {
         const warn = [];
+        warn.push(...(data.link_warnungen || []));
         if (data.not_online.length) warn.push('Nicht zum Online-Stellen freigegeben (online: true fehlt im QMD): ' + data.not_online.join(', '));
         if (data.pdf_probleme?.length) {
           warn.push('„Veröffentlichung prüfen“ baut diese Dateien neu:');
