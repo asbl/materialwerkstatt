@@ -1297,7 +1297,7 @@ def test_build_route_publiziert_praesentation_als_foliensatz_zum_pdf(tmp_path, m
     folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
     folder.mkdir(parents=True)
     (folder / "slide.qmd").write_text(
-        "---\ntitle: Deck\nonline: true\nlizenz: eigen\nonline_folien: true\n---\n"
+        "---\ntitle: Deck\nonline: true\nlizenz: eigen\nonline_folien: true\nonline_quelle: true\n---\n"
         "## Erste Folie\nText\n", encoding="utf-8")
     (folder / "einheit.yaml").write_text(
         "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
@@ -1312,6 +1312,7 @@ def test_build_route_publiziert_praesentation_als_foliensatz_zum_pdf(tmp_path, m
         dest = root / "build/folien" / Path(source).relative_to(root).with_suffix(".html")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text("<html><section class=\"folie\">Folie</section></html>", encoding="utf-8")
+        dest.with_name(folien_modul.VIEWER_FILE).write_text(folien_modul.VIEWER_JS)
         gerenderte_folien.append(dest)
         return dest
 

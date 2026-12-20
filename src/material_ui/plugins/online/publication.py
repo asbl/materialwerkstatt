@@ -19,7 +19,6 @@ import re
 import shutil
 import zipfile
 from dataclasses import dataclass
-from urllib.parse import quote
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -258,8 +257,8 @@ def collect_candidates(entries, today, klasse=None):
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
                 "rolle": m.get("rolle") or "unterricht",
                 # URL-basierte Materialien (Kind qmd, Folien): gerendertes HTML + Quelle statt/zusätzlich PDF.
-                **({"html": m["html"], "quelle": m["quelle"], "html_art": m.get("html_art", "neutral")}
-                   if m.get("html") and m.get("quelle") else {}),
+                **({"html": m["html"], "quelle": m.get("quelle"), "html_art": m.get("html_art", "neutral")}
+                   if m.get("html") else {}),
             })
         # Termine der Klausur dieser Einheit (Einsatz einer gesperrten Klausurdatei): Eine Stunde
         # mit Selbstdiagnosebogen davor bleibt bis zum Vortag „Heute dran“ (siehe build_manifest).
@@ -408,10 +407,7 @@ def artifacts(root, manifest):
         from material_core.folien_html import VIEWER_FILE
     except ImportError:  # QMD-Paketbau ohne den später gestapelten Folien-Writer
         VIEWER_FILE = None
-    from material_ui.deck_routes import PRESENT_DIST
-
     occupied = {}
-    viewer = None
     for day in manifest["stunden"]:
         for item in day["material"]:
             unit = Path(day.get("einheit", ""))
@@ -424,14 +420,6 @@ def artifacts(root, manifest):
                 src = root / item[field]
                 if not src.resolve().is_relative_to(root.resolve()):
                     raise ValueError(f"Ungültige Quelle: {item['name']}")
-                if field == "url" and item.get("html_art") == "excalideck":
-                    if viewer is None:
-                        viewer = [PublicationArtifact("viewer", path, Path("viewer/excalideck") / path.relative_to(PRESENT_DIST))
-                                  for path in sorted(PRESENT_DIST.rglob("*")) if path.is_file()]
-                        if not any(a.target.name == "index.html" for a in viewer):
-                            raise ValueError("Present-App nicht gebaut.")
-                    files.extend(viewer)
-                    field = "deck"
                 files.append(PublicationArtifact(field, src, base / src.name))
                 if field == "url" and item.get("html_art") == "folien":
                     if VIEWER_FILE is None:
@@ -464,34 +452,14 @@ def stage_materials(root, target, manifest, apps=None):
             dst = target / rel
             if path not in hashes:
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                pdf_ohne_autor(src, dst)
-                m["pdf"] = dst.relative_to(target).as_posix()
-                m["sha256"] = file_hash(dst)
-                copied.append(m["pdf"])
-                # Vorschaubild der ersten Seite (nicht für Lösungen): erkennt man auf der Einstiegsseite wieder.
-                if m.get("kind") != "loesung":
-                    bild = dst.with_suffix(".jpg")
-                    if vorschaubild(dst, bild):
-                        m["thumb"] = bild.relative_to(target).as_posix()
-                        copied.append(m["thumb"])
-            if m.get("url") or m.get("quelle"):
-                # URL-basierte Materialien: gerendertes HTML und QMD-Quelle ins Paket —
-                # Folien (Kind presentation) unter folien/, Dokumente unter dokumente/<einheit>/.
-                # sha256 bleibt der Hash des Hauptauszugs (PDF, sonst HTML); Inhaltswechsel der
-                # Quelle allein wird über den url-Pfad in manifest_changes mitverwaltet.
-                ablage = target / ("folien" if m.get("kind") == "presentation" else "dokumente") \
-                    / stunde["einheit"].replace("/", "__")
-                for feld in ("url", "quelle"):
-                    if not m.get(feld):
-                        continue
-                    src = root / m[feld]
-                    dst = ablage / Path(m[feld]).name
-                    dst.parent.mkdir(parents=True, exist_ok=True)
+                if field == "pdf":
+                    pdf_ohne_autor(src, dst)
+                elif field == "quelle":
+                    dst.write_text(public_qmd(src), encoding="utf-8")
+                else:
                     shutil.copy2(src, dst)
                 hashes[path] = file_hash(dst)
                 copied.append(path)
-            if field == "viewer":
-                continue
             checksums[field] = hashes[path]
             if field != "script":
                 item[field] = path
@@ -501,12 +469,8 @@ def stage_materials(root, target, manifest, apps=None):
                     item["thumb"] = bild.relative_to(target).as_posix()
                     if item["thumb"] not in copied:
                         copied.append(item["thumb"])
-        if "deck" in checksums:
-            viewer = {k: v for k, v in hashes.items() if k.startswith("viewer/")}
-            checksums["viewer"] = hashlib.sha256(json.dumps(viewer, sort_keys=True).encode()).hexdigest()
-            item["url"] = "viewer/excalideck/index.html?deck=" + quote("../../" + item["deck"])
         if checksums:
-            item["sha256"] = next(checksums[k] for k in ("pdf", "deck", "url") if k in checksums)
+            item["sha256"] = next(checksums[k] for k in ("pdf", "url") if k in checksums)
             if item.get("url"):
                 item["hashes"] = checksums
     # Lernapps: eigenständige HTML-Dateien, eine Kopie je benutzter App im Klassenordner (apps/<datei>).
@@ -548,7 +512,7 @@ def manifest_changes(previous, current):
                     item_kind = "Lösung" if item.get("kind") == "loesung" else kind
                     key = (*slot, item_kind, item.get(identity), item.get("zu"))
                     details = {field: item.get(field) for field in
-                               ("titel", "pdf", "rolle", "lizenz", "url", "quelle", "deck", "hashes", "pflicht", "gruppe", "diagnose")}
+                               ("titel", "pdf", "rolle", "lizenz", "url", "quelle", "hashes", "pflicht", "gruppe", "diagnose")}
                     details.update(due=stunde.get("due"), stunde=stunde.get("titel"))
                     label = {"datum": slot[0], "lerngruppe": slot[1], "stunde": stunde.get("titel"),
                              "art": item_kind, "titel": item.get("titel") or item.get(identity)}
@@ -652,8 +616,8 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
                 continue
             # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
             # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
-            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle", "html_art")}
-            if m.get("html") and m.get("quelle"):
+            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle")}
+            if m.get("html"):
                 item["url"] = m["html"]
                 if m.get("quelle"):
                     item["quelle"] = m["quelle"]

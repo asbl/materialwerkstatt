@@ -106,7 +106,7 @@ export function register(ctx) {
       function stunde(stunde, bis, editable) {
         const material = (stunde.material || [])
           .map(m => {
-            const formats = [m.pdf && 'PDF', m.url && ({ folien: 'Folien', excalideck: 'Excalideck' }[m.html_art] || 'HTML'),
+            const formats = [m.pdf && 'PDF', m.url && (m.html_art === 'folien' ? 'Folien' : 'HTML'),
               m.quelle && 'QMD-Download'].filter(Boolean);
             return esc(m.titel) + ' ' + formats.map(f => `<span class="om-flag">${f}</span>`).join(' ');
           })

@@ -39,7 +39,7 @@ def test_splitte_folien_titel_und_grenzen():
     # Cover aus dem Title-Block, dann je h2 eine Folie; h3 bleibt in ihrer Folie
     assert '<section class="folie cover" id="folie-1">' in out
     assert "title-block-header" in _folie(out, 1)
-    assert "Erste Folie" in _folie(out, 2) and "Notiz zur Folie" in _folie(out, 2)
+    assert "Erste Folie" in _folie(out, 2) and "Notiz zur Folie" not in _folie(out, 2)
     assert "Zweite Folie" in _folie(out, 3) and "<h3>Abschnitt</h3>" in _folie(out, 3)
     assert "Bleibt in Folie zwei." in _folie(out, 3)
 
@@ -48,7 +48,7 @@ def test_splitte_folien_erhaelt_dokument_und_entities():
     out = fh.splitte_folien(PANDOC_HTML)
     assert out.startswith("<!DOCTYPE html>")
     assert "&auml;" in out and "&#8222;" in out          # Entities unverändert
-    assert "<!-- Notiz zur Folie -->" in out              # Sprechernotizen bleiben
+    assert "Notiz zur Folie" not in out
     assert '<style>body { max-width: 36em; }</style>' in out
 
 
@@ -59,8 +59,8 @@ def test_splitte_folien_injiziert_viewer():
     body_ende = out.split("</body>")[0]
     assert 'class="folien-navigation"' in body_ende
     assert "folien-zaehler" in body_ende and "folie-weiter" in body_ende
-    assert f"<script>{fh.VIEWER_JS}</script>" in body_ende  # genau ein Script, am Ende
-    assert out.count("<script>") == 1
+    assert f'<script src="{fh.VIEWER_FILE}"></script>'  in body_ende  # genau ein Script, am Ende
+    assert out.count("<script ") == 1
 
 
 def test_splitte_folien_ohne_ueberschriften_eine_folie():
@@ -136,7 +136,13 @@ def test_folien_html_echter_render_mit_pandoc(tmp_path):
     assert "Erika Muster" not in html                        # Autor gestrippt
     assert "<math" in html                                   # MathML-Mathe
     assert 'src="data:image/svg+xml' in html                 # Bild eingebettet
-    assert "<!-- Notiz zur Folie -->" in html                # Sprechernotiz erhalten
-    assert "folien-navigation" in html and html.count("<script>") == 1
+    assert "Notiz zur Folie" not in html
+    assert dest.with_name(fh.VIEWER_FILE).read_text() == fh.VIEWER_JS
+    assert "folien-navigation" in html and html.count("<script ") == 1
     assert not re.search(r'(?:src|href)="https?://', html)   # keine externen Referenzen
     assert ".pdf" not in html                                # kein PDF-Link
+
+@pytest.mark.parametrize("tag", ["<br>", "<hr>", '<img src="a">', "<br />"])
+def test_void_elemente_erhalten_foliengrenzen(tag):
+    out = fh.splitte_folien(f"<body><h1>A</h1><p>x{tag}y</p><h2>B</h2></body>")
+    assert "<h2>B</h2>" in _folie(out, 2)
