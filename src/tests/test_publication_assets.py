@@ -161,3 +161,14 @@ def test_public_html_allows_code_samples_and_clickable_links(tmp_path):
                       '```\n<img src="https://example.org/y.png">\n```\n')
     html = assets.public_html(tmp_path, source).read_text()
     assert 'https://example.org/x.png' in html and 'https://example.org/y.png' in html
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_public_html_entfernt_html_kommentare(tmp_path):
+    source = tmp_path / 'blatt.qmd'
+    source.write_text('---\ntitle: T\n---\n\nText\n\n```{=html}\n<!-- geschlossene Notiz -->\n```\n\n'
+                      '```{=html}\n<!-- unclosed Notiz\n```\n', encoding='utf-8')
+    html = assets.public_html(tmp_path, source).read_text(encoding='utf-8')
+    assert 'geschlossene Notiz' not in html
+    assert 'unclosed Notiz' not in html
+    assert 'Text' in html

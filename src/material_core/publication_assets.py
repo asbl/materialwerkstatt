@@ -172,5 +172,6 @@ def public_html(root, source):
             raise ValueError(f'HTML-Fassung lädt externe Inhalte nach ({finding}): {rel}')
         if source.read_text(encoding='utf-8') != text:
             raise ValueError(f'Quelle während des Exports geändert: {rel}')
+        staged.write_text(re.sub(r"<!--.*?(?:-->|\Z)", "", html, flags=re.S), encoding="utf-8")
         os.replace(staged, dest)
     return dest
