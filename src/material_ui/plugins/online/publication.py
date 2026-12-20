@@ -434,12 +434,15 @@ def artifacts(root, manifest):
             yield item, files
 
 
-def stage_materials(root, target, manifest, apps=None):
+def stage_materials(root, target, manifest, apps=None, *, warnings=None):
     """Paket einmal je Ziel schreiben, für jeden Einsatz dieselben Prüfsummen verwenden."""
     from material_core.publication_assets import public_qmd
 
     root, target = Path(root), Path(target)
+    from .package_links import PackageLinks, destinations
     plan = list(artifacts(root, manifest))
+    paths = destinations(root, plan)
+    warnings = set() if warnings is None else warnings
     if target.exists():
         shutil.rmtree(target)
     (target / "material").mkdir(parents=True)
@@ -454,6 +457,9 @@ def stage_materials(root, target, manifest, apps=None):
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if field == "pdf":
                     pdf_ohne_autor(src, dst)
+                elif field == "url":
+                    html = PackageLinks(artifact, paths, warnings).rewrite(src.read_text(encoding="utf-8"))
+                    dst.write_text(html, encoding="utf-8")
                 elif field == "quelle":
                     dst.write_text(public_qmd(src), encoding="utf-8")
                 else:
@@ -473,6 +479,10 @@ def stage_materials(root, target, manifest, apps=None):
             item["sha256"] = next(checksums[k] for k in ("pdf", "url") if k in checksums)
             if item.get("url"):
                 item["hashes"] = checksums
+                item["artifacts"] = [
+                    {"role": a.kind, "path": a.target.as_posix(), "sha256": checksums[a.kind]}
+                    for a in files if a.kind != "viewer"
+                ]
     # Lernapps: eigenständige HTML-Dateien, eine Kopie je benutzter App im Klassenordner (apps/<datei>).
     for name, src in sorted((apps or {}).items()):
         dst = target / "apps" / name

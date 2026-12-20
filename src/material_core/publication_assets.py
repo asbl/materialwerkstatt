@@ -137,6 +137,22 @@ def external_resource(html):
     return scanner.finding
 
 
+class PublicationError(ValueError):
+    def __init__(self, category, message):
+        super().__init__(message)
+        self.category = category
+
+
+def checked_html(html, rel):
+    html = re.sub(r"<!--.*?(?:-->|\Z)", "", html, flags=re.S)
+    finding = external_resource(html)
+    if finding:
+        if finding.startswith("aktiv "):
+            raise PublicationError("active", f"HTML-Fassung enthält aktive Inhalte ({finding[6:]}): {rel}")
+        raise PublicationError("external", f"HTML-Fassung lädt externe Inhalte nach ({finding}): {rel}")
+    return html
+
+
 def public_html(root, source):
     """Öffentliche HTML-Lesefassung unter build/neutral/<pfad>.html rendern.
 
@@ -151,7 +167,7 @@ def public_html(root, source):
     rel = source.relative_to(root)
     text = source.read_text(encoding='utf-8')
     service = BuildService(root, subprocess.run)
-    inputs = resolve_pandoc(root, source, service.render_text(source, text))
+    inputs = resolve_pandoc(root, source, service.render_text(source, text), public=True)
     if inputs is None:
         raise ValueError(f'Keine HTML-Fassung möglich (Format nicht unterstützt): {rel}')
     inputs.html = dict(inputs.html or {})  # None → {} : render_html ruft options.get auf
@@ -160,21 +176,38 @@ def public_html(root, source):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staged = Path(tmp) / dest.name
-        result = render_html(inputs, source, staged, dest, None, service.run_process,
-                             service.render_environment(text), 300)
-        if result.returncode or not staged.is_file() or not staged.stat().st_size:
-            raise ValueError(f'HTML-Fassung fehlgeschlagen: {rel}\n{(result.stdout or "")[-2000:]}')
-        html = staged.read_text(encoding="utf-8")
-        finding = external_resource(html)
-        if finding:
-            if finding.startswith('aktiv '):
-                raise ValueError(f'HTML-Fassung enthält aktive Inhalte ({finding[6:]}): {rel}')
-            raise ValueError(f'HTML-Fassung lädt externe Inhalte nach ({finding}): {rel}')
+        # Vor dem Einbetten prüfen, solange die ursprünglichen URLs noch sichtbar sind.
+        for embed in (False, True):
+            result = render_html(inputs, source, staged, dest, None, service.run_process,
+                                 service.render_environment(text), 300, embed=embed)
+            if result.returncode or not staged.is_file() or not staged.stat().st_size:
+                raise ValueError(f'HTML-Fassung fehlgeschlagen: {rel}\n{(result.stdout or "")[-2000:]}')
+            html = checked_html(staged.read_text(encoding="utf-8"), rel)
         if source.read_text(encoding='utf-8') != text:
             raise ValueError(f'Quelle während des Exports geändert: {rel}')
-        staged.write_text(re.sub(r"<!--.*?(?:-->|\Z)", "", html, flags=re.S), encoding="utf-8")
+        staged.write_text(html, encoding="utf-8")
         os.replace(staged, dest)
     return dest
+
+
+_PRIVATE_MARKER = re.compile(r"(?:\.|:::\s*|class=[\"'])(?:notes|private|speaker-notes)\b")
+
+
+def has_private_blocks(text):
+    return bool(_PRIVATE_MARKER.search(text))
+
+
+def public_body(body):
+    """Erhalte unverändertes Markdown ohne private Blöcke, sonst denselben Filter wie im HTML anwenden."""
+    if not has_private_blocks(body):
+        return body
+    result = subprocess.run(
+        [os.environ.get("PANDOC", "pandoc"), "-f", "markdown+tex_math_single_backslash",
+         "-t", "markdown", "--wrap=none", "--lua-filter", str(Path(__file__).with_name("public_content.lua"))],
+        input=body, text=True, capture_output=True, timeout=60, check=False)
+    if result.returncode or has_private_blocks(result.stdout):
+        raise ValueError("Private Blöcke konnten nicht sicher entfernt werden.")
+    return result.stdout
 
 
 def public_qmd(source: Path) -> str:
@@ -188,11 +221,13 @@ def public_qmd(source: Path) -> str:
         metadata = yaml.safe_load(parts.header) or {}
         public = {key: metadata[key] for key in ("title", "subtitle", "lang", "lizenz")
                   if isinstance(metadata.get(key), str)}
-        text = parts.body
+        text = public_body(parts.body)
         if public:
             text = "---\n" + yaml.safe_dump(public, allow_unicode=True) + "---\n" + text
     elif text.lstrip("\ufeff").startswith("---"):
         raise ValueError(f"Unvollständiger QMD-Kopf: {source.name}")
+    else:
+        text = public_body(text)
     return re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
 
 
@@ -201,7 +236,7 @@ def publication_signature(builds, source: Path) -> str:
     text = source.read_text(encoding="utf-8")
     digest = hashlib.sha256(builds.render_signature(source, text).encode())
     digest.update(text.encode())
-    for name in ("publication_assets.py", "folien_html.py", "html_raw_typst.lua"):
+    for name in ("publication_assets.py", "folien_html.py", "html_raw_typst.lua", "public_content.lua"):
         path = Path(__file__).with_name(name)
         if path.is_file():
             digest.update(path.read_bytes())
