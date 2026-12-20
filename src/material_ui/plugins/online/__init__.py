@@ -65,22 +65,23 @@ class PublicationPlan:
     candidates: list
     manifest: dict
     bis: dict
-    pending: dict[Path, str]
+    pending: dict[Path, dict[str, str]]
     apps: dict[str, Path]
 
     def revision(self, root):
         from material_ui.plugins.online.publication import file_hash
 
         source = {key: value for key, value in self.manifest.items() if key != "generated"}
-        material = [item for day in source["stunden"] for item in day["material"]]
-        # Build-Quellpfade (vor stage_materials): PDFs wie bisher, dazu HTML und Quelle der
-        # URL-basierten Materialien. Ohne URL-Materialien bleibt der Hash identisch zum Alt-Stand.
-        pdfs = {item["pdf"] for item in material if item.get("pdf")}
-        source["pdfs"] = {name: file_hash(root / name) for name in pdfs}
-        for feld, schluessel in (("url", "urls"), ("quelle", "quellen")):
-            namen = {item[feld] for item in material if item.get(feld)}
-            if namen:
-                source[schluessel] = {name: file_hash(root / name) for name in namen}
+        from material_ui.plugins.online.publication import artifacts
+
+        source["pdfs"] = {}
+        for _, files in artifacts(root, self.manifest):
+            for artifact in files:
+                group = "pdfs" if artifact.kind == "pdf" else "artifacts"
+                key = artifact.source.relative_to(root).as_posix() if group == "pdfs" else str(artifact.target)
+                hashes = source.setdefault(group, {})
+                if key not in hashes:
+                    hashes[key] = file_hash(artifact.source)
         source["apps"] = {name: file_hash(path) for name, path in self.apps.items()}
         return hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
 
@@ -92,6 +93,10 @@ def _source_record(target):
 def register(ctx) -> None:
     from flask import Blueprint, request
 
+    try:
+        from material_core.folien_html import folien_html
+    except ImportError:  # QMD-Paketbau ohne den später gestapelten Folien-Writer
+        folien_html = None
     from material_core.lernstand import pdf_path
     from material_core.folien_html import folien_html
     from material_core.publication_assets import public_html
@@ -113,6 +118,16 @@ def register(ctx) -> None:
 
     def _pdf_rel(path):
         return pdf_path(path, root).relative_to(root).as_posix()
+
+    def _output(path, kind, metadata):
+        if kind != "excalideck":
+            return (Path("build") / kind / path.relative_to(root).with_suffix(".html")).as_posix()
+        if metadata.get("deck"):
+            deck = service.documents.deck_link(path, path.read_text(encoding="utf-8"))
+            if not deck:
+                raise InvalidInput(f"Verknüpftes Deck fehlt: {path.name}")
+            return deck
+        return ctx.runtime.services.slides.deck_path(path).relative_to(root).as_posix()
 
     def _online_datei(metadata):
         value = metadata.get("online_datei")
@@ -235,7 +250,7 @@ def register(ctx) -> None:
                     "titel": titel,
                     "online": online,
                     # Auszuliefernde Datei: bei nicht freier Lizenz nur die bereinigte online_datei.
-                    # Kind qmd ist immer URL-basiert (html + quelle), nie PDF.
+                    # Kind qmd ist immer URL-basiert (HTML, Quelle optional), nie PDF.
                     "pdf": None if kind == "qmd" else publication.ausliefer_pdf(lizenz_meta),
                     "lizenz": str(lizenz or ""),
                     "lizenz_gesperrt": (bool(online and not publication.lizenz_frei(lizenz))
@@ -271,11 +286,11 @@ def register(ctx) -> None:
             events = []
         return publication.lesson_ends(events)
 
-    def _check_pdfs(candidates, bis):
+    def _check_outputs(candidates, bis):
         pending = {}
 
-        def pend(source, reason):
-            pending[source] = f"{pending[source]}; {reason}" if source in pending else reason
+        def pend(source, reason, kind="pdf"):
+            pending.setdefault(source, {})[kind] = reason
 
         @cache
         def current(source, pdf):
@@ -335,7 +350,7 @@ def register(ctx) -> None:
                     angebot["pdf"] = _pdf_rel(source)
         generated = datetime.now(timezone.utc).isoformat(timespec="seconds")
         bis = _loesungen_bis()
-        pending = _check_pdfs(candidates, bis)
+        pending = _check_outputs(candidates, bis)
         manifest = publication.build_manifest(klasse or "alle", candidates, ends, sets, angebote, generated, url_for,
                                               loesungen_bis=bis)
         for stunde, c in zip(manifest["stunden"], candidates):
@@ -365,7 +380,7 @@ def register(ctx) -> None:
         stunden = []
         for stunde, c in zip(manifest["stunden"], candidates):
             # Lösungen je Stunde: online bzw. noch privat (für die Markierung „Lösungen bis hier“).
-            loesungen = [m["loesung"] for m in c["materials"] if m["online"] and m["pdf"] and m.get("loesung")]
+            loesungen = [m["loesung"] for m in c["materials"] if m["online"] and (m["pdf"] or m.get("html")) and m.get("loesung")]
             frei = [l for l in loesungen if publication.loesung_frei(l, c["datum"], bis.get(c.get("klasse")))]
             stunden.append(dict(stunde, loesungen_online=len(frei),
                                 loesungen_privat=sum(1 for l in loesungen if l.get("pdf") and l not in frei),
@@ -375,8 +390,8 @@ def register(ctx) -> None:
             "count": len(candidates), "stunden": stunden,
             "loesungen_bis": bis.get(klasse) if klasse else None,
             "not_online": sorted({m["name"] for c in candidates for m in c["materials"] if not m["online"]}),
-            "missing_pdf": sorted({path.name for path in data.pending}),
-            "pdf_probleme": [{"quelle": path.relative_to(root).as_posix(), "grund": reason}
+            "missing_pdf": sorted({path.name for path, jobs in data.pending.items() if "pdf" in jobs}),
+            "pdf_probleme": [{"quelle": path.relative_to(root).as_posix(), "grund": "; ".join(reason.values())}
                              for path, reason in data.pending.items()],
             "lizenz_gesperrt": _lizenz_gesperrt(candidates),
             "klausur_gesperrt": sorted({m["name"] for c in candidates for m in c["materials"] if m.get("klausur")}),
@@ -435,7 +450,7 @@ def register(ctx) -> None:
         _require_licenses(data)
         if not data.pending:
             return data
-        for source, reason in data.pending.items():
+        for source, jobs in data.pending.items():
             try:
                 if "PDF" in reason or "Render" in reason:
                     ctx.builds.build_document(source)
@@ -457,7 +472,10 @@ def register(ctx) -> None:
         manifest = deepcopy(data.manifest)
         with TemporaryDirectory(dir=target.parent) as folder:
             stage = Path(folder) / target.name
-            copied = publication.stage_materials(root, stage, manifest, data.apps)
+            try:
+                copied = publication.stage_materials(root, stage, manifest, data.apps)
+            except ValueError as error:
+                raise InvalidInput(str(error)) from error
             if source_revision != data.revision(root):
                 raise Conflict("Dateien wurden während des Paketbaus geändert. Veröffentlichung erneut prüfen.")
             previous = Path(folder) / "previous"

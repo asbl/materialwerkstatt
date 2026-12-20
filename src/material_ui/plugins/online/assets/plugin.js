@@ -24,8 +24,8 @@ export function register(ctx) {
           <summary>Was die Wörter bedeuten</summary>
           <p><strong>Abgehakt:</strong> Nur abgehakte Einsätze gehen online, nach ihrem Datum oder
             mit ausdrücklicher Vorabfreigabe. Ein Arbeitsblatt mit eigenem Termin erscheint nur dort.</p>
-          <p><strong>PDFs:</strong> „Stunden anzeigen“ prüft nur. „Veröffentlichung prüfen“ baut fehlende
-            oder veraltete PDFs der freigegebenen Quellen neu. Bereinigte Fremdmaterialien bleiben unverändert.</p>
+          <p><strong>Material:</strong> „Stunden anzeigen“ prüft nur. „Veröffentlichung prüfen“ baut fehlende
+            oder veraltete Dateien der freigegebenen Quellen neu. Bereinigte Fremdmaterialien bleiben unverändert.</p>
           <p><strong>Bereinigt:</strong> Material mit fremden Rechten wird nur in der freigegebenen
             Fassung hochgeladen (online_datei im QMD), sonst gar nicht.</p>
           <p><strong>Veröffentlichung:</strong> „Veröffentlichung prüfen“ bereitet die Dateien vor und
@@ -105,7 +105,11 @@ export function register(ctx) {
 
       function stunde(stunde, bis, editable) {
         const material = (stunde.material || [])
-          .map(m => `${esc(m.titel)} ${m.pdf ? '<span class="om-flag">PDF</span>' : '<span class="om-flag om-missing">PDF fehlt</span>'}`)
+          .map(m => {
+            const formats = [m.pdf && 'PDF', m.url && ({ folien: 'Folien', excalideck: 'Excalideck' }[m.html_art] || 'HTML'),
+              m.quelle && 'QMD-Download'].filter(Boolean);
+            return esc(m.titel) + ' ' + formats.map(f => `<span class="om-flag">${f}</span>`).join(' ');
+          })
           .join(' · ') || '<span class="om-missing">kein bereinigtes Material</span>';
         // Übungen nur eingeklappt und je Arbeitsblatt in einer Zeile: pro Blatt oft Dutzende Titel,
         // die sonst das Material verdrängen. Die Gruppierung kommt vom Manifest (`gruppe`).
@@ -184,7 +188,7 @@ export function register(ctx) {
         const warn = [];
         if (data.not_online.length) warn.push('Nicht zum Online-Stellen freigegeben (online: true fehlt im QMD): ' + data.not_online.join(', '));
         if (data.pdf_probleme?.length) {
-          warn.push('„Veröffentlichung prüfen“ baut diese PDFs neu:');
+          warn.push('„Veröffentlichung prüfen“ baut diese Dateien neu:');
           for (const item of data.pdf_probleme) warn.push(`${item.quelle}: ${item.grund}`);
         } else if (data.missing_pdf.length) warn.push('Freigegeben, aber PDF fehlt oder ist veraltet: ' + data.missing_pdf.join(', '));
         if (data.lizenz_gesperrt.length) warn.push('Lizenz nicht frei und keine bereinigte Datei — Veröffentlichen gesperrt: ' + data.lizenz_gesperrt.join(', '));
@@ -273,7 +277,7 @@ export function register(ctx) {
       });
       prepareButton.onclick = () => run(async () => {
         review.replaceChildren();
-        status.textContent = 'Prüfe Veröffentlichung und aktualisiere bei Bedarf die PDFs …';
+        status.textContent = 'Prüfe Veröffentlichung und aktualisiere bei Bedarf die Dateien …';
         const data = await call('prepare', { klasse: klasse() });
         renderPreview(data.vorschau);
         renderReview(data);

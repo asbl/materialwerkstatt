@@ -1089,6 +1089,10 @@ def test_build_manifest_qmd_url_basiert_mit_html_und_quelle():
     manifest2 = publication.build_manifest("klasse-05", _qmd_eintrag(u, html=None), {}, {}, {},
                                            "2026-12-04T10:00:00+00:00")
     assert [m["name"] for m in manifest2["stunden"][0]["material"]] == ["ab_alt.qmd"]
+    ohne_quelle = publication.build_manifest("klasse-05", _qmd_eintrag(u, quelle=None), {}, {}, {},
+                                             "2026-12-04T10:00:00+00:00")
+    dokument = next(m for m in ohne_quelle["stunden"][0]["material"] if m["name"] == "dokument.qmd")
+    assert dokument["url"] and "quelle" not in dokument
 
 
 def test_stage_materials_qmd_html_und_quelle_ins_paket(tmp_path):
@@ -1125,6 +1129,37 @@ def test_stage_materials_qmd_html_und_quelle_ins_paket(tmp_path):
     assert eintrag["url"] == m["url"] and eintrag["quelle"] == m["quelle"]
 
 
+def test_stage_materials_qmd_erhaelt_verzeichnisse_und_prueft_kollisionen(tmp_path):
+    from copy import deepcopy
+
+    items = []
+    for folder in ("a", "b"):
+        html = tmp_path / f"build/neutral/unit/{folder}/deck.html"
+        html.parent.mkdir(parents=True, exist_ok=True)
+        html.write_text(f"<html>{folder}</html>", encoding="utf-8")
+        qmd = tmp_path / f"unit/{folder}/deck.qmd"
+        qmd.parent.mkdir(parents=True, exist_ok=True)
+        qmd.write_text(f"# {folder}", encoding="utf-8")
+        items.append({"name": f"{folder}/deck.qmd", "kind": "qmd", "html_art": "neutral",
+                      "url": html.relative_to(tmp_path).as_posix(),
+                      "quelle": qmd.relative_to(tmp_path).as_posix()})
+    manifest = {"stunden": [{"einheit": "unit", "material": items}]}
+    target = tmp_path / "target"
+    first = deepcopy(manifest)
+    publication.stage_materials(tmp_path, target, first)
+    material = first["stunden"][0]["material"]
+    assert material[0]["url"] == "dokumente/unit/a/deck.html"
+    assert material[1]["url"] == "dokumente/unit/b/deck.html"
+    assert (target / material[0]["url"]).read_text() == "<html>a</html>"
+    assert (target / material[1]["url"]).read_text() == "<html>b</html>"
+
+    collision = deepcopy(manifest)
+    collision["stunden"][0]["material"][1]["name"] = "a/deck.qmd"
+    with pytest.raises(ValueError, match="Doppeltes Ziel"):
+        publication.stage_materials(tmp_path, target, collision)
+    assert (target / material[0]["url"]).is_file()
+
+
 def test_manifest_changes_erfasst_url_basierte_materialien():
     neu = {"stunden": [{"datum": "2026-12-01", "lerngruppe": "", "einheit": "e", "titel": "A", "due": "d",
                         "material": [{"name": "dokument.qmd", "titel": "D", "kind": "qmd",
@@ -1137,6 +1172,23 @@ def test_manifest_changes_erfasst_url_basierte_materialien():
     neu2["stunden"][0]["material"][0]["sha256"] = "y"
     changes2 = publication.manifest_changes(neu, neu2)
     assert [c["titel"] for c in changes2["ersetzt"]] == ["D"]
+
+
+def test_manifest_changes_unbekannte_artefakt_hashes_nicht_als_ersatz_melden():
+    current = {"stunden": [{"datum": "2026-12-01", "lerngruppe": "", "einheit": "e", "titel": "A", "due": "d",
+                        "material": [{"name": "dokument.qmd", "titel": "D", "kind": "qmd",
+                                      "url": "dokumente/e/dokument.html", "quelle": "dokumente/e/dokument.qmd",
+                                      "sha256": "x", "hashes": {"url": "x", "quelle": "q"}}]}]}
+    previous = json.loads(json.dumps(current))
+    del previous["stunden"][0]["material"][0]["hashes"]
+    changes = publication.manifest_changes(previous, current)
+    assert changes["ersetzt"] == []
+    assert [c["titel"] for c in changes["dateistand_unbekannt"]] == ["D"]
+
+    changed = json.loads(json.dumps(current))
+    changed["stunden"][0]["material"][0]["hashes"]["quelle"] = "neu"
+    changes = publication.manifest_changes(current, changed)
+    assert [c["titel"] for c in changes["ersetzt"]] == ["D"]
 
 
 def test_publication_plan_revision_mit_url_materialien(tmp_path):
@@ -1180,8 +1232,9 @@ def test_build_route_publiziert_qmd_als_html_mit_quelle(tmp_path, monkeypatch):
 
     folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
     folder.mkdir(parents=True)
-    (folder / "dokument.qmd").write_text(
-        "---\ntitle: Dokument\nkind: qmd\nonline: true\nlizenz: eigen\n---\n# Inhalt\n", encoding="utf-8")
+    source = folder / "dokument.qmd"
+    source.write_text(
+        "---\ntitle: Dokument\nkind: qmd\nonline: true\nonline_quelle: true\nlizenz: eigen\n---\n# Inhalt\n", encoding="utf-8")
     (folder / "einheit.yaml").write_text(
         "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
         "einsatz:\n  - datum: '2020-01-06'\n    material: dokument.qmd\n    lerngruppe: 5a\n",
@@ -1219,6 +1272,15 @@ def test_build_route_publiziert_qmd_als_html_mit_quelle(tmp_path, monkeypatch):
         assert eintrag["quelle"].startswith("dokumente/") and eintrag["quelle"].endswith("dokument.qmd")
         assert (target / eintrag["url"]).read_text(encoding="utf-8") == "<html>neutral</html>"
         assert (target / eintrag["quelle"]).is_file()
+
+        source.write_text(source.read_text(encoding="utf-8").replace("online_quelle: true\n", ""),
+                          encoding="utf-8")
+        response = client.post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+        eintrag = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "dokument.qmd")
+        assert "quelle" not in eintrag
+        assert not list(target.rglob("*.qmd"))
     finally:
         app.extensions["material_runtime"].close()
 

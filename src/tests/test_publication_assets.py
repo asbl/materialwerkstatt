@@ -161,3 +161,42 @@ def test_public_html_allows_code_samples_and_clickable_links(tmp_path):
                       '```\n<img src="https://example.org/y.png">\n```\n')
     html = assets.public_html(tmp_path, source).read_text()
     assert 'https://example.org/x.png' in html and 'https://example.org/y.png' in html
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_public_html_entfernt_html_kommentare(tmp_path):
+    source = tmp_path / 'blatt.qmd'
+    source.write_text('---\ntitle: T\n---\n\nText\n\n```{=html}\n<!-- geschlossene Notiz -->\n```\n\n'
+                      '```{=html}\n<!-- unclosed Notiz\n```\n', encoding='utf-8')
+    html = assets.public_html(tmp_path, source).read_text(encoding='utf-8')
+    assert 'geschlossene Notiz' not in html
+    assert 'unclosed Notiz' not in html
+    assert 'Text' in html
+
+
+def test_public_qmd_uebernimmt_nur_oeffentliche_kopfangaben(tmp_path):
+    source = tmp_path / 'blatt.qmd'
+    original = ('---\ntitle: Öffentlich\nauthor: Private Person\nonline_quelle: true\n---\n'
+                '<!-- interne Notiz -->\n# Inhalt\n')
+    source.write_text(original, encoding='utf-8')
+    public = assets.public_qmd(source)
+    assert 'title: Öffentlich' in public
+    assert '# Inhalt' in public
+    assert 'Private Person' not in public
+    assert 'online_quelle' not in public
+    assert 'interne Notiz' not in public
+    assert source.read_text(encoding='utf-8') == original
+
+
+def test_publication_signature_erfasst_bildabhaengigkeiten(tmp_path):
+    import subprocess
+    from material_core.builds import BuildService
+
+    source = tmp_path / 'blatt.qmd'
+    bild = tmp_path / 'bild.svg'
+    source.write_text('---\ntitle: T\n---\n\n![Bild](bild.svg)\n', encoding='utf-8')
+    bild.write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>', encoding='utf-8')
+    service = BuildService(tmp_path, subprocess.run)
+    first = assets.publication_signature(service, source)
+    bild.write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>', encoding='utf-8')
+    assert assets.publication_signature(service, source) != first
