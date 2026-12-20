@@ -137,6 +137,22 @@ def external_resource(html):
     return scanner.finding
 
 
+class PublicationError(ValueError):
+    def __init__(self, category, message):
+        super().__init__(message)
+        self.category = category
+
+
+def checked_html(html, rel):
+    html = re.sub(r"<!--.*?(?:-->|\Z)", "", html, flags=re.S)
+    finding = external_resource(html)
+    if finding:
+        if finding.startswith("aktiv "):
+            raise PublicationError("active", f"HTML-Fassung enthält aktive Inhalte ({finding[6:]}): {rel}")
+        raise PublicationError("external", f"HTML-Fassung lädt externe Inhalte nach ({finding}): {rel}")
+    return html
+
+
 def public_html(root, source):
     """Öffentliche HTML-Lesefassung unter build/neutral/<pfad>.html rendern.
 
@@ -151,7 +167,7 @@ def public_html(root, source):
     rel = source.relative_to(root)
     text = source.read_text(encoding='utf-8')
     service = BuildService(root, subprocess.run)
-    inputs = resolve_pandoc(root, source, service.render_text(source, text))
+    inputs = resolve_pandoc(root, source, service.render_text(source, text), public=True)
     if inputs is None:
         raise ValueError(f'Keine HTML-Fassung möglich (Format nicht unterstützt): {rel}')
     inputs.html = dict(inputs.html or {})  # None → {} : render_html ruft options.get auf
@@ -160,19 +176,16 @@ def public_html(root, source):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staged = Path(tmp) / dest.name
-        result = render_html(inputs, source, staged, dest, None, service.run_process,
-                             service.render_environment(text), 300)
-        if result.returncode or not staged.is_file() or not staged.stat().st_size:
-            raise ValueError(f'HTML-Fassung fehlgeschlagen: {rel}\n{(result.stdout or "")[-2000:]}')
-        html = staged.read_text(encoding="utf-8")
-        finding = external_resource(html)
-        if finding:
-            if finding.startswith('aktiv '):
-                raise ValueError(f'HTML-Fassung enthält aktive Inhalte ({finding[6:]}): {rel}')
-            raise ValueError(f'HTML-Fassung lädt externe Inhalte nach ({finding}): {rel}')
+        # Vor dem Einbetten prüfen, solange die ursprünglichen URLs noch sichtbar sind.
+        for embed in (False, True):
+            result = render_html(inputs, source, staged, dest, None, service.run_process,
+                                 service.render_environment(text), 300, embed=embed)
+            if result.returncode or not staged.is_file() or not staged.stat().st_size:
+                raise ValueError(f'HTML-Fassung fehlgeschlagen: {rel}\n{(result.stdout or "")[-2000:]}')
+            html = checked_html(staged.read_text(encoding="utf-8"), rel)
         if source.read_text(encoding='utf-8') != text:
             raise ValueError(f'Quelle während des Exports geändert: {rel}')
-        staged.write_text(re.sub(r"<!--.*?(?:-->|\Z)", "", html, flags=re.S), encoding="utf-8")
+        staged.write_text(html, encoding="utf-8")
         os.replace(staged, dest)
     return dest
 
