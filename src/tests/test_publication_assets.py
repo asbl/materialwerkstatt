@@ -80,8 +80,9 @@ def test_public_html_rejects_external_resources_and_keeps_previous_version(tmp_p
     dest = assets.public_html(tmp_path, source)
     before = dest.read_text()
     source.write_text('---\ntitle: Neu\n---\n\n<img src="https://example.org/x.png">\n')
-    with pytest.raises(ValueError, match='externe Inhalte'):
+    with pytest.raises(assets.PublicationError) as error:
         assets.public_html(tmp_path, source)
+    assert error.value.category == "external"
     assert dest.read_text() == before
 
 
@@ -138,8 +139,9 @@ def test_public_html_rejects_external_stylesheet_and_keeps_previous_version(tmp_
     dest = assets.public_html(tmp_path, source)
     before = dest.read_text()
     source.write_text('---\ntitle: Neu\ncss: https://example.org/evil.css\n---\n\nText\n')
-    with pytest.raises(ValueError, match='externe Inhalte'):
+    with pytest.raises(assets.PublicationError) as error:
         assets.public_html(tmp_path, source)
+    assert error.value.category == "external"
     assert dest.read_text() == before
 
 
@@ -149,8 +151,9 @@ def test_public_html_rejects_raw_html_loading_and_redirect(tmp_path):
                       ('refresh', '<meta http-equiv="refresh" content="0; url=https://example.org/evil">')]:
         source = tmp_path / f'{name}.qmd'
         source.write_text(f'---\ntitle: T\n---\n\n```{{=html}}\n{raw}\n```\n')
-        with pytest.raises(ValueError, match='externe Inhalte'):
+        with pytest.raises(assets.PublicationError) as error:
             assets.public_html(tmp_path, source)
+        assert error.value.category == "external"
 
 
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
@@ -172,3 +175,17 @@ def test_public_html_entfernt_html_kommentare(tmp_path):
     assert 'geschlossene Notiz' not in html
     assert 'unclosed Notiz' not in html
     assert 'Text' in html
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+@pytest.mark.parametrize("fmt", ["html", "\n  html:\n    toc: true", "pdf"])
+def test_public_html_ohne_notizen(tmp_path, fmt):
+    from material_core.pandoc_latex import resolve_pandoc
+    source = tmp_path / "folie.qmd"
+    source.write_text(f"---\ntitle: Titel\nformat: {fmt}\n---\n\n## Sichtbar\n\n"
+                      ":::: {.notes}\n::: {.box}\nIntern\n:::\n::::\n\n"
+                      "::: private\nIntern\n:::\n\n[Intern]{.speaker-notes}\n\nEnde\n")
+    html = assets.public_html(tmp_path, source).read_text()
+    assert "Intern" not in html and "Sichtbar" in html and "Ende" in html
+    if "html" in fmt:
+        assert resolve_pandoc(tmp_path, source, source.read_text()) is None
