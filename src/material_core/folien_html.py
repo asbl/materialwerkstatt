@@ -9,14 +9,12 @@ mit einem schlanken Viewer versehen: Tastaturnavigation, Folienzaehler,
 Deep-Link ueber #folie-N, Druckansicht zeigt alle Folien. Keine externen
 Ressourcen, keine Abhaengigkeiten.
 
-Der Viewer bringt genau ein Inline-Script mit (Navigation) — bewusst: Die
-Inhalts-Lesefassung bleibt scriptfrei geprueft, erst der Viewer ergaenzt die
-Bedienung. Die Auslieferungs-CSP fuer den folien/-Pfad muss Inline-Scripts
-erlauben (wie bei apps/; Ops-Hinweis in docs/folien-und-qmd-online-plan.md).
+Die Navigation wird als separate lokale JavaScript-Datei ausgeliefert.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 from html.parser import HTMLParser
@@ -27,19 +25,20 @@ from material_core.publication_assets import public_html
 VIEWER_CSS = """
 html, body { margin: 0; padding: 0; max-width: none; }
 body { background: #1d1d1d; color: #f5f5f5; font-family: "Noto Sans", sans-serif; }
-section.folie { display: none; box-sizing: border-box; min-height: 100vh; padding: 5vmin 6vmin 14vmin; }
-section.folie.aktiv { display: block; }
+body.bereit section.folie { display: none; }
+section.folie { box-sizing: border-box; min-height: 100vh; padding: 5vmin 6vmin 14vmin; }
+body.bereit section.folie.aktiv { display: block; }
 section.folie h1, section.folie h2 { color: #ffd75e; line-height: 1.2; }
 section.folie img { max-width: 100%; max-height: 70vh; }
 section.folie table { border-collapse: collapse; }
 section.folie th, section.folie td { border: 1px solid #666; padding: 0.3em 0.6em; }
-nav.folien-navigation { position: fixed; bottom: 0; left: 0; right: 0; display: flex; gap: 1em;
+nav.folien-navigation { position: fixed; bottom: 0; left: 0; right: 0; display: flex; gap: .4em; flex-wrap: wrap;
   align-items: center; justify-content: center; padding: 0.5em; background: rgba(0, 0, 0, 0.8); }
 nav.folien-navigation button { font-size: 1.1em; padding: 0.25em 1.2em; cursor: pointer; }
 nav.folien-navigation span { min-width: 5em; text-align: center; }
 @media print {
   body { background: white; color: black; }
-  section.folie, section.folie.aktiv { display: block; min-height: auto; page-break-after: always; }
+  body.bereit section.folie, body.bereit section.folie.aktiv { display: block; min-height: auto; page-break-after: always; }
   nav.folien-navigation { display: none; }
 }
 """
@@ -49,14 +48,41 @@ VIEWER_JS = """
   var folien = Array.prototype.slice.call(document.querySelectorAll('section.folie'));
   if (!folien.length) { return; }
   var zaehler = document.getElementById('folien-zaehler');
+  document.body.classList.add('bereit');
   var index = 0;
+  var touch;
+  document.addEventListener('touchstart', function(e) {
+    touch = e.touches.length === 1 ? e.touches[0] : null;
+  }, {passive: true});
+  document.addEventListener('touchend', function(e) {
+    if (!touch || (window.visualViewport && visualViewport.scale > 1)) return;
+    var dx = e.changedTouches[0].clientX - touch.clientX;
+    var dy = e.changedTouches[0].clientY - touch.clientY;
+    if (Math.abs(dx) > Math.max(60, Math.abs(dy) * 2)) zeige(index + (dx < 0 ? 1 : -1));
+    touch = null;
+  });
+  var full = document.getElementById('folie-vollbild');
+  full.hidden = !document.fullscreenEnabled;
+  full.onclick = function() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  };
+  var zoom = 100;
+  function scale(delta) {
+    zoom = Math.min(200, Math.max(60, zoom + delta));
+    document.body.style.fontSize = zoom + '%';
+  }
+  document.getElementById('folie-plus').onclick = function() { scale(10); };
+  document.getElementById('folie-minus').onclick = function() { scale(-10); };
   function zeige(i) {
+    window.scrollTo(0, 0);
     index = Math.max(0, Math.min(folien.length - 1, i));
     folien.forEach(function (f, j) { f.classList.toggle('aktiv', j === index); });
     if (zaehler) { zaehler.textContent = (index + 1) + ' / ' + folien.length; }
     if (window.history && history.replaceState) { history.replaceState(null, '', '#folie-' + (index + 1)); }
   }
   document.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || (e.target.tagName === 'BUTTON' && e.key === ' ')) return;
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); zeige(index + 1); }
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); zeige(index - 1); }
     else if (e.key === 'Home') { e.preventDefault(); zeige(0); }
@@ -69,11 +95,16 @@ VIEWER_JS = """
 })();
 """
 
+VIEWER_FILE = "folien-" + hashlib.sha256(VIEWER_JS.encode()).hexdigest()[:16] + ".js"
+VOID = set("area base br col embed hr img input link meta param source track wbr".split())
+
 NAV_HTML = ('<nav class="folien-navigation">'
             '<button id="folie-zurueck" type="button">&#9664;</button>'
             '<span id="folien-zaehler"></span>'
             '<button id="folie-weiter" type="button">&#9654;</button>'
-            '</nav>')
+            '<button id="folie-minus" aria-label="Verkleinern">−</button>'
+            '<button id="folie-plus" aria-label="Vergrößern">+</button>'
+            '<button id="folie-vollbild">Vollbild</button></nav>')
 
 
 class _FolienSplit(HTMLParser):
@@ -127,6 +158,9 @@ class _FolienSplit(HTMLParser):
             self.im_body = True
             self.ausgabe.append(self.get_starttag_text())
             return
+        if tag in VOID:
+            self.handle_startendtag(tag, attrs)
+            return
         if self.im_body and self.tiefe == 0 and tag in ("h1", "h2"):
             if not self.folie_offen:
                 if self.hat_inhalt:
@@ -157,7 +191,7 @@ class _FolienSplit(HTMLParser):
             elif self.hat_inhalt:
                 self._cover_abschliessen()
             self.ausgabe.append(NAV_HTML)
-            self.ausgabe.append(f"<script>{VIEWER_JS}</script>")
+            self.ausgabe.append(f'<script src="{VIEWER_FILE}"></script>')
             self.ausgabe.append("</body>")
             self.im_body = False
             return
@@ -173,8 +207,7 @@ class _FolienSplit(HTMLParser):
         self._emit(data)
 
     def handle_comment(self, data):
-        # Sprechernotizen bleiben als Kommentare erhalten (im Browser unsichtbar).
-        self._emit(f"<!--{data}-->")
+        pass  # Keine internen Kommentare veröffentlichen.
 
     def handle_entityref(self, name):
         self._emit(f"&{name};")
@@ -210,5 +243,8 @@ def folien_html(root, source) -> Path:
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staged = Path(tmp) / dest.name
         staged.write_text(folien, encoding="utf-8")
+        script = staged.with_name(VIEWER_FILE)
+        script.write_text(VIEWER_JS, encoding="utf-8")
+        os.replace(script, dest.with_name(VIEWER_FILE))
         os.replace(staged, dest)
     return dest

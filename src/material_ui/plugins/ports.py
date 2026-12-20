@@ -36,6 +36,7 @@ class PluginBuilds:
     def __init__(self, builds):
         self.build_document = getattr(builds, "build_document", None)
         self.pdf_is_current = getattr(builds, "pdf_is_current", None)
+        self.render_signature = getattr(builds, "render_signature", None)
 
 
 class PluginRender:

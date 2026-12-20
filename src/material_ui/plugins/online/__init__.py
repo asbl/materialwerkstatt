@@ -65,7 +65,7 @@ class PublicationPlan:
     candidates: list
     manifest: dict
     bis: dict
-    pending: dict[Path, str]
+    pending: dict[Path, dict[str, str]]
     apps: dict[str, Path]
 
     def revision(self, root):
@@ -270,7 +270,7 @@ def register(ctx) -> None:
                     "titel": titel,
                     "online": online,
                     # Auszuliefernde Datei: bei nicht freier Lizenz nur die bereinigte online_datei.
-                    # Kind qmd ist immer URL-basiert (html + quelle), nie PDF.
+                    # Kind qmd ist immer URL-basiert (HTML, Quelle optional), nie PDF.
                     "pdf": None if kind == "qmd" else publication.ausliefer_pdf(lizenz_meta),
                     "lizenz": str(lizenz or ""),
                     "lizenz_gesperrt": (bool(online and not publication.lizenz_frei(lizenz))
@@ -306,11 +306,11 @@ def register(ctx) -> None:
             events = []
         return publication.lesson_ends(events)
 
-    def _check_pdfs(candidates, bis):
+    def _check_outputs(candidates, bis):
         pending = {}
 
-        def pend(source, reason):
-            pending[source] = f"{pending[source]}; {reason}" if source in pending else reason
+        def pend(source, reason, kind="pdf"):
+            pending.setdefault(source, {})[kind] = reason
 
         @cache
         def current(source, pdf):
@@ -347,8 +347,8 @@ def register(ctx) -> None:
                     elif not html.is_file() or html.stat().st_mtime < source.stat().st_mtime:
                         # Gerendertes HTML (public_html bzw. folien_html) fehlt oder ist älter als die Quelle.
                         item["html"] = None
-                        art = "Folien" if item.get("html_art") == "folien" else "HTML"
-                        pend(source, f"{art} fehlt" if not html.is_file() else f"{art} veraltet")
+                        label = "Folien" if kind == "folien" else "HTML"
+                        pend(source, label + (" veraltet" if html.is_file() else " fehlt"), kind)
                 if (item["pdf"] and publication.lizenz_frei(item["lizenz"])
                         and not current(source, item["pdf"])):
                     item["pdf"] = None
@@ -383,7 +383,7 @@ def register(ctx) -> None:
                     angebot["pdf"] = _pdf_rel(source)
         generated = datetime.now(timezone.utc).isoformat(timespec="seconds")
         bis = _loesungen_bis()
-        pending = _check_pdfs(candidates, bis)
+        pending = _check_outputs(candidates, bis)
         manifest = publication.build_manifest(klasse or "alle", candidates, ends, sets, angebote, generated, url_for,
                                               loesungen_bis=bis)
         for stunde, c in zip(manifest["stunden"], candidates):
@@ -413,7 +413,7 @@ def register(ctx) -> None:
         stunden = []
         for stunde, c in zip(manifest["stunden"], candidates):
             # Lösungen je Stunde: online bzw. noch privat (für die Markierung „Lösungen bis hier“).
-            loesungen = [m["loesung"] for m in c["materials"] if m["online"] and m["pdf"] and m.get("loesung")]
+            loesungen = [m["loesung"] for m in c["materials"] if m["online"] and (m["pdf"] or m.get("html")) and m.get("loesung")]
             frei = [l for l in loesungen if publication.loesung_frei(l, c["datum"], bis.get(c.get("klasse")))]
             stunden.append(dict(stunde, loesungen_online=len(frei),
                                 loesungen_privat=sum(1 for l in loesungen if l.get("pdf") and l not in frei),
@@ -423,8 +423,8 @@ def register(ctx) -> None:
             "count": len(candidates), "stunden": stunden,
             "loesungen_bis": bis.get(klasse) if klasse else None,
             "not_online": sorted({m["name"] for c in candidates for m in c["materials"] if not m["online"]}),
-            "missing_pdf": sorted({path.name for path in data.pending}),
-            "pdf_probleme": [{"quelle": path.relative_to(root).as_posix(), "grund": reason}
+            "missing_pdf": sorted({path.name for path, jobs in data.pending.items() if "pdf" in jobs}),
+            "pdf_probleme": [{"quelle": path.relative_to(root).as_posix(), "grund": "; ".join(reason.values())}
                              for path, reason in data.pending.items()],
             "lizenz_gesperrt": _lizenz_gesperrt(candidates),
             "klausur_gesperrt": sorted({m["name"] for c in candidates for m in c["materials"] if m.get("klausur")}),
@@ -483,7 +483,7 @@ def register(ctx) -> None:
         _require_licenses(data)
         if not data.pending:
             return data
-        for source, reason in data.pending.items():
+        for source, jobs in data.pending.items():
             try:
                 if "PDF" in reason or "Render" in reason:
                     ctx.builds.build_document(source)
@@ -510,7 +510,10 @@ def register(ctx) -> None:
         manifest = deepcopy(data.manifest)
         with TemporaryDirectory(dir=target.parent) as folder:
             stage = Path(folder) / target.name
-            copied = publication.stage_materials(root, stage, manifest, data.apps)
+            try:
+                copied = publication.stage_materials(root, stage, manifest, data.apps)
+            except ValueError as error:
+                raise InvalidInput(str(error)) from error
             if source_revision != data.revision(root):
                 raise Conflict("Dateien wurden während des Paketbaus geändert. Veröffentlichung erneut prüfen.")
             previous = Path(folder) / "previous"
