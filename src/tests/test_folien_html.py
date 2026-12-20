@@ -146,3 +146,22 @@ def test_folien_html_echter_render_mit_pandoc(tmp_path):
 def test_void_elemente_erhalten_foliengrenzen(tag):
     out = fh.splitte_folien(f"<body><h1>A</h1><p>x{tag}y</p><h2>B</h2></body>")
     assert "<h2>B</h2>" in _folie(out, 2)
+
+
+def test_private_notizen_im_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    src = tmp_path / "slide.qmd"
+    src.write_text("---\ntitle: Titel\nformat: html\n---\n\n## A\n\nText<br>Weiter\n\n"
+                   "::: {.notes}\nTestnotiz\n:::\n\n## B\n\nEnde\n")
+    dest = fh.folien_html(tmp_path, src)
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.goto(dest.as_uri() + "#folie-2")
+        assert "Weiter" in page.locator("section.aktiv").inner_text()
+        assert "Testnotiz" not in page.content()
+        page.keyboard.press("ArrowRight")
+        assert "Ende" in page.locator("section.aktiv").inner_text()
+        page.emulate_media(media="print")
+        assert page.locator("section.folie:visible").count() == 3
+        browser.close()
