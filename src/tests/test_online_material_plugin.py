@@ -1371,3 +1371,29 @@ def test_paketlinks_folgen_ausgelieferten_dateien(tmp_path):
     assert "privat.qmd" not in html and len(warnings) == 1
     assert 'href="#intern"' in html and 'href="https://example.org"' in html
     assert item["artifacts"][0]["sha256"] == publication.file_hash(target / item["url"])
+
+
+@pytest.mark.parametrize("fmt,body", [("html", "Text"), ("pdf", "::: {.notes}\nVertraulich\n:::\n")])
+def test_folien_ohne_druckfassung(tmp_path, fmt, body):
+    from material_ui.app import create_app
+    folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    folder.mkdir(parents=True)
+    (folder / "slide.qmd").write_text(
+        f"---\ntitle: Titel\nformat: {fmt}\nonline: true\nlizenz: eigen\nonline_folien: html\n"
+        f"online_quelle: true\n---\n\n## Start\n\n{body}\n\nEnde\n")
+    (folder / "einheit.yaml").write_text(
+        "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
+        "einsatz:\n  - datum: '2020-01-06'\n    material: slide.qmd\n    lerngruppe: 5a\n")
+    app = create_app(config=AppConfig(tmp_path))
+    try:
+        response = app.test_client().post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        target = tmp_path / "build/online/klasse-05"
+        item = response.json["manifest"]["stunden"][0]["material"][0]
+        assert not item.get("pdf") and not list(target.rglob("*.pdf"))
+        assert {a["role"] for a in item["artifacts"]} == {"url", "quelle", "script"}
+        for field in ("url", "quelle"):
+            text = (target / item[field]).read_text()
+            assert "Ende" in text and "Vertraulich" not in text
+    finally:
+        app.extensions["material_runtime"].close()

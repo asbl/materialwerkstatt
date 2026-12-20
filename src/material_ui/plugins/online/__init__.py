@@ -234,7 +234,10 @@ def register(ctx) -> None:
                     elif kind == "presentation" and mode:
                         html_art = "folien"
                 # Der normale Druck-Build enthält ggf. Lehrkraftnotizen und ist dann nicht freigegeben.
-                skip_pdf = kind == "qmd" or (html_art and has_private_blocks(path.read_text(encoding="utf-8")))
+                fmt = metadata.get("format")
+                html_only = fmt == "html" or (isinstance(fmt, dict) and set(fmt) == {"html"})
+                skip_pdf = kind == "qmd" or (html_art and (
+                    html_only or has_private_blocks(path.read_text(encoding="utf-8"))))
                 sets, set_fehler = ([], [])
                 if auswahl is not None and online:
                     sets, set_fehler = auswahl.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
