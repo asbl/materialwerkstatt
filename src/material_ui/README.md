@@ -1,5 +1,7 @@
 # Material-UI: Architektur und API
 
+[Anleitung zu Einsatznotizen, Suche, Layoutprüfung, Varianten und Offline-Paketen](../../docs/materialqualitaet-und-differenzierung.md)
+
 Die Anwendung läuft lokal als einzelner Flask-Prozess über `inv material-ui`.
 `create_app()` erzeugt einen eigenen `RuntimeState`. `create_app(config=AppConfig(root))`
 bindet eine Instanz an ein bestimmtes Repository; mehrere Instanzen dürfen unterschiedliche
@@ -147,10 +149,10 @@ typischen Inhalten, auch beim Anlegen eines Dokuments. Die Vorschau dient der
 Layoutauswahl; die tatsächliche PDF-Ausgabe hängt vom Dokumentinhalt ab.
 Die Namen kommen ohne Engine-Präfixe aus. Neben den bisherigen Vorlagen gibt es
 das Klasse-5-Fördermaterial im Retro-Stil sowie die Designs Retro, Fußball, Reiten und
-Anime. Weitere Vorlagen sind **standardmäßig privat** (ignorierter Ordner `src/quarto/_local/`)
+Anime. Weitere Vorlagen sind **standardmäßig privat** (ignorierter Ordner `src/support/_local/`)
 und erscheinen in der Auswahl, sobald sie dort liegen; sie werden nie versioniert. Eingebaut
 wird eine Vorlage nur ausdrücklich über `inv template-freigeben` (siehe
-`src/quarto/templates/README.md`). Beim Wechsel passt
+`src/support/templates/README.md`). Beim Wechsel passt
 die UI auch das Ausgabeformat an; bestehende Template-Pfade bleiben gültig.
 Für Excalidraw stehen die Arbeitsblatt-Designs und ein Standardlayout bereit. Designs
 können Kastenmotive mitbringen (`box_icons`, `box_mascot` im Designdatensatz): Dann
@@ -482,9 +484,10 @@ KI-Chat des Plugins `chat` für den Umbau gestagter Dokumente nutzt. Die Capabil
 erhält `{ path, pdf, url, browserPrint }` (QMD-Pfad, PDF-Pfad relativ zum Inhaltsordner,
 PDF-URL, Rückfall auf den Browserdialog) und liefert `false`, wenn es den Druck nicht
 übernimmt; dann öffnet der Kern wie bisher den Druckdialog des Browsers. Der zuletzt
-registrierte Handler gewinnt, die Rückgabe ist eine Abmeldefunktion. Ein Plugin, das selbst
-druckt, meldet den Start ebenfalls als `material:print-started` (zusätzlich `copies`,
-`printer`, `source`). Das externe Plugin `lerngruppen` nutzt den Haken für Direktdruck über
+registrierte Handler gewinnt, die Rückgabe ist eine Abmeldefunktion. Bei `{ cancelled: true }`
+entfallen Browserdialog und Verlaufseintrag. Nach erfolgreichem Druck kann der Handler
+`{ printer, copies, source }` zurückgeben; der Kern ergänzt damit `material:print-started`.
+Das externe Plugin `lerngruppen` nutzt den Haken für Direktdruck über
 CUPS mit Exemplarzahl aus der Lerngruppe und Duplex nach Seitenformat.
 
 Zusätzlich übergibt der Kern die materialabhängige **Druckempfehlung** an den Handler

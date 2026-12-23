@@ -16,7 +16,7 @@ from werkzeug.exceptions import Conflict
 from material_ui.config import AppConfig
 from material_ui.errors import InvalidInput
 from material_ui.units import UnitService
-from material_ui.plugins.online import publication
+from material_ui.plugins.online import PublicationPlan, diagnose, publication
 from pdf_support import stamp_pdf
 
 TODAY = "2026-12-04"
@@ -550,6 +550,15 @@ def test_klausur_geht_nie_online_auch_mit_online_true():
     assert "Klassenarbeit" not in text and "ka.pdf" not in text and "ka-loesung" not in text and "klausur" not in text
 
 
+def test_fachliche_metadaten_im_klassenmanifest():
+    daten = dict(app_titel="Punktefeld", app_thema="Multiplikation", titel_alt="Zerlegen", thema_alt="Rechnen")
+    angebot = dict(id="feld", titel="Nr. 1", datei="c8_punktefeld.html", **daten)
+    manifest = _stunde({"blatt.qmd": {"titel": "Blatt", "online": True, "pdf": "blatt.pdf", "uebungen": [angebot]}})
+    uebung = manifest["stunden"][0]["uebungen"][0]
+    assert daten.items() <= uebung.items()
+    assert uebung["titel"] == "Nr. 1"
+
+
 def test_loesung_und_uebung_am_arbeitsblatt():
     s = {"id": "selbstdiagnose-c8-punktefeld-zerlegen-1", "titel": "Zerlegen", "datei": "c8_punktefeld.html", "pflicht": True}
     manifest = _stunde({"selbstdiagnose.qmd": {
@@ -576,15 +585,6 @@ def test_stage_materials_kopiert_apps_in_den_klassenordner(tmp_path):
     copied = publication.stage_materials(tmp_path, target, manifest, {"c8_punktefeld.html": app})
     assert copied == ["apps/c8_punktefeld.html"]
     assert (target / "apps/c8_punktefeld.html").read_text(encoding="utf-8") == "<html>app</html>"
-
-
-def test_apps_bereit_erkennt_die_csp_der_app_regel():
-    alt = "HTTP/1.1 404 Not Found\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'self'\r\n"
-    neu = ("HTTP/1.1 404 Not Found\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
-           "style-src 'unsafe-inline'\r\n")
-    assert publication.apps_bereit(alt) is False
-    assert publication.apps_bereit(neu) is True
-    assert publication.apps_bereit("") is False
 
 
 def test_make_package_ohne_uebungen_laesst_apps_und_links_weg(tmp_path):
@@ -693,11 +693,15 @@ def test_preview_loesungsfreigabe_und_notizen_ende_zu_ende(tmp_path, monkeypatch
     uploads = []
 
     def get_manifest(url, **kwargs):
-        assert url == "https://material.example.org/klasse-10/manifest.json"
+        assert url == "https://material.example.org/api/publish"
+        assert kwargs["params"] == {"klasse": "klasse-10"}
+        assert kwargs["headers"]["Authorization"] == "Bearer test-key"
         request = httpx.Request("GET", url)
         if not published:
-            return httpx.Response(404, request=request)
-        return httpx.Response(200, json=published, request=request)
+            return httpx.Response(404, headers={"X-Material-Previous": "-"}, request=request)
+        response = httpx.Response(200, json=published, request=request)
+        response.headers["X-Material-Previous"] = hashlib.sha256(response.content).hexdigest()
+        return response
 
     def upload(url, *, params, content, headers, **kwargs):
         assert url == "https://material.example.org/api/publish"
@@ -709,7 +713,7 @@ def test_preview_loesungsfreigabe_und_notizen_ende_zu_ende(tmp_path, monkeypatch
         published.clear()
         published.update(manifest)
         uploads.append(manifest)
-        return httpx.Response(200, json={"klasse": manifest["klasse"]}, request=httpx.Request("PUT", url))
+        return httpx.Response(200, json={"klasse": manifest["klasse"], "release_id": "a" * 64}, request=httpx.Request("PUT", url))
 
     monkeypatch.setattr(delivery.httpx, "get", get_manifest)
     monkeypatch.setattr(delivery.httpx, "put", upload)
@@ -746,7 +750,9 @@ def test_preview_loesungsfreigabe_und_notizen_ende_zu_ende(tmp_path, monkeypatch
         assert uploads == []
         source.write_text(original, encoding="utf-8")
         review = prepare()
-        assert confirm(review).status_code == 200
+        response = confirm(review)
+        assert response.status_code == 200
+        assert response.json["release_id"] == "a" * 64
         assert not any(prepare()["aenderungen"].values())
 
         assert client.post(f"{api}/loesungen", json={"klasse": "10", "bis": "2026-11-03"}).status_code == 200
@@ -1003,13 +1009,88 @@ def test_sortierung_vertraegt_hochgestellte_zahlen_und_sterne_im_titel():
 
 def test_diagnose_eintraege_aus_tabelle_und_aus_ueberschriften():
     tabelle = ("---\ntitle: Bogen\n---\n\n::: {.selbstdiagnose}\n| Nr. | Ich kann … | Beispiel | 🙂 | 😕 |\n"
-               "|:---:|:---|:---|:---:|:---:|\n| 1 | … Potenzen berechnen. | $2^6$ | ○ | ○ |\n"
-               "| 2 | … mit [Potenzen]{.loesung} zählen.<br>Mehr | x | ○ | ○ |\n:::\n")
-    assert publication.diagnose_eintraege(tabelle) == [
-        {"nr": "1", "text": "Potenzen berechnen."}, {"nr": "2", "text": "mit Potenzen zählen. Mehr"}]
-    kopf = "---\ntitle: Bogen\n---\n\n## 1 Ergebnisse einschätzen\n\ntext\n\n## 2 Zerlegen\n\n## 2 Zerlegen, Teil 2\n"
-    assert publication.diagnose_eintraege(kopf) == [
-        {"nr": "1", "text": "Ergebnisse einschätzen"}, {"nr": "2", "text": "Zerlegen"}]
+               "|:---:|:---|:---|:---:|:---:|\n| 1 | … Potenzen berechnen. | Berechne $2^6 \\qquad 3^2$. | ○ | ○ |\n"
+               "| 2 | … mit [Potenzen]{.loesung} zählen.<br>Mehr | Lies ab. [Koordinatensystem \\| x=-3..3] | ○ | ○ |\n:::\n")
+    assert diagnose.eintraege(tabelle) == [
+        {"nr": "1", "text": "Potenzen berechnen.", "beispiel": "Berechne 2⁶, 3²."},
+        {"nr": "2", "text": "mit Potenzen zählen. Mehr", "beispiel": "Lies ab. (Abbildung im Bogen)"}]
+    kopf = ("---\ntitle: Bogen\n---\n\n## 1 Ergebnisse einschätzen\n\n::: {.kompetenz stufe=\"1\"}\nIch kann $x$ schätzen.\n:::\n\n"
+            "text\n\n::: {.kompetenz stufe=\"2\"}\nIch kann rechnen.\n:::\n\n## 2 Zerlegen\n\n## 2 Zerlegen, Teil 2\n")
+    assert diagnose.eintraege(kopf) == [
+        {"nr": "1", "text": "Ergebnisse einschätzen", "kompetenzen": ["Ich kann x schätzen.", "Ich kann rechnen."]},
+        {"nr": "2", "text": "Zerlegen"}]
+
+
+def test_kompetenztest_kommt_aus_dem_bogen_ins_paket(tmp_path):
+    ordner = tmp_path / "unterricht/thema/einheit"
+    ordner.mkdir(parents=True)
+    (ordner / "selbstdiagnose.qmd").write_text(
+        "## 1 Zahlen\n\n::: {.kompetenz stufe=\"1\"}\nIch kann zählen.\n:::\n\n## 2 Formen\n", encoding="utf-8")
+    aufgaben = ordner / "selbstdiagnose.test.yaml"
+    aufgaben.write_text("titel: Teste dich\nnummern:\n  1:\n    - {kompetenz: 1, typ: eingabe, text: 1 + 1, "
+                        "felder: [{loesung: 2}]}\n  2:\n    - {typ: eingabe, text: 2 + 2, felder: [{loesung: 4}]}\n",
+                        encoding="utf-8")
+    ziel = tmp_path / "klasse-05"
+    ziel.mkdir()
+    fremd = {"set": "a", "titel": "Nr. 1", "url": "/klasse-05/apps/a.html"}
+    manifest = {"stunden": [{"einheit": "unterricht/thema/einheit", "uebungen": [fremd], "material": [
+        {"name": "selbstdiagnose.qmd", "titel": "Bogen", "diagnose": [{"nr": "1", "text": "alt", "tipp": "Tipp"}]}]}]}
+    for _ in range(2):                    # erneuter Lauf ersetzt, statt zu verdoppeln
+        pfade = diagnose.ins_paket(tmp_path, ziel, manifest)
+    assert pfade == ["tests/thema-einheit-selbstdiagnose.json"]
+    test = json.loads((ziel / pfade[0]).read_text())
+    assert test["schema"] == "classroom.test/1"
+    assert test["kompetenzen"] == [
+        {"id": "1", "titel": "Zahlen", "tipp": "Tipp", "aufgaben": [
+            {"typ": "eingabe", "text": "1 + 1", "felder": [{"loesung": 2}], "kompetenz": "Ich kann zählen."}]},
+        {"id": "2", "titel": "Formen", "aufgaben": [
+            {"typ": "eingabe", "text": "2 + 2", "felder": [{"loesung": 4}]}]}]
+    stunde = manifest["stunden"][0]
+    assert stunde["material"][0]["diagnose"] == [
+        {"nr": "1", "text": "Zahlen", "kompetenzen": ["Ich kann zählen."], "tipp": "Tipp",
+         "test": "test-thema-einheit-selbstdiagnose"},
+        {"nr": "2", "text": "Formen", "test": "test-thema-einheit-selbstdiagnose"}]
+    assert [u["set"] for u in stunde["uebungen"]] == ["a", "test-thema-einheit-selbstdiagnose"]
+    assert stunde["uebungen"][1]["sha256"] == publication.file_hash(ziel / pfade[0])
+
+    (ziel / "manifest.json").write_text(json.dumps(manifest))
+    with zipfile.ZipFile(io.BytesIO(publication.make_package(ziel, ohne_uebungen=True))) as paket:
+        assert paket.namelist() == ["klasse-05/manifest.json"]
+        assert '"test"' not in paket.read("klasse-05/manifest.json").decode()
+
+    aufgaben.write_text("titel: T\nnummern: {1: [{kompetenz: 1, typ: eingabe, text: x, felder: [{loesung: 2}]}]}\n",
+                        encoding="utf-8")
+    with pytest.raises(ValueError, match="Nummern ohne Aufgaben: 2"):
+        diagnose.ins_paket(tmp_path, ziel, manifest)
+    aufgaben.write_text("titel: T\nnummern: {1: [{typ: eingabe, text: x, felder: [{loesung: 2}]}], "
+                        "2: [{typ: eingabe, text: y, felder: [{loesung: 4}]}]}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Ich kann zählen"):
+        diagnose.ins_paket(tmp_path, ziel, manifest)
+    aufgaben.write_text("titel: T\nnummern: {9: []}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="fehlen im Bogen: 9"):
+        diagnose.ins_paket(tmp_path, ziel, manifest)
+
+
+def test_revision_beruecksichtigt_test_yaml(tmp_path):
+    quelle = tmp_path / "unterricht/thema/selbstdiagnose.qmd"
+    quelle.parent.mkdir(parents=True)
+    quelle.write_text("## 1 Zahlen", encoding="utf-8")
+    pdf = tmp_path / "build/pdf/selbstdiagnose.pdf"
+    pdf.parent.mkdir(parents=True)
+    pdf.write_bytes(b"pdf")
+    manifest = {"stunden": [{"einheit": "unterricht/thema", "material": [
+        {"name": "selbstdiagnose.qmd", "pdf": "build/pdf/selbstdiagnose.pdf",
+         "diagnose": [{"nr": "1", "text": "Zahlen"}]}]}]}
+    plan = PublicationPlan(TODAY, [], [], manifest, {}, {}, {})
+    vorher = plan.revision(tmp_path)
+    aufgaben = quelle.with_suffix(".test.yaml")
+    aufgaben.write_text("titel: Test\nnummern: {}\n", encoding="utf-8")
+    angelegt = plan.revision(tmp_path)
+    assert angelegt != vorher
+    aufgaben.write_text("titel: Geändert\nnummern: {}\n", encoding="utf-8")
+    assert plan.revision(tmp_path) != angelegt
+    aufgaben.unlink()
+    assert plan.revision(tmp_path) == vorher
 
 
 def test_ist_selbstdiagnose_nach_name_oder_frontmatter():
@@ -1052,7 +1133,7 @@ def test_klartext_formeln_und_auszeichnung():
 
 def test_diagnose_und_manifest_in_klartext():
     bogen = "| 20 | … berechnen, wie $x$ auf $y$ wirkt. | $y=a\\cdot x^2$ | ○ | ○ |\n"
-    assert publication.diagnose_eintraege(bogen) == [{"nr": "20", "text": "berechnen, wie x auf y wirkt."}]
+    assert diagnose.eintraege(bogen) == [{"nr": "20", "text": "berechnen, wie x auf y wirkt.", "beispiel": "y = a · x²"}]
     u = unit(data={"titel": "Potenzen $a^n$", "thema": "Potenzen", "fertig": True,
                    "einsatz": [{"datum": "2026-12-01", "material": "ab.qmd"}], "arbeitsblaetter_fertig": {"ab.qmd": True}})
     meta = {"ab.qmd": {"titel": "Rechnen mit $10^{-3}$", "online": True, "pdf": "a.pdf"}}
@@ -1060,3 +1141,420 @@ def test_diagnose_und_manifest_in_klartext():
     manifest = publication.build_manifest("klasse-10", c, {}, {}, {}, "jetzt")
     assert manifest["stunden"][0]["material"][0]["titel"] == "Rechnen mit 10⁻³"
     assert "$" not in str(manifest)
+
+
+# --- URL-basierte Materialien (Kind qmd): gerendertes HTML + Quelle statt PDF -----
+
+def _qmd_eintrag(u, html="build/neutral/unterricht/dokument.html", quelle="unterricht/dokument.qmd"):
+    materials = {"dokument.qmd": {"kind": "qmd"}, "ab_alt.qmd": {"kind": "worksheet"}}
+    meta = {
+        "dokument.qmd": {"titel": "Dokument", "online": True, "pdf": None,
+                         "html": html, "quelle": quelle},
+        "ab_alt.qmd": {"titel": "AB", "online": True, "pdf": "build/pdf/ab_alt.pdf"},
+    }
+    return publication.collect_candidates([entry(u, materials, meta)], TODAY)
+
+
+def test_build_manifest_qmd_url_basiert_mit_html_und_quelle():
+    u = unit(data={"titel": "A", "thema": "T", "fertig": True, "einsatz": [{"datum": "2026-12-01"}]})
+    manifest = publication.build_manifest("klasse-05", _qmd_eintrag(u), {}, {}, {}, "2026-12-04T10:00:00+00:00")
+    mats = {m["name"]: m for m in manifest["stunden"][0]["material"]}
+    # qmd landet URL-basiert im Manifest (url + quelle), das PDF-AB wie bisher
+    assert mats["dokument.qmd"]["kind"] == "qmd"
+    assert mats["dokument.qmd"]["url"] == "build/neutral/unterricht/dokument.html"
+    assert mats["dokument.qmd"]["quelle"] == "unterricht/dokument.qmd"
+    assert not mats["dokument.qmd"].get("pdf")
+    assert mats["ab_alt.qmd"]["pdf"] == "build/pdf/ab_alt.pdf"
+    assert "url" not in mats["ab_alt.qmd"] and "quelle" not in mats["ab_alt.qmd"]
+    # ohne gerendertes HTML (fehlt oder veraltet) bleibt das qmd draußen, das AB bleibt
+    manifest2 = publication.build_manifest("klasse-05", _qmd_eintrag(u, html=None), {}, {}, {},
+                                           "2026-12-04T10:00:00+00:00")
+    assert [m["name"] for m in manifest2["stunden"][0]["material"]] == ["ab_alt.qmd"]
+    ohne_quelle = publication.build_manifest("klasse-05", _qmd_eintrag(u, quelle=None), {}, {}, {},
+                                             "2026-12-04T10:00:00+00:00")
+    dokument = next(m for m in ohne_quelle["stunden"][0]["material"] if m["name"] == "dokument.qmd")
+    assert dokument["url"] and "quelle" not in dokument
+
+
+def test_stage_materials_qmd_html_und_quelle_ins_paket(tmp_path):
+    einheit = "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    html_src = tmp_path / "build/neutral" / einheit / "dokument.html"
+    html_src.parent.mkdir(parents=True)
+    html_src.write_text("<html>neutral</html>", encoding="utf-8")
+    qmd_src = tmp_path / einheit / "dokument.qmd"
+    qmd_src.parent.mkdir(parents=True, exist_ok=True)
+    qmd_src.write_text("# Dokument", encoding="utf-8")
+    pdf_src = tmp_path / "build/pdf/ab_alt.pdf"
+    pdf_src.parent.mkdir(parents=True, exist_ok=True)
+    pdf_src.write_bytes(b"%PDF-alt")
+    u = unit(data={"titel": "A", "thema": "T", "fertig": True, "einsatz": [{"datum": "2026-12-01"}]})
+    candidates = _qmd_eintrag(u, html=html_src.relative_to(tmp_path).as_posix(),
+                              quelle=qmd_src.relative_to(tmp_path).as_posix())
+    manifest = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T10:00:00+00:00")
+
+    target = tmp_path / "build/online/klasse-05"
+    copied = publication.stage_materials(tmp_path, target, manifest)
+
+    m = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "dokument.qmd")
+    ab = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "ab_alt.qmd")
+    assert m["url"].startswith("dokumente/") and m["url"].endswith("dokument.html")
+    assert m["quelle"].startswith("dokumente/") and m["quelle"].endswith("dokument.qmd")
+    assert (target / m["url"]).read_text(encoding="utf-8") == "<html>neutral</html>"
+    assert (target / m["quelle"]).read_text(encoding="utf-8") == "# Dokument"
+    assert m["sha256"] == publication.file_hash(target / m["url"])
+    # PDF-AB läuft unverändert über den material/-Zweig, qmd über dokumente/
+    assert ab["pdf"].startswith("material/") and (target / ab["pdf"]).read_bytes() == b"%PDF-alt"
+    assert {m["url"], m["quelle"], ab["pdf"]} <= set(copied)
+    written = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+    eintrag = next(m for m in written["stunden"][0]["material"] if m["name"] == "dokument.qmd")
+    assert eintrag["url"] == m["url"] and eintrag["quelle"] == m["quelle"]
+
+
+def test_stage_materials_qmd_erhaelt_verzeichnisse_und_prueft_kollisionen(tmp_path):
+    from copy import deepcopy
+
+    items = []
+    for folder in ("a", "b"):
+        html = tmp_path / f"build/neutral/unit/{folder}/deck.html"
+        html.parent.mkdir(parents=True, exist_ok=True)
+        html.write_text(f"<html>{folder}</html>", encoding="utf-8")
+        qmd = tmp_path / f"unit/{folder}/deck.qmd"
+        qmd.parent.mkdir(parents=True, exist_ok=True)
+        qmd.write_text(f"# {folder}", encoding="utf-8")
+        items.append({"name": f"{folder}/deck.qmd", "kind": "qmd", "html_art": "neutral",
+                      "url": html.relative_to(tmp_path).as_posix(),
+                      "quelle": qmd.relative_to(tmp_path).as_posix()})
+    manifest = {"stunden": [{"einheit": "unit", "material": items}]}
+    target = tmp_path / "target"
+    first = deepcopy(manifest)
+    publication.stage_materials(tmp_path, target, first)
+    material = first["stunden"][0]["material"]
+    assert material[0]["url"] == "dokumente/unit/a/deck.html"
+    assert material[1]["url"] == "dokumente/unit/b/deck.html"
+    assert (target / material[0]["url"]).read_text() == "<html>a</html>"
+    assert (target / material[1]["url"]).read_text() == "<html>b</html>"
+
+    collision = deepcopy(manifest)
+    collision["stunden"][0]["material"][1]["name"] = "a/deck.qmd"
+    with pytest.raises(ValueError, match="Doppeltes Ziel"):
+        publication.stage_materials(tmp_path, target, collision)
+    assert (target / material[0]["url"]).is_file()
+
+
+def test_manifest_changes_erfasst_url_basierte_materialien():
+    neu = {"stunden": [{"datum": "2026-12-01", "lerngruppe": "", "einheit": "e", "titel": "A", "due": "d",
+                        "material": [{"name": "dokument.qmd", "titel": "D", "kind": "qmd",
+                                      "url": "dokumente/e/dokument.html", "quelle": "dokumente/e/dokument.qmd",
+                                      "sha256": "x"}]}]}
+    changes = publication.manifest_changes({"stunden": []}, neu)
+    assert [c["titel"] for c in changes["neu"]] == ["D"]
+    # Inhaltswechsel des HTML (gleicher Pfad, neuer Hash) zählt als ersetzt
+    neu2 = json.loads(json.dumps(neu))
+    neu2["stunden"][0]["material"][0]["sha256"] = "y"
+    changes2 = publication.manifest_changes(neu, neu2)
+    assert [c["titel"] for c in changes2["ersetzt"]] == ["D"]
+
+
+def test_manifest_changes_unbekannte_artefakt_hashes_nicht_als_ersatz_melden():
+    current = {"stunden": [{"datum": "2026-12-01", "lerngruppe": "", "einheit": "e", "titel": "A", "due": "d",
+                        "material": [{"name": "dokument.qmd", "titel": "D", "kind": "qmd",
+                                      "url": "dokumente/e/dokument.html", "quelle": "dokumente/e/dokument.qmd",
+                                      "sha256": "x", "hashes": {"url": "x", "quelle": "q"}}]}]}
+    previous = json.loads(json.dumps(current))
+    del previous["stunden"][0]["material"][0]["hashes"]
+    changes = publication.manifest_changes(previous, current)
+    assert changes["ersetzt"] == []
+    assert [c["titel"] for c in changes["dateistand_unbekannt"]] == ["D"]
+
+    changed = json.loads(json.dumps(current))
+    changed["stunden"][0]["material"][0]["hashes"]["quelle"] = "neu"
+    changes = publication.manifest_changes(current, changed)
+    assert [c["titel"] for c in changes["ersetzt"]] == ["D"]
+
+
+def test_publication_plan_revision_mit_url_materialien(tmp_path):
+    from material_ui.plugins.online import PublicationPlan
+    html = tmp_path / "build/neutral/dokument.html"
+    html.parent.mkdir(parents=True)
+    html.write_text("<html>v1</html>", encoding="utf-8")
+    qmd = tmp_path / "unterricht/dokument.qmd"
+    qmd.parent.mkdir(parents=True)
+    qmd.write_text("# Dok", encoding="utf-8")
+    (tmp_path / "build/pdf").mkdir(parents=True)
+    (tmp_path / "build/pdf/ab.pdf").write_bytes(b"%PDF")
+    manifest = {"schema": 1, "generated": "g", "klasse": "klasse-05", "stunden": [
+        {"datum": "2026-12-01", "material": [
+            {"name": "ab.qmd", "pdf": "build/pdf/ab.pdf"},
+            {"name": "dokument.qmd", "kind": "qmd", "pdf": None,
+             "url": "build/neutral/dokument.html", "quelle": "unterricht/dokument.qmd"}]}]}
+    plan = PublicationPlan("2026-12-04", [], [], manifest, {}, {}, {})
+    rev1 = plan.revision(tmp_path)
+    html.write_text("<html>v2</html>", encoding="utf-8")
+    assert plan.revision(tmp_path) != rev1          # HTML-Wechsel ändert die Revision
+    qmd.write_text("# Dok neu", encoding="utf-8")
+    assert plan.revision(tmp_path) != rev1          # Quellen-Wechsel ebenfalls
+
+    # Ohne URL-Materialien zählen nur PDFs, Apps, Testdateien und die Regeln der öffentlichen Fassung.
+    legacy_manifest = {"schema": 1, "generated": "g", "klasse": "k", "stunden": [
+        {"datum": "d", "material": [{"name": "ab.qmd", "pdf": "build/pdf/ab.pdf"}]}]}
+    from material_core.publication_assets import asset_rules
+    legacy = PublicationPlan("2026-12-04", [], [], legacy_manifest, {}, {}, {})
+    source = {k: v for k, v in legacy_manifest.items() if k != "generated"}
+    source["pdfs"] = {"build/pdf/ab.pdf": publication.file_hash(tmp_path / "build/pdf/ab.pdf")}
+    source["apps"], source["test_yaml"] = {}, {}
+    source["public_render"] = {"version": 1, "assets": asset_rules()}
+    erwarted = hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
+    assert legacy.revision(tmp_path) == erwarted
+
+
+def test_build_route_publiziert_qmd_als_html_mit_quelle(tmp_path, monkeypatch):
+    """End-to-end über die App: kind: qmd + online -> Build rendert HTML (public_html) und
+    paketiert url + quelle; die Vorschau meldet vorher 'HTML fehlt'."""
+    from material_ui.app import create_app
+    import material_core.publication_assets as assets
+
+    folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    folder.mkdir(parents=True)
+    source = folder / "dokument.qmd"
+    source.write_text(
+        "---\ntitle: Dokument\nkind: qmd\nonline: true\nonline_quelle: true\nlizenz: eigen\n---\n# Inhalt\n", encoding="utf-8")
+    (folder / "einheit.yaml").write_text(
+        "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
+        "einsatz:\n  - datum: '2020-01-06'\n    material: dokument.qmd\n    lerngruppe: 5a\n",
+        encoding="utf-8")
+
+    gerenderte = []
+
+    def fake_public_html(root, source):
+        root = Path(root)
+        dest = root / "build/neutral" / Path(source).relative_to(root).with_suffix(".html")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("<html>neutral</html>", encoding="utf-8")
+        gerenderte.append(dest)
+        return dest
+
+    monkeypatch.setattr(assets, "public_html", fake_public_html)
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    try:
+        client = app.test_client()
+        preview = client.get("/api/plugins/online-material/preview?klasse=05")
+        assert preview.status_code == 200
+        probleme = {p["grund"] for p in preview.get_json()["pdf_probleme"]}
+        assert "HTML fehlt" in probleme
+
+        response = client.post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        assert gerenderte, "public_html wurde nicht aufgerufen"
+
+        target = tmp_path / "build/online/klasse-05"
+        manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+        eintrag = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "dokument.qmd")
+        assert eintrag["kind"] == "qmd"
+        assert eintrag["url"].startswith("dokumente/") and eintrag["url"].endswith("dokument.html")
+        assert eintrag["quelle"].startswith("dokumente/") and eintrag["quelle"].endswith("dokument.qmd")
+        assert (target / eintrag["url"]).read_text(encoding="utf-8") == "<html>neutral</html>"
+        assert (target / eintrag["quelle"]).is_file()
+
+        source.write_text(source.read_text(encoding="utf-8").replace("online_quelle: true\n", ""),
+                          encoding="utf-8")
+        response = client.post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+        eintrag = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "dokument.qmd")
+        assert "quelle" not in eintrag
+        assert not list(target.rglob("*.qmd"))
+    finally:
+        app.extensions["material_runtime"].close()
+
+
+def test_build_route_publiziert_praesentation_als_foliensatz_zum_pdf(tmp_path, monkeypatch):
+    """End-to-end: Präsentation (stem slide) mit `online_folien: true` bekommt zusätzlich
+    zum PDF einen HTML-Foliensatz (url + quelle unter folien/); Vorschau meldet
+    'Folien fehlt', der Build rendert über folien_html und baut das PDF nach."""
+    from material_ui.app import create_app
+    from material_core.builds import BuildService
+    from material_core.lernstand import pdf_path
+    import material_core.folien_html as folien_modul
+
+    folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    folder.mkdir(parents=True)
+    (folder / "slide.qmd").write_text(
+        "---\ntitle: Deck\nonline: true\nlizenz: eigen\nonline_folien: true\nonline_quelle: true\n---\n"
+        "## Erste Folie\nText\n", encoding="utf-8")
+    (folder / "einheit.yaml").write_text(
+        "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
+        "einsatz:\n  - datum: '2020-01-06'\n    material: slide.qmd\n    lerngruppe: 5a\n",
+        encoding="utf-8")
+
+    gerenderte_folien = []
+    gebaute_pdf = []
+
+    def fake_folien_html(root, source):
+        root = Path(root)
+        dest = root / "build/folien" / Path(source).relative_to(root).with_suffix(".html")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("<html><section class=\"folie\">Folie</section></html>", encoding="utf-8")
+        dest.with_name(folien_modul.VIEWER_FILE).write_text(folien_modul.VIEWER_JS)
+        gerenderte_folien.append(dest)
+        return dest
+
+    def fake_build_document(self, source, **kwargs):
+        ziel = pdf_path(Path(source), tmp_path)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_bytes(b"%PDF-dummy")
+        gebaute_pdf.append(ziel)
+        return ziel
+
+    monkeypatch.setattr(folien_modul, "folien_html", fake_folien_html)
+    monkeypatch.setattr(BuildService, "build_document", fake_build_document)
+    monkeypatch.setattr(BuildService, "pdf_is_current", lambda self, source, text=None: True)
+
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    try:
+        client = app.test_client()
+        preview = client.get("/api/plugins/online-material/preview?klasse=05")
+        assert preview.status_code == 200
+        gruende = {p["grund"] for p in preview.get_json()["pdf_probleme"]}
+        assert any("Folien fehlt" in g for g in gruende), gruende
+
+        response = client.post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        assert gerenderte_folien and gebaute_pdf
+
+        target = tmp_path / "build/online/klasse-05"
+        manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+        eintrag = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "slide.qmd")
+        assert eintrag["kind"] == "presentation"
+        # PDF bleibt (material/), Foliensatz und Quelle liegen unter folien/
+        assert eintrag["pdf"].startswith("material/") and (target / eintrag["pdf"]).is_file()
+        assert eintrag["url"].startswith("folien/") and eintrag["url"].endswith("slide.html")
+        assert eintrag["quelle"].startswith("folien/") and eintrag["quelle"].endswith("slide.qmd")
+        assert (target / eintrag["url"]).is_file() and (target / eintrag["quelle"]).is_file()
+    finally:
+        app.extensions["material_runtime"].close()
+
+
+@pytest.mark.parametrize("loesung", ["", "\n[Rot GEHEIM]\n\n[Lösung: 1]\n\nGEHEIM\n\n[/Lösung]\n"])
+def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypatch, loesung):
+    """End-to-end: Folien-QMD mit `online_folien: excalideck` -> Present-Bundle + Deck-Artefakt
+    als Ordner unter folien/, Manifest-url mit ?deck=-Parameter; Vorschau meldet 'Deck fehlt'."""
+    from material_ui.app import create_app
+    from material_core.builds import BuildService
+    from material_core.lernstand import pdf_path
+    import material_ui.deck_routes as deck_routes
+
+    folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    folder.mkdir(parents=True)
+    (folder / "slide.qmd").write_text(
+        "---\ntitle: Deck\nonline: true\nlizenz: eigen\nonline_folien: excalideck\n---\n"
+        "## Erste Folie\nText\n" + loesung, encoding="utf-8")
+    (folder / "einheit.yaml").write_text(
+        "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
+        "einsatz:\n  - datum: '2020-01-06'\n    material: slide.qmd\n    lerngruppe: 5a\n",
+        encoding="utf-8")
+
+    dist = tmp_path / "present-dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>present</html>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("// app", encoding="utf-8")
+
+    def fake_build_document(self, source, **kwargs):
+        ziel = pdf_path(Path(source), tmp_path)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_bytes(b"%PDF-dummy")
+        return ziel
+
+    monkeypatch.setattr(BuildService, "build_document", fake_build_document)
+    monkeypatch.setattr(BuildService, "pdf_is_current", lambda self, source, text=None: True)
+    monkeypatch.setattr(deck_routes, "PRESENT_DIST", dist)
+
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    try:
+        client = app.test_client()
+        preview = client.get("/api/plugins/online-material/preview?klasse=05")
+        assert preview.status_code == 200
+        gruende = {p["grund"] for p in preview.get_json()["pdf_probleme"]}
+        assert any("Deck fehlt" in g for g in gruende), gruende
+
+        response = client.post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+
+        target = tmp_path / "build/online/klasse-05"
+        manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+        eintrag = next(m for m in manifest["stunden"][0]["material"] if m["name"] == "slide.qmd")
+        assert eintrag["kind"] == "presentation"
+        assert eintrag["url"].startswith("viewer/excalideck/index.html?deck=../../folien/")
+        assert (target / "viewer/excalideck/assets/app.js").is_file()
+        assert (target / eintrag["deck"]).is_file()
+        assert "quelle" not in eintrag and not list(target.rglob("*.qmd"))
+        # Schülerdeck aus bereinigter Quelle; eine Druckfassung mit Lösungen bleibt zurück.
+        assert "GEHEIM" not in (target / eintrag["deck"]).read_text(encoding="utf-8")
+        if loesung:
+            assert not eintrag.get("pdf") and not list((target / "material").rglob("*.pdf"))
+        else:
+            assert eintrag["pdf"].startswith("material/") and (target / eintrag["pdf"]).is_file()
+        # Ein zweiter Lauf baut nichts neu.
+        erneut = client.get("/api/plugins/online-material/preview?klasse=05").get_json()
+        assert not erneut["pdf_probleme"], erneut["pdf_probleme"]
+    finally:
+        app.extensions["material_runtime"].close()
+
+
+def test_paketlinks_folgen_ausgelieferten_dateien(tmp_path):
+    folder = tmp_path / "build/neutral/u"
+    folder.mkdir(parents=True)
+    (folder / "text.html").write_text('<a href="../../../u/Mein%20Blatt.pdf#page=2">PDF</a>\n'
+        '<a href="../../../u/privat.qmd">Privat</a><a href="#intern">Intern</a>'
+        '<a href="https://example.org">Web</a>')
+    (tmp_path / "Mein Blatt.pdf").write_bytes(b"pdf")
+    item = dict(kind="qmd", name="text.qmd", url="build/neutral/u/text.html")
+    manifest = {"stunden": [{"einheit": "u", "material": [
+        item, dict(name="ab.qmd", kind="worksheet", pdf="Mein Blatt.pdf")]}]}
+    warnings = set()
+    target = tmp_path / "target"
+    publication.stage_materials(tmp_path, target, manifest, warnings=warnings)
+    html = (target / item["url"]).read_text()
+    assert '../../material/u/Mein%20Blatt.pdf#page=2' in html
+    assert "privat.qmd" not in html and len(warnings) == 1
+    assert 'href="#intern"' in html and 'href="https://example.org"' in html
+    assert item["artifacts"][0]["sha256"] == publication.file_hash(target / item["url"])
+
+
+@pytest.mark.parametrize("fmt,body", [("html", "Text"), ("pdf", "::: {.notes}\nVertraulich\n:::\n")])
+def test_folien_ohne_druckfassung(tmp_path, fmt, body):
+    from material_ui.app import create_app
+    folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
+    folder.mkdir(parents=True)
+    (folder / "slide.qmd").write_text(
+        f"---\ntitle: Titel\nformat: {fmt}\nonline: true\nlizenz: eigen\nonline_folien: html\n"
+        f"online_quelle: true\n---\n\n## Start\n\n{body}\n\nEnde\n")
+    (folder / "einheit.yaml").write_text(
+        "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
+        "einsatz:\n  - datum: '2020-01-06'\n    material: slide.qmd\n    lerngruppe: 5a\n")
+    app = create_app(config=AppConfig(tmp_path))
+    app.testing = True
+    try:
+        response = app.test_client().post("/api/plugins/online-material/build", json={"klasse": "05"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        target = tmp_path / "build/online/klasse-05"
+        item = response.json["manifest"]["stunden"][0]["material"][0]
+        assert not item.get("pdf") and not list(target.rglob("*.pdf"))
+        assert {a["role"] for a in item["artifacts"]} == {"url", "quelle", "script"}
+        for field in ("url", "quelle"):
+            text = (target / item[field]).read_text()
+            assert "Ende" in text and "Vertraulich" not in text
+    finally:
+        app.extensions["material_runtime"].close()
+
+
+def test_pdf_pfad_behaelt_das_schema_der_veroeffentlichten_klassen(tmp_path):
+    """Classroom bildet Material-IDs aus dem PDF-Pfad: Ein anderes Schema verwaist Freigaben und Lernstände."""
+    einheit = "unterricht/mathematik/klasse-05/brueche"
+    (tmp_path / einheit).mkdir(parents=True)
+    (tmp_path / einheit / "ab.pdf").write_bytes(b"%PDF")
+    item = dict(kind="worksheet", name="ab.qmd", pdf=f"{einheit}/ab.pdf")
+    publication.stage_materials(tmp_path, tmp_path / "ziel", {"stunden": [{"einheit": einheit, "material": [item]}]})
+    assert item["pdf"] == "material/unterricht__mathematik__klasse-05__brueche/ab.pdf"

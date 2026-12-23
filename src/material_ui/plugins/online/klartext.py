@@ -142,7 +142,7 @@ def klartext_manifest(manifest: dict) -> dict:
                     d["text"] = klartext(d["text"])
         for liste in ("uebungen", "foerder"):
             for u in st.get(liste) or []:
-                for k in ("titel", "gruppe"):
+                for k in ("titel", "gruppe", "app_titel", "app_thema", "subject", "topic_id", "subtopic", "titel_alt", "thema_alt"):
                     if isinstance(u.get(k), str):
                         u[k] = klartext(u[k])
     return manifest

@@ -26,7 +26,7 @@ def application(tmp_path):
 
 def slide_source(root):
     source = root / "slide.qmd"
-    source.write_text(set_template("## Einstieg\n\nEine Frage\n", "src/quarto/templates/slide-template.typst", "typst"))
+    source.write_text(set_template("## Einstieg\n\nEine Frage\n", "src/support/templates/slide-template.typst", "typst"))
     return source
 
 

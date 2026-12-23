@@ -32,7 +32,7 @@ def private_names(pattern: str) -> list[str]:
 def test_worksheet_designs_and_legacy_templates_render(tmp_path, template):
     for source in [path for path in all_template_files() if path.suffix == ".typst"]:
         shutil.copy(source, tmp_path)
-    shutil.copy(ROOT / "src/quarto/filters/exam.lua", tmp_path)
+    shutil.copy(ROOT / "src/support/filters/exam.lua", tmp_path)
     (tmp_path / "_quarto.yml").write_text(
         "project:\n  type: default\nfilters:\n  - exam.lua\n"
         "template-partials:\n  - student-fields.typst\n  - exam-functions.typst\n  - worksheet-design.typst\n  - slide-layout.typst\n", encoding="utf-8"
@@ -89,7 +89,7 @@ def test_worksheet_designs_and_legacy_templates_render(tmp_path, template):
 def test_catalog_keeps_legacy_paths_and_plain_names():
     for filename in ["latex-template.tex", "slides-template.tex", "exam-template.typst",
                      "math-test-template.typst", "nachpruefung-template.typst", "foerderplan-template.typst"]:
-        assert any(entry["path"] == f"src/quarto/templates/{filename}" for entry in TEMPLATE_DEFINITIONS)
+        assert any(entry["path"] == f"src/support/templates/{filename}" for entry in TEMPLATE_DEFINITIONS)
     for entry in TEMPLATE_DEFINITIONS:
         assert "Typst" not in entry["label"]
         assert "LaTeX" not in entry["label"]
@@ -114,7 +114,7 @@ BOX_TEMPLATES = [
 def test_box_templates_render_infobox(tmp_path, template):
     for source in [path for path in all_template_files() if path.suffix == ".typst"]:
         shutil.copy(source, tmp_path)
-    shutil.copy(ROOT / "src/quarto/filters/exam.lua", tmp_path)
+    shutil.copy(ROOT / "src/support/filters/exam.lua", tmp_path)
     (tmp_path / "_quarto.yml").write_text(
         "project:\n  type: default\nfilters:\n  - exam.lua\n"
         "template-partials:\n  - student-fields.typst\n  - exam-functions.typst\n  - worksheet-design.typst\n  - slide-layout.typst\n", encoding="utf-8"
@@ -145,7 +145,7 @@ def test_box_templates_render_infobox(tmp_path, template):
 def test_mini_layout_preserves_font_and_prints_clean_cut_and_answer_areas(tmp_path, template, diagnosis, fontsize):
     for partial in [path for path in all_template_files() if path.suffix == ".typst"]:
         shutil.copy(partial, tmp_path)
-    shutil.copy(ROOT / "src/quarto/filters/exam.lua", tmp_path)
+    shutil.copy(ROOT / "src/support/filters/exam.lua", tmp_path)
     (tmp_path / "_quarto.yml").write_text("project:\n  type: default\nfilters:\n  - exam.lua\n", encoding="utf-8")
     source = tmp_path / "ab_mini_probe.qmd"
     source.write_text(
@@ -187,7 +187,7 @@ def test_mini_layout_preserves_font_and_prints_clean_cut_and_answer_areas(tmp_pa
 def test_mini_duplex_sides_have_distinct_headers_on_both_copies(tmp_path, template, diagnosis):
     for partial in [path for path in all_template_files() if path.suffix == ".typst"]:
         shutil.copy(partial, tmp_path)
-    shutil.copy(ROOT / "src/quarto/filters/exam.lua", tmp_path)
+    shutil.copy(ROOT / "src/support/filters/exam.lua", tmp_path)
     (tmp_path / "_quarto.yml").write_text("project:\n  type: default\nfilters:\n  - exam.lua\n", encoding="utf-8")
     source = tmp_path / "ab_mini_duplex.qmd"
     source.write_text(

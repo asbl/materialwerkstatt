@@ -12,7 +12,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from material_core.metadata import split_frontmatter
+from material_core.frontmatter import split_frontmatter
+from material_core.typst_shortcuts import replacements
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,8 @@ _WORK_HINT = re.compile(
     r"\b(?:im|ins|in[ \t]+(?:dein|das|euer|Ihr|ihr)|in[ \t]+(?:deinem|eurem|dem))[ \t]+(?:Heft|Kopf)\b|"
     r"\bauf[ \t]+(?:dem|das|diesem|dieses|deinem|dein)[ \t]+(?:Blatt|Arbeitsblatt)\b"
 )
+# Zielblock wie „Deine Ziele“ / „Das lernst du“ auf Arbeitsblaettern (wurde wiederholt entfernt).
+_GOALS_BLOCK = re.compile(r"(?mi)^[ \t>#*_-]*(?:\*\*|__)?(Deine Ziele|Das lernst du|Meine Ziele)\b")
 _REFLECTION = re.compile(r"\b(?:Reflexions|Verständnis|Verstaendnis)fragen?\b")
 _SUBTITLE = re.compile(r"(?m)^subtitle[ \t]*:[ \t]*(.*?)[ \t]*$")
 _SLIDE_NAME = re.compile(r"(?:\d+[ _-])?slide\.qmd\Z")
@@ -113,6 +116,11 @@ def check_conventions(path: Path | str, text: str) -> list[Finding]:
     prose = _without_math(masked)
     slide, worksheet = is_slide_path(name), is_worksheet_path(name)
     solution = "loesung" in name.name.lower() or "lösung" in name.name.lower()
+    if name.suffix == ".qmd":
+        for change in replacements(text):
+            add("typst-shortcut", "info", f"Typst durch {change.label} ersetzbar",
+                "Mit inv shortcuts-migrieren --pfad <Datei> vor dem Übernehmen beide PDFs vergleichen.",
+                change.start, len('```{=typst}'))
 
     parts = split_frontmatter(text)
     if parts:
@@ -164,6 +172,11 @@ def check_conventions(path: Path | str, text: str) -> list[Finding]:
         for match in _AFB_MENTION.finditer(prose):
             add("metahinweis", "warning", "Anforderungsbereich im Schülertext genannt",
                 "AFB-Angaben und Legenden stehen nicht auf dem Arbeitsblatt.", match.start(), len(match[0]))
+    if worksheet and not solution:
+        for match in _GOALS_BLOCK.finditer(prose):
+            add("zielblock", "info", f"Block „{match[1]}“ auf dem Arbeitsblatt",
+                "Zielblöcke wie „Deine Ziele“ wurden bisher stets entfernt; nur auf ausdrücklichen Wunsch verwenden.",
+                match.start(1), len(match[1]))
     if worksheet or slide:
         for match in _WORK_HINT.finditer(prose):
             add("bearbeitungshinweis", "info", "Bearbeitungshinweis zum Rechenort",

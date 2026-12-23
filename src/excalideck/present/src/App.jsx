@@ -7,6 +7,7 @@ import { recognizeElement } from "./shape-recognition";
 import { elementsInPolygon, polygonArea } from "./lasso";
 
 import { captureScene, sameSceneVersion, sameReferences, sameContent, validateScene } from "./scene-state";
+import { onlineDeckUrl } from "./online-deck.js";
 import { sortSlides, newSlide, isBackground, duplicateSlide } from "./slide-tools";
 import { DrawingOptions, Dropup, GeometryGuide, Icon } from "./DrawingTools";
 import { PresentationScene, belongsToSlide, solutionStep } from "./presentation-scene";
@@ -572,6 +573,34 @@ export default function App() {
       cancelled = true;
     };
   }, [loadMaterialDeck]);
+
+  // Online-Modus: ?deck=<URL> lädt ein veröffentlichtes Deck ohne Werkstatt-API. Nur dieselbe
+  // Herkunft und nur .excalidraw; „Speichern“ lädt wie im Standalone-Modus eine Datei herunter.
+  useEffect(() => {
+    const deck = new URLSearchParams(window.location.search).get("deck");
+    if (!deck || window.__MATERIAL_TOKEN__) return;
+    const url = onlineDeckUrl(deck, window.location.href);
+    if (!url) { setLoadError("Deck-Adresse ungültig: nur eigene .excalidraw-Dateien."); return; }
+    let cancelled = false;
+    const applyWhenReady = (scene, versuch = 0) => {
+      if (cancelled) return;
+      if (!apiRef.current) {
+        // Die Excalidraw-API ist beim Mount bereits da; zur Sicherheit kurz warten.
+        if (versuch < 20) setTimeout(() => applyWhenReady(scene, versuch + 1), 100);
+        else setLoadError("Deck konnte nicht geladen werden.");
+        return;
+      }
+      applyScene(scene, decodeURIComponent(url.pathname.split("/").pop()));
+    };
+    fetch(url, { mode: "same-origin", credentials: "same-origin", cache: "no-cache" })
+      .then(response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then(data => applyWhenReady(validateScene(data)))
+      .catch(() => { if (!cancelled) setLoadError("Deck konnte nicht geladen werden."); });
+    return () => { cancelled = true; };
+  }, [applyScene]);
 
   const activate = useCallback((type, asMarker = false) => {
     const key = profileKey(type, asMarker);

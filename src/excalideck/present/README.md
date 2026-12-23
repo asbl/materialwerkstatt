@@ -14,6 +14,19 @@ React-Komponente `@excalidraw/excalidraw`; der Build erfolgt mit Vite.
 - Standalone: `inv deck-present` baut (falls nötig) und liefert die App unter
   `http://127.0.0.1:4180/` aus. Das Deck wird über „Öffnen“ oder Drag-and-Drop
   geladen; „Speichern“ lädt die bearbeitete Szene als Datei herunter.
+- Statisch (z. B. online aus dem Klassenpaket): `index.html?deck=<url>` lädt eine
+  `.excalidraw`-Datei direkt per `fetch` — ohne Material-UI-API, ohne Server.
+  „Speichern“ lädt die Szene herunter (Standalone-Verhalten). Der URL-Pfad ist
+  relativ zur `index.html` auflösbar; alles Ausgelieferte ist öffentliches
+  Klassenmaterial. Geprüft durch `static_mode_test.py` (Playwright).
+
+- Online (veröffentlicht, z. B. `material.it-teaching.de/present/`):
+  `index.html?deck=<Pfad>` lädt ein `.excalidraw`-Deck derselben Herkunft per `fetch`
+  (mit Cookies, damit geschützte Lehrkraft-Decks gehen). Fremde Herkünfte und andere
+  Endungen werden abgewiesen ([online-deck.js](src/online-deck.js)). Es gibt keine
+  Werkstatt-API, „Speichern“ lädt eine Datei herunter. Die Excalidraw-Schriften liegen im
+  Bundle unter `fonts/` (ohne die CJK-Schrift Xiaolai). Beim Präsentieren wird kein fremder
+  Server abgerufen. Vertrag: `docs/material-artefakte.md` in online-material.
 
 ## Bedienung
 

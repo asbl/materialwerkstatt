@@ -13,7 +13,7 @@ PARTIAL = re.compile(r"\$([\w.-]+\.typst)\(\)\$")
 SKYLIGHTING = "--syntax-highlighting=pygments"
 
 
-def _stage_template(template: Path, partials: dict[str, Path], directory: Path) -> Path:
+def _stage_template(template: Path, partials: dict[str, Path], directory: Path, *, public=False) -> Path:
     directory.mkdir()
 
     def stage(path: Path):
@@ -21,6 +21,9 @@ def _stage_template(template: Path, partials: dict[str, Path], directory: Path) 
         if destination.exists():
             return destination
         text = path.read_text(encoding="utf-8")
+        if public:
+            from material_core.publication_assets import PUBLIC_ART, asset_rules, neutral_template
+            text = (PUBLIC_ART if path == template else "") + neutral_template(text, asset_rules().get(path.name))
         destination.write_text(text, encoding="utf-8")
         for name in PARTIAL.findall(text):
             stage(partials.get(name, path.with_name(name)))
@@ -41,7 +44,7 @@ def render_typst(inputs, root: Path, source: Path, work: Path, temporary_source:
     ]
     if inputs.template:
         template_dir = work / "template"
-        template = _stage_template(inputs.template, inputs.partials, template_dir)
+        template = _stage_template(inputs.template, inputs.partials, template_dir, public=getattr(inputs, "public", False))
         command.extend(["--template", str(template)])
         definitions = "\n".join(path.read_text(encoding="utf-8") for path in template_dir.iterdir())
         if re.search(r"(?m)^\s*#let\s+horizontalrule\b", definitions):
@@ -87,6 +90,8 @@ def render_typst(inputs, root: Path, source: Path, work: Path, temporary_source:
     compile_command = [os.environ.get("TYPST", "typst"), "compile", "--root", str(root)]
     font_paths = [str(path) for path in inputs.options.get("font-paths", []) if path.is_dir()]
     font_paths += list(filter(None, env.get("TYPST_FONT_PATHS", "").split(os.pathsep)))
+    if getattr(inputs, "public", False):
+        compile_command.extend(["--input", "publication=public"])
     for path in dict.fromkeys(font_paths):
         compile_command.extend(["--font-path", path])
     compile_command.extend([str(temporary_source), str(pdf)])

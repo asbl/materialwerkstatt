@@ -17,7 +17,6 @@ def _pandoc_highlights_typst() -> bool:
 @pytest.mark.skipif(not all(shutil.which(exe) for exe in ("pandoc", "typst")), reason="Pandoc und Typst benötigt")
 def test_default_build_keeps_typst_partials_includes_and_pagebreak(tmp_path, monkeypatch):
     monkeypatch.delenv("MATERIAL_RENDERER", raising=False)
-    monkeypatch.setenv("QUARTO", "/kein/quarto")
     (tmp_path / "layout.typst").write_text(
         "$smoke-partial.typst()$\n\n$for(header-includes)$\n$header-includes$\n$endfor$\n\n$body$",
         encoding="utf-8",

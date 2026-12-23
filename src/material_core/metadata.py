@@ -4,7 +4,6 @@ import io
 import re
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -12,25 +11,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.resolver import implicit_resolvers
 
-
-@dataclass
-class Frontmatter:
-    prefix: str
-    header: str
-    closing: str
-    body: str
-
-
-def split_frontmatter(text: str) -> Frontmatter | None:
-    opening = re.match(r"\A(?:\ufeff)?---[^\S\r\n]*\r?\n", text)
-    if opening is None:
-        return None
-    closing = re.search(r"(?m)^(?:---|\.\.\.)[^\S\r\n]*(?:\r?\n|\Z)", text[opening.end():])
-    if closing is None:
-        return None
-    start = opening.end() + closing.start()
-    end = opening.end() + closing.end()
-    return Frontmatter(text[:opening.end()], text[opening.end():start], text[start:end], text[end:])
+from material_core.frontmatter import Frontmatter as Frontmatter, split_frontmatter
 
 
 _parser_local = threading.local()

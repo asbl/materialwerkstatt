@@ -1,8 +1,8 @@
 """Richtlinie fuer eingebaute und private Vorlagen.
 
 Vorlagen sind standardmaessig privat. Eingebaut (und damit versionierbar) ist nur, was in
-`src/quarto/builtin-templates.json` steht und in `src/quarto/templates/` bzw.
-`src/quarto/template-releases/` liegt. Die Aufnahme erfolgt ausdruecklich ueber
+`src/support/builtin-templates.json` steht und in `src/support/templates/` bzw.
+`src/support/template-releases/` liegt. Die Aufnahme erfolgt ausdruecklich ueber
 `freigeben()` (`inv template-freigeben`), nie implizit.
 
 Kommandozeile (auch fuer den pre-commit-Hook):
@@ -35,7 +35,7 @@ class PolicyError(ValueError):
 
 
 def paths(root: Path) -> dict[str, Path]:
-    support = root / "src/quarto"
+    support = root / "src/support"
     private = support / private_dirname()
     return {
         "support": support,
@@ -160,12 +160,12 @@ def tracked_outside_manifest(root: Path) -> list[str]:
     manifest = load_manifest(root)
     stems = set(manifest["release-stems"])
     wanted = referenced_layouts(root, [s for s in stems if (where["releases"] / s).is_dir()])
-    result = subprocess.run(["git", "ls-files", "-z", "--", "src/quarto/templates", "src/quarto/template-releases"],
+    result = subprocess.run(["git", "ls-files", "-z", "--", "src/support/templates", "src/support/template-releases"],
                             cwd=root, capture_output=True, text=True, check=True)
     problems = []
     for name in filter(None, result.stdout.split("\0")):
         parts = Path(name).parts
-        if parts[:3] == ("src", "quarto", "templates"):
+        if parts[:3] == ("src", "support", "templates"):
             if "/".join(parts[3:]) not in manifest["templates"]:
                 problems.append(name)
         elif len(parts) > 3 and parts[3] not in {"layouts", "contexts"} and parts[3] not in stems:
@@ -232,7 +232,7 @@ def freigeben(root: Path, name: str, *, lizenz_bestaetigt: bool, dry_run: bool =
     for path in files:
         if path.suffix in {".typst", ".tex"}:
             for font in sorted(set(FONT.findall(path.read_text(encoding="utf-8")))):
-                notes.append(f"Schrift {font!r} in {path.name}: Lizenz und Bereitstellung pruefen (gebuendelt sind nur OFL-Schriften unter src/quarto/fonts).")
+                notes.append(f"Schrift {font!r} in {path.name}: Lizenz und Bereitstellung pruefen (gebuendelt sind nur OFL-Schriften unter src/support/fonts).")
     if blockers:
         raise PolicyError("Freigabe abgelehnt:\n  " + "\n  ".join(blockers))
     if dry_run:

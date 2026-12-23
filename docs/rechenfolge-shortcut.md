@@ -5,7 +5,7 @@ und beschrifteten Pfeilen. Er eignet sich für Potenzen, additive Folgen,
 Bruchfolgen oder mehrschrittige Rechnungen. Die Inhalte bleiben als Text in der
 QMD-Datei bearbeitbar. Die Darstellung übernimmt die Farben der Arbeitsblattvorlage.
 
-Der Filter `src/quarto/filters/rechenfolge.lua` ist in `_quarto.yml` registriert.
+Der Filter `src/support/filters/rechenfolge.lua` ist in `_quarto.yml` registriert.
 Für Dokumente außerhalb des Projekts den Filter zusätzlich einbinden; die
 Typst-Vorlage muss die Farbvariablen `primary` und `primary-light` bereitstellen.
 

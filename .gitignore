@@ -81,10 +81,10 @@ audit/
 
 # --- Private Vorlagen, Designs und Assets ------------------------------------------------
 # Vorlagen sind standardmaessig privat: neue Vorlagen, Freigaben, Designs, Schriften,
-# Hooks und Tests entstehen unter src/quarto/_local/. In den eingebauten Ordnern liegt nur,
-# was in src/quarto/builtin-templates.json steht (`inv template-freigeben`).
+# Hooks und Tests entstehen unter src/support/_local/. In den eingebauten Ordnern liegt nur,
+# was in src/support/builtin-templates.json steht (`inv template-freigeben`).
 **/_local/
-/src/quarto/template-releases/*/drafts/
+/src/support/template-releases/*/drafts/
 
 # --- Interne Berichte und lokale Notizen -------------------------------------------------
 /docs/audits/

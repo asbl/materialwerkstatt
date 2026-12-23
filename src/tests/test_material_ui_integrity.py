@@ -56,7 +56,7 @@ def test_artifact_cleanup_preserves_authored_sources(client, tmp_path, monkeypat
 def test_cli_build_uses_document_manifest_and_preserves_sources(tmp_path, monkeypatch):
     import project_tasks
 
-    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
+    monkeypatch.delenv("MATERIAL_RENDERER", raising=False)
     monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
     monkeypatch.setattr(project_tasks, "_build_tikz_svg_assets", lambda: None)
     source = tmp_path / "blatt.test.qmd"
@@ -69,7 +69,9 @@ def test_cli_build_uses_document_manifest_and_preserves_sources(tmp_path, monkey
     def render(command, **kwargs):
         from test_material_ui import write_pdf, staged_pdf
 
-        Path(command[2]).with_suffix(".tex").write_text("Generiert", encoding="utf-8")
+        target = Path(command[-1])
+        if target.suffix in {".tex", ".typ"}:
+            target.write_text("Generiert", encoding="utf-8")
         write_pdf(staged_pdf(command))
         return subprocess.CompletedProcess(command, 0, stdout="")
 

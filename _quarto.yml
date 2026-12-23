@@ -1,6 +1,5 @@
 project:
   type: default
-  pre-render: python3 src/quarto_render_guard.py
   # Bewusst feste Tiefen statt **-Globs: Jedes ** in den Render-Mustern
   # veranlasst Quarto, den gesamten Projektbaum zu durchlaufen (inklusive
   # ignorierter Verzeichnisse wie unterricht/kurse/build mit ueber 200000
@@ -56,16 +55,16 @@ project:
     - /unterricht/sachkunde/*/*/*/*/*.qmd
 
 filters:
-  - src/quarto/filters/exam.lua
-  - src/quarto/filters/rechenfolge.lua
-  - src/quarto/filters/antwortfelder.lua
-  - src/quarto/filters/autorenlayout.lua
+  - src/support/filters/exam.lua
+  - src/support/filters/rechenfolge.lua
+  - src/support/filters/antwortfelder.lua
+  - src/support/filters/autorenlayout.lua
 
 template-partials:
-  - src/quarto/templates/student-fields.typst
-  - src/quarto/templates/slide-layout.typst
-  - src/quarto/templates/exam-functions.typst
-  - src/quarto/templates/worksheet-design.typst
+  - src/support/templates/student-fields.typst
+  - src/support/templates/slide-layout.typst
+  - src/support/templates/exam-functions.typst
+  - src/support/templates/worksheet-design.typst
 
 format:
   pdf:
@@ -73,12 +72,12 @@ format:
     keep-tex: true
     pdf-engine: pdflatex
     papersize: a4
-    template: src/quarto/templates/latex-template.tex
-    include-in-header: src/quarto/templates/exam-header.tex
+    template: src/support/templates/latex-template.tex
+    include-in-header: src/support/templates/exam-header.tex
   typst:
     font-paths:
-      - src/quarto/fonts/static
-      - src/quarto/_local/fonts
+      - src/support/fonts/static
+      - src/support/_local/fonts
 
 execute:
   echo: true

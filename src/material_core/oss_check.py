@@ -5,7 +5,7 @@ Prueft die von Git verwalteten Dateien (oder nur die fuer den Commit vorgemerkte
 * Pfade, die nie ins Werkzeug-Repo gehoeren (Zugangsdaten, Unterrichtsmaterial, personenbezogene
   Daten, private Plugins und Vorlagen, PDFs/Office-Dateien),
 * absolute Benutzerpfade (`/home/<name>/`, `/Users/<name>/`) und fremde E-Mail-Adressen,
-* Begriffe aus den optionalen privaten Sperrlisten (`src/quarto/_local/oss-denylist.txt` fuer
+* Begriffe aus den optionalen privaten Sperrlisten (`src/support/_local/oss-denylist.txt` fuer
   persoenliche Bezuege, `brand-denylist.txt` fuer Fremdmarken; eine Regex je Zeile, `#` kommentiert),
 * Verstoesse gegen die Vorlagen-Richtlinie (`material_core.template_policy`).
 
@@ -50,7 +50,7 @@ SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".ttf", ".otf
                  ".zip", ".h5p", ".mo", ".pyc"}
 SKIP_PATHS = re.compile(r"(^|/)(package-lock\.json|node_modules/|dist/|editor\.bundle\.js$|OFL\.txt$|LICENSE[^/]*$|NOTICE[^/]*$)")
 # Eingefrorene Freigaben sind unveraenderlich (Pruefsummen): Inhalt dort nur auf Bilddaten pruefen, nicht auf Namen.
-IMMUTABLE = re.compile(r"^src/quarto/template-releases/")
+IMMUTABLE = re.compile(r"^src/support/template-releases/")
 ALLOW_FILE = "oss-allow.txt"   # privat, optional: je Zeile eine Pfad-Regex, die von den Namenspruefungen ausgenommen ist
 # Dateien, in denen der Urhebername bewusst steht.
 IDENTITY_FILES = {"LICENSE", "src/sph_login/LICENSE", "pyproject.toml", "src/sph_login/pyproject.toml"}
@@ -87,10 +87,10 @@ def _read_lines(root: Path, name: str, *, staged: bool) -> list[str] | None:
 
 
 def _patterns(root: Path, name: str) -> list[re.Pattern]:
-    path = root / "src/quarto" / private_dirname() / name
+    path = root / "src/support" / private_dirname() / name
     if not path.is_file() and root == workspace.CODE_ROOT:
         # Mit eigenem Inhaltsordner liegen die privaten Sperrlisten dort.
-        path = workspace.root() / "src/quarto" / private_dirname() / name
+        path = workspace.root() / "src/support" / private_dirname() / name
     if not path.is_file():
         return []
     return [re.compile(line.strip(), re.IGNORECASE) for line in path.read_text(encoding="utf-8").splitlines()

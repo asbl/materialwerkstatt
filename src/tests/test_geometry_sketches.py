@@ -12,7 +12,7 @@ from requirements import needs_content
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FILTER = ROOT / "src/quarto/filters/exam.lua"
+FILTER = ROOT / "src/support/filters/exam.lua"
 SVG = {"svg": "http://www.w3.org/2000/svg"}
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
@@ -296,9 +296,9 @@ def test_self_diagnosis_renders_two_native_landscape_pages(tmp_path):
     assert "importseite" not in content
     document = tmp_path / source.name
     document.write_text(
-        content.replace("- exam.lua", f"- {ROOT}/src/quarto/filters/exam.lua")
-        .replace("template: latex-template.tex", f"template: {ROOT}/src/quarto/templates/latex-template.tex")
-        .replace("include-in-header: exam-header.tex", f"include-in-header: {ROOT}/src/quarto/templates/exam-header.tex"),
+        content.replace("- exam.lua", f"- {ROOT}/src/support/filters/exam.lua")
+        .replace("template: latex-template.tex", f"template: {ROOT}/src/support/templates/latex-template.tex")
+        .replace("include-in-header: exam-header.tex", f"include-in-header: {ROOT}/src/support/templates/exam-header.tex"),
         encoding="utf-8",
     )
     pdf = BuildService(tmp_path, subprocess.run).build_document(document).pdf_path

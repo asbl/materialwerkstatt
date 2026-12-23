@@ -11,15 +11,15 @@ def _fake(key, level, ok, packages=None, **extra):
 def test_plan_sammelt_fehlendes_je_paketmanager():
     results = [
         _fake("git", "basis", False, {"apt": ["git"], "pacman": ["git"]}),
-        _fake("quarto", "bauen", False, {}, aur=["quarto-cli-bin"], hint="url"),
+        _fake("editor", "bauen", False, {}, aur=["editor-aur"], hint="url"),
         _fake("typst", "empfohlen", True, {"pacman": ["typst"]}),
     ]
     plan = systemcheck.install_plan(results, "pacman")
     assert plan["packages"] == ["git"]
-    assert plan["aur"] == ["quarto-cli-bin"]
+    assert plan["aur"] == ["editor-aur"]
     assert systemcheck.install_command(plan) == "sudo pacman -S --needed git"
     apt = systemcheck.install_plan(results, "apt")
-    assert apt["manual"] == [("quarto", "url")]
+    assert apt["manual"] == [("editor", "url")]
 
 
 def test_optionales_nur_mit_stufe():
@@ -45,4 +45,4 @@ def test_default_build_requires_pandoc_and_typst(monkeypatch):
     tools = {tool["key"]: tool for tool in systemcheck.check_tools()}
     assert tools["pandoc"]["level"] == "bauen"
     assert tools["typst"]["level"] == "bauen"
-    assert tools["quarto"]["level"] == "optional"
+    assert "quarto" not in tools

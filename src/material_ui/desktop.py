@@ -49,7 +49,7 @@ def state_home() -> Path:
 def application_version() -> str:
     digest = hashlib.sha256()
     source_root = Path(__file__).resolve().parent.parent
-    sources = [source_root / "quarto_render_guard.py"]
+    sources = []
     for package in ("material_ui", "material_core", "course_sync", "excalideck"):
         for directory, names, files in os.walk(source_root / package):
             names[:] = [name for name in names if name not in {"node_modules", "dist", "__pycache__"}]

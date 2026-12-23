@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,11 +25,40 @@ def outside(bounds, canvas, tolerance):
             or bounds[2] > canvas[2] + tolerance or bounds[3] > canvas[3] + tolerance)
 
 
+def empty_last_page(pdf):
+    """Ignore recurring running heads and page numbers, but preserve writing areas."""
+    if len(pdf) < 2:
+        return False
+
+    def margin_text(page):
+        texts = set()
+        for x0, y0, x1, y1, text, *_ in page.get_text("blocks"):
+            if y1 <= page.rect.height * .12 or y0 >= page.rect.height * .88:
+                texts.add(re.sub(r"\d+", "#", text.strip()))
+            elif text.strip():
+                return None
+        return texts
+
+    last = pdf[-1]
+    if last.get_image_info() or last.get_drawings() or last.first_widget or last.first_annot:
+        return False
+    footer = margin_text(last)
+    if footer is None:
+        return False
+    previous = pdf[-2]
+    repeated = {re.sub(r"\d+", "#", text.strip()) for _, y0, _, y1, text, *_ in previous.get_text("blocks")
+                if y1 <= previous.rect.height * .12 or y0 >= previous.rect.height * .88}
+    return footer <= repeated
+
+
 @lru_cache(maxsize=32)
 def _pdf_checks(path, mtime, size, slides):
     issues = []
     try:
         with pymupdf.open(path) as pdf:
+            if not slides and empty_last_page(pdf):
+                issues.append(issue("pdf", "empty-last-page", len(pdf), "Leere Schlussseite",
+                                    f"Seite {len(pdf)} enthält keinen erkennbaren Inhalt. Seitenumbruch prüfen."))
             for index, page in enumerate(pdf):
                 canvas = page.rect * page.derotation_matrix
                 minimum = MIN_SLIDE_FONT if slides and abs(canvas.width / canvas.height - 16 / 9) < .1 else MIN_PDF_FONT

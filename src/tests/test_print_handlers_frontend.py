@@ -50,6 +50,40 @@ def test_print_button_offers_plugin_handler_before_browser_dialog():
     assert "plugin-print-handlers" in json.loads((STATIC / "api-contract.json").read_text())["capabilities"]
 
 
+def test_browser_print_uses_current_preview_only():
+    if not shutil.which("node"):
+        pytest.skip("Node.js ist nicht installiert")
+    source = (STATIC / "app.js").read_text(encoding="utf-8")
+    body = source[source.index("async function browserPrintPdf("):source.index("function setStatus(")]
+    script = """
+import assert from 'node:assert/strict';
+const url = new URL('http://localhost/api/pdf?path=test.pdf&v=1');
+const calls = [];
+const state = {};
+const elements = { pdfPreview: { src: url.href + '#toolbar=0', contentWindow: {
+  focus: () => calls.push('focus'), print: () => calls.push('print'),
+} } };
+class CustomEvent { constructor(type) { this.type = type; } }
+const document = { dispatchEvent: event => calls.push(event.type) };
+const setStatus = () => calls.push('status');
+const window = { open: () => calls.push('open') };
+""" + body + """
+await browserPrintPdf(url);
+assert.deepEqual(calls, ['focus', 'print', 'material:print-started']);
+calls.length = 0;
+elements.pdfPreview.src = url.href + '2';
+await browserPrintPdf(url);
+assert.deepEqual(calls, ['status']);
+calls.length = 0;
+elements.pdfPreview.src = url.href;
+elements.pdfPreview.contentWindow.print = () => { throw new Error('blocked'); };
+await browserPrintPdf(url);
+assert.deepEqual(calls, ['focus', 'status', 'open']);
+"""
+    result = run_node(["--input-type=module", "-e", script])
+    assert result.returncode == 0, result.stderr
+
+
 def test_print_started_event_fires_exactly_once_per_print():
     source = (STATIC / "app.js").read_text(encoding="utf-8")
     start = source.index("async function printCurrentPdf()")

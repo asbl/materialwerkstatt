@@ -1,6 +1,6 @@
 """Tests, die zu den Inhalten gehoeren: je Kurs `tests/` und die privaten Vorlagentests.
 
-Sie liegen im Inhaltsordner (`unterricht/kurse/<kurs>/tests/`, `src/quarto/_local/tests/`) und
+Sie liegen im Inhaltsordner (`unterricht/kurse/<kurs>/tests/`, `src/support/_local/tests/`) und
 laufen mit dem Code aus dem Programmverzeichnis.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ def directories(root: Path, course: str = "") -> list[Path]:
     if course:
         found = [root / "unterricht" / "kurse" / course / "tests"]
     else:
-        found = [*sorted(root.glob("unterricht/kurse/*/tests")), root / "src" / "quarto" / "_local" / "tests"]
+        found = [*sorted(root.glob("unterricht/kurse/*/tests")), root / "src" / "support" / "_local" / "tests"]
     return [path for path in found if path.is_dir()]
 
 

@@ -20,7 +20,6 @@ def _within(path: Path, base: Path) -> bool:
 @dataclass(frozen=True)
 class AppConfig:
     root: Path
-    quarto: str = "quarto"
     preview_port: int = 8767
     qmd_cache_ttl: float = 15.0
     course_cache_ttl: float = 5.0

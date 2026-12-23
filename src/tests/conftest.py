@@ -9,7 +9,7 @@ import pytest
 # Tests laufen immer im Programmverzeichnis, nie im eingestellten Inhaltsordner des Rechners.
 os.environ["MATERIAL_HOME"] = str(Path(__file__).resolve().parents[2])
 
-EXAM_LUA_FILTER = Path(__file__).resolve().parents[1] / "quarto/filters/exam.lua"
+EXAM_LUA_FILTER = Path(__file__).resolve().parents[1] / "support/filters/exam.lua"
 
 
 @pytest.fixture(autouse=True)

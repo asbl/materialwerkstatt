@@ -91,7 +91,7 @@ def test_direct_build_publishes_pdf_and_uses_multiple_latex_passes(tmp_path, mon
     assert result.pdf_path == tmp_path / "build/pdf/ausgabe.pdf"
     assert (service.build_dir(source) / "doc.tex").read_text() == "LaTeX"
     assert service.pdf_is_current(source)
-    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
+    monkeypatch.setenv("MATERIAL_RENDERER", "auto")
     assert not service.pdf_is_current(source)
 
 
@@ -165,18 +165,20 @@ def test_direct_html_and_pdf_build_publish_together_and_track_html(tmp_path, mon
     project_tasks._manifest_eintrag_setzen(manifest, source, result.source_revision, result.pdf_path)
     assert project_tasks._build_ist_aktuell(manifest, source)
 
+    # Die veröffentlichte PDF kann bereits die Druckempfehlung /Duplex enthalten.
+    published_pdf = result.pdf_path.read_bytes()
     reject_html = True
     with pytest.raises(BuildFailure) as failure:
         service.build_document(source)
     assert "HTML-Fehler" in failure.value.result.stdout
     assert result.html_path.read_text() == html
-    assert result.pdf_path.read_bytes() == pdf_bytes
+    assert result.pdf_path.read_bytes() == published_pdf
     result.html_path.unlink()
     assert service.pdf_is_current(source) is False
     assert not project_tasks._build_ist_aktuell(manifest, source)
 
 
-def test_pandoc_error_does_not_retry_with_quarto(tmp_path, monkeypatch):
+def test_pandoc_error_is_not_retried(tmp_path, monkeypatch):
     monkeypatch.setenv("MATERIAL_RENDERER", "pandoc")
     source = tmp_path / "doc.qmd"
     source.write_text("# Inhalt")
@@ -225,7 +227,7 @@ def test_direct_build_saves_figures_from_the_lua_media_bag(tmp_path, monkeypatch
     monkeypatch.setenv("MATERIAL_RENDERER", "pandoc")
     source = tmp_path / "figure.qmd"
     source.write_text("---\nfilters: [exam.lua]\n---\n\n[Einheitskreis 45]\n")
-    bundled_filter = Path(__file__).resolve().parents[1] / "quarto/filters/exam.lua"
+    bundled_filter = Path(__file__).resolve().parents[1] / "support/filters/exam.lua"
     shutil.copyfile(bundled_filter, tmp_path / "exam.lua")
     with pymupdf.open() as pdf:
         pdf.new_page()

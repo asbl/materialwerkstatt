@@ -1,5 +1,7 @@
 # Plan: Online-Material auf dem eigenen Server (material.it-teaching.de)
 
+> Historischer Plan. Für den aktuellen [Classroom-Veröffentlichungsweg](gemeinsam-veroeffentlichen.md) gelten die dort beschriebenen API- und Release-Regeln.
+
 Stand: 2026-12-04. Dieser Plan baut auf `docs/online-uebungen-klasse-5-plan.md` auf, ersetzt aber
 die Plattformfrage: **eigener Server statt Moodle/LearningView**. Entscheidungen aus dem Thread:
 
@@ -118,7 +120,7 @@ veröffentlichten Stand erfordert eine neue Vorschau. HTTPS verwendet dafür
 `PUT /api/publish` und benötigt den passenden Stand des Online-Servers.
 Bei rsync zeigt `OM_PUBLISH_TARGET` auf das Webroot oder den Ordner der gewählten
 Klasse. Das Ziel ist lokal oder über SSH erreichbar und benötigt `flock` und
-`sha256sum`. Beide Übertragungswege sperren das Webroot-Verzeichnis am Ziel.
+`sha256sum`. Nur rsync arbeitet direkt mit einem Dateibestand. Classroom verwaltet den Release atomar.
 
 Publish erzeugt unter `build/online/<klasse>/` (analog lernstand-`export.py`: Lock, Revisions-Hashes
 gegen zwischenzeitliche Änderungen):

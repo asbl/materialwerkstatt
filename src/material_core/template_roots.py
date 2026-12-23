@@ -2,16 +2,16 @@
 
 Grundregel: Vorlagen sind standardmaessig **privat**. Neue Vorlagen, Layout-Partials,
 Freigaben (Releases) und Designs entstehen im ignorierten privaten Ordner
-`src/quarto/_local/` (Unterordner `templates/`, `template-releases/`, ...), der wie der
-eingebaute Bestand funktioniert, aber nie versioniert wird. In `src/quarto/templates/`
-und `src/quarto/template-releases/` liegt nur, was ausdruecklich freigegeben wurde
-(`inv template-freigeben`) und in `src/quarto/builtin-templates.json` eingetragen ist.
+`src/support/_local/` (Unterordner `templates/`, `template-releases/`, ...), der wie der
+eingebaute Bestand funktioniert, aber nie versioniert wird. In `src/support/templates/`
+und `src/support/template-releases/` liegt nur, was ausdruecklich freigegeben wurde
+(`inv template-freigeben`) und in `src/support/builtin-templates.json` eingetragen ist.
 
 Eine Vorlage wird ueber ihren Dateinamen aufgeloest; der logische Pfad
-`src/quarto/templates/<name>` bleibt fuer Oberflaeche und Frontmatter stabil, auch wenn die
+`src/support/templates/<name>` bleibt fuer Oberflaeche und Frontmatter stabil, auch wenn die
 Datei physisch im privaten Ordner liegt.
 
-Der private Ordnername ist ueber `MATERIAL_PRIVATE_DIR` (relativ zu `src/quarto/`)
+Der private Ordnername ist ueber `MATERIAL_PRIVATE_DIR` (relativ zu `src/support/`)
 ueberschreibbar; Tests setzen ihn auf einen nicht vorhandenen Ordner, um den oeffentlichen
 Bestand ohne private Vorlagen zu pruefen.
 """
@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 from material_core import workspace
 
-SUPPORT = workspace.root() / "src" / "quarto"
+SUPPORT = workspace.root() / "src" / "support"
 PRIVATE_DIR_ENV = "MATERIAL_PRIVATE_DIR"
 DEFAULT_PRIVATE_DIR = "_local"
 BUILTIN_MANIFEST = "builtin-templates.json"
@@ -31,7 +31,7 @@ def private_dirname() -> str:
     value = os.environ.get(PRIVATE_DIR_ENV) or DEFAULT_PRIVATE_DIR
     path = Path(value)
     if path.is_absolute() or ".." in path.parts:
-        raise ValueError(f"{PRIVATE_DIR_ENV} muss ein relativer Ordnername unterhalb von src/quarto sein.")
+        raise ValueError(f"{PRIVATE_DIR_ENV} muss ein relativer Ordnername unterhalb von src/support sein.")
     return path.as_posix()
 
 
@@ -116,9 +116,9 @@ def sibling(path: Path, name: str, support: Path = SUPPORT) -> Path:
 
 
 def logical_relative(path: Path, support: Path = SUPPORT) -> str:
-    """Pfad relativ zu `src/quarto`, wobei der private Ordner dem eingebauten entspricht.
+    """Pfad relativ zu `src/support`, wobei der private Ordner dem eingebauten entspricht.
 
-    `src/quarto/_local/templates/x.typst` wird zu `templates/x.typst`; dadurch bleiben
+    `src/support/_local/templates/x.typst` wird zu `templates/x.typst`; dadurch bleiben
     Layout-Hashes (Pruefsummen ueber diese Namen) unabhaengig vom physischen Ort.
     """
     resolved = Path(path).resolve()

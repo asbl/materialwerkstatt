@@ -74,7 +74,8 @@ def test_title_sheet_centers_heading_for_all_designs(tmp_path, design):
 
 @pytest.mark.parametrize("value", ["unbekannt", "../retro", ["retro"], 17])
 def test_invalid_design_reports_error(tmp_path, value):
-    source = tmp_path / "slide.qmd"
+    # Nur ausdrückliche Foliendateien (slide.qmd) weichen auf das Standarddeck aus.
+    source = tmp_path / "outline.qmd"
     source.write_text(f"---\ndeck-design: {json.dumps(value)}\n---\n## Folie\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Design|design"):
         generate_deck(source)
@@ -106,9 +107,15 @@ def test_explicit_design_rebuild_backs_up_annotations(tmp_path):
     rebuilt, backup, _ = service.rebuild(source)
     assert backup.read_bytes() == previous
     assert rebuilt.read_bytes() != previous
-    updated = rebuilt.read_bytes()
+    # Ein unbekanntes Design führt bei slide.qmd zum Standarddeck, frühere Sicherungen bleiben.
     write_outline(source, "unbekannt")
-    with pytest.raises(ValueError, match="Unbekanntes|Template"):
-        service.rebuild(source)
-    assert rebuilt.read_bytes() == updated
+    service.rebuild(source)
     assert backup.read_bytes() == previous
+
+
+def test_deck_design_gilt_auch_ohne_vorlage(tmp_path):
+    from material_core.designs import resolved_slide_design
+    source = write_outline(tmp_path / "slide.qmd", "retro")
+    assert resolved_slide_design(source.read_text(encoding="utf-8"), source)["id"] == "retro"
+    source.write_text("## Folie\n", encoding="utf-8")
+    assert resolved_slide_design(source.read_text(encoding="utf-8"), source) is None

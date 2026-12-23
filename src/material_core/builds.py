@@ -18,7 +18,6 @@ from urllib.parse import unquote
 
 from material_core.filesystem import atomic_copy_file, atomic_write_text, text_revision
 from material_core.render_inputs import render_content, resolve_render_path
-from quarto_render_guard import managed_render_environment
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from material_core.metadata import enforce_min_fontsize, output_filename, read_metadata, split_frontmatter, template_value, yaml_parser
@@ -68,40 +67,19 @@ class BuildFailure(ValueError):
         self.result = result
 
 
-def _concurrent_render_race(output: str, own_copy: Path) -> bool:
-    """Renderfehler durch eine parallel verschwundene Renderkopie einer anderen Baustelle.
-
-    Quartos Projektkontext listet Eingabedateien in zwei getrennten Verzeichnis-
-    laeufen (Include- und Exclude-Globs). Eine Renderkopie, die zwischen diesen
-    Laeufen angelegt oder entfernt wird, bleibt ohne Exclude-Ausschluss in der
-    Include-Liste und laesst den Render mit NotFound scheitern. Ein erneuter
-    Versuch loest das zuverlaessig auf, weil die Kopie dann nicht mehr existiert.
-    """
-    return any(
-        "material-ui-render-" in line and "NotFound" in line and own_copy.name not in line
-        for line in output.splitlines()
-    )
-
-
 RENDER_LOCK_TIMEOUT = float(os.environ.get("MATERIAL_RENDER_LOCK_TIMEOUT", "120"))
 
-# Obergrenze fuer einen einzelnen Quarto-Render. Der Projektstart kostet in
-# grossen Materialbestaenden schon ohne eigentliche Arbeit Dutzende Sekunden,
-# parallel laufende Builds vervielfachen das. Ein zu knappes Limit macht aus
+# Obergrenze fuer einen einzelnen Render. Ein zu knappes Limit macht aus
 # einem langsamen Render einen harten Fehlschlag statt einer Vorschau.
 RENDER_TIMEOUT = float(os.environ.get("MATERIAL_RENDER_TIMEOUT", "300"))
 
 
 @contextmanager
 def render_lock(root: Path, timeout: float = RENDER_LOCK_TIMEOUT, *, shared: bool = False):
-    """Prozessuebergreifende Serialisierung von Quarto-Rendern.
+    """Prozessuebergreifende Serialisierung von Rendern.
 
-    Quartos Projektkontext scannt das gesamte Repo; zwei parallel laufende
-    Renderkopien (z. B. inv build und Material-UI) bringen einander mit
-    NotFound-Fehlern aus dem Takt (siehe _concurrent_render_race). Das Lock
-    im zentralen Build-Ordner koordiniert alle BuildService-Nutzer.
-    Ein Quarto-Build wartet auf direkten LaTeX-Builds; zwei direkte
-    LaTeX-Builds dürfen die gemeinsame Sperre teilen.
+    Das Lock im zentralen Build-Ordner koordiniert alle BuildService-Nutzer;
+    zwei direkte LaTeX-Builds duerfen die gemeinsame Sperre teilen.
     """
     try:
         import fcntl
@@ -202,9 +180,9 @@ class BuildService:
         return value
 
     def render_environment(self, text):
-        env = managed_render_environment()
-        # Also discover bundled faces for managed renders outside Quarto's project
-        # tree (e.g. previews). Do not rely on a user's installed font versions.
+        env = dict(os.environ)
+        # Also discover bundled faces for renders outside the project tree
+        # (e.g. previews). Do not rely on a user's installed font versions.
         fonts = template_roots.SUPPORT / "fonts/static"
         if fonts.is_dir():
             env["TYPST_FONT_PATHS"] = os.pathsep.join(
@@ -220,10 +198,10 @@ class BuildService:
         return env
 
     def render_text(self, source: Path, text: str) -> str:
-        """Gestaltete Vorlagen bringen ihre Abhängigkeiten auch ohne Quarto-Projekt mit.
+        """Gestaltete Vorlagen bringen ihre Abhängigkeiten auch eigenständig mit.
 
         Vorlagen und Filter werden anhand ihres Dateinamens gegen
-        src/quarto/templates bzw. src/quarto/filters aufgelöst, damit das
+        src/support/templates bzw. src/support/filters aufgelöst, damit das
         Frontmatter nur den Dateinamen nennen muss statt eines von der
         Ordnertiefe der Quelle abhängigen Relativpfads (der dann bei jeder
         Verschiebung neu gezählt werden müsste).
@@ -321,7 +299,7 @@ class BuildService:
             return f"---\n{header.getvalue()}---\n\n{text}"
         return f"{parts.prefix}{header.getvalue()}{parts.closing}{parts.body}"
 
-    def render_signature(self, source: Path, text: str) -> str:
+    def render_signature(self, source: Path, text: str, *, variant="standard", answers=False) -> str:
         """Ausgabeinhalt und deklarierte Abhängigkeiten, ohne reine Indexfelder."""
         from material_core.template_roots import find_template, sibling
         from material_core.template_versions import TemplateVersions
@@ -334,21 +312,24 @@ class BuildService:
         if reference:
             digest.update(versions.path(reference).read_bytes())
         dependencies = set()
+        from material_core.variants import FILTER, MARKERS
+        if MARKERS.search(text):
+            digest.update(f"{variant}:{answers}".encode())
+            dependencies.update((FILTER, FILTER.with_suffix(".py")))
         visited = set()
         support = template_roots.SUPPORT
         renderer = os.environ.get("MATERIAL_RENDERER", "pandoc")
         digest.update(renderer.encode("utf-8"))
-        if renderer in {"auto", "pandoc"}:
-            for variable, default in (("PANDOC", "pandoc"), ("TYPST", "typst"), ("PDFLATEX", "pdflatex"),
-                                      ("LUALATEX", "lualatex"), ("XELATEX", "xelatex"),
-                                      ("", "rsvg-convert")):
-                executable = shutil.which(os.environ.get(variable, default))
-                if executable:
-                    stat = Path(executable).stat()
-                    digest.update(repr((executable, stat.st_mtime_ns, stat.st_size)).encode("utf-8"))
-            dependencies.update(Path(__file__).with_name(name)
-                                for name in ("pandoc_latex.py", "pandoc_typst.py", "latex_assets.lua",
-                                             "html_links.lua", "pagebreak.lua", "typst_headings.lua", "typst_layout.lua"))
+        for variable, default in (("PANDOC", "pandoc"), ("TYPST", "typst"), ("PDFLATEX", "pdflatex"),
+                                  ("LUALATEX", "lualatex"), ("XELATEX", "xelatex"),
+                                  ("", "rsvg-convert")):
+            executable = shutil.which(os.environ.get(variable, default))
+            if executable:
+                stat = Path(executable).stat()
+                digest.update(repr((executable, stat.st_mtime_ns, stat.st_size)).encode("utf-8"))
+        dependencies.update(Path(__file__).with_name(name)
+                            for name in ("pandoc_latex.py", "pandoc_typst.py", "latex_assets.lua",
+                                         "html_links.lua", "pagebreak.lua", "typst_headings.lua", "typst_layout.lua"))
         dependencies.update((support / "filters").glob("*.lua"))
         dependencies.add(support / "fonts/static-manifest.json")
         dependencies.update((support / "fonts/static").rglob("*.ttf"))
@@ -461,71 +442,69 @@ class BuildService:
         except (OSError, ValueError):
             return False
 
-    def build_document(self, source: Path, *, quarto: str | None = None, snapshot: dict[str, str] | None = None,
+    def build_document(self, source: Path, *, snapshot: dict[str, str] | None = None,
                        before_publish=None, publish_lock=None, asset_builder=None, error_summary=None,
-                       allow_source_changes: bool = False) -> BuildResult:
+                       allow_source_changes: bool = False, comparison_pdf: Path | None = None,
+                       public: bool = False, variant="standard", answers=False) -> BuildResult:
         source = source.resolve()
         if not source.is_relative_to(self.root.resolve()) or source.suffix not in {".qmd", ".md"}:
             raise ValueError("Bitte eine Markdown-/QMD-Quelle innerhalb des Projekts wählen.")
-        executable = quarto or os.environ.get("QUARTO", "quarto")
-        command = [executable, "render", str(source)]
+        command = [os.environ.get("PANDOC", "pandoc"), str(source)]
         output = ""
         returncode = None
         source_revision = ""
         try:
             snapshot = snapshot if snapshot is not None else {"text": source.read_text(encoding="utf-8")}
             source_revision = snapshot.get("revision") or text_revision(snapshot["text"])
-            input_signature = self.render_signature(source, snapshot["text"])
+            special = variant != "standard" or answers
+            if special and (public or comparison_pdf is None):
+                raise ValueError("Varianten und Lösungen sind nur als lokale Vorschau verfügbar.")
+            input_signature = self.render_signature(source, snapshot["text"], variant=variant, answers=answers)
             renderer = os.environ.get("MATERIAL_RENDERER", "pandoc")
-            if renderer not in {"auto", "pandoc", "quarto"}:
-                raise ValueError("MATERIAL_RENDERER muss auto, pandoc oder quarto sein.")
+            if renderer not in {"auto", "pandoc"}:
+                raise ValueError("MATERIAL_RENDERER muss auto oder pandoc sein.")
             render_text = self.render_text(source, snapshot["text"])
-            direct = None
-            if renderer != "quarto":
-                from material_core.pandoc_latex import render_html, render_latex, resolve_pandoc
-                from material_core.pandoc_typst import render_typst
+            from material_core.pandoc_latex import render_html, render_latex, resolve_pandoc
+            from material_core.pandoc_typst import render_typst
 
-                direct = resolve_pandoc(self.root.resolve(), source, render_text)
-                if direct is None:
-                    raise ValueError("Ausgabeformat oder Quarto-spezifische Funktionen werden im direkten Pandoc-Build nicht unterstützt.")
+            direct = resolve_pandoc(self.root.resolve(), source, render_text)
+            if direct is None:
+                raise ValueError("Ausgabeformat oder nicht unterstützte Funktionen werden im direkten Pandoc-Build nicht unterstützt.")
+            if special:
+                from material_core.variants import configure
+                configure(direct, variant, answers)
+            if comparison_pdf is not None:
+                direct.html = None
+            if public:
+                if comparison_pdf is None or direct is None or direct.writer != "typst":
+                    raise ValueError("Öffentliche Vorlagen benötigen einen separaten Typst-Build.")
+                direct.public = True
+                direct.html = None
             existing = {path for path in self.artifact_candidates(source) if path.exists()}
             artifacts = []
             destination = self.pdf_dir(source) / self.configured_output_file(source).name
             html_path = self.build_dir(source) / f"{source.stem}.html" if direct is not None and direct.html is not None else None
-            lock = latex_render_slot(self.root, source, destination) if direct is not None else render_lock(self.root)
+            lock = latex_render_slot(self.root, source, destination)
             with lock, tempfile.TemporaryDirectory(dir=source.parent, prefix=".material-render-") as temporary:
                 (asset_builder or self.build_tikz_assets)(source.parent)
                 staging = Path(temporary)
                 filename = f"material-ui-render-{staging.name.removeprefix('.material-render-')}.pdf"
-                snapshot_source = source.parent / Path(filename).with_suffix(".qmd")
                 staged_html = staging / "document.html"
-                command = [executable, "render", str(snapshot_source), "--output", filename]
                 try:
                     environment = self.render_environment(snapshot["text"])
-                    if direct is not None:
-                        command = [os.environ.get("PANDOC", "pandoc"), f"--to={direct.writer}"]
-                        work = staging / direct.writer
-                        snapshot_source = work / source.with_suffix(".qmd").name
-                        if direct.writer == "typst":
-                            temporary_source = source.parent / f".material-render-{staging.name.removeprefix('.material-render-')}.typ"
-                            try:
-                                result = render_typst(direct, self.root, source, work, temporary_source,
-                                                      self.run_process, environment, RENDER_TIMEOUT)
-                            finally:
-                                temporary_source.unlink(missing_ok=True)
-                        else:
-                            result = render_latex(direct, source, work, self.run_process, environment, RENDER_TIMEOUT)
-                        command = result.args
+                    command = [os.environ.get("PANDOC", "pandoc"), f"--to={direct.writer}"]
+                    work = staging / direct.writer
+                    snapshot_source = work / source.with_suffix(".qmd").name
+                    if direct.writer == "typst":
+                        temporary_source = source.parent / f".material-render-{staging.name.removeprefix('.material-render-')}.typ"
+                        try:
+                            result = render_typst(direct, self.root, source, work, temporary_source,
+                                                  self.run_process, environment, RENDER_TIMEOUT)
+                        finally:
+                            temporary_source.unlink(missing_ok=True)
                     else:
-                        atomic_write_text(snapshot_source, render_text, overwrite=False)
-                        for _attempt in range(3):
-                            result = self.run_process(
-                                command, cwd=source.parent, text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=RENDER_TIMEOUT, check=False,
-                                env=environment,
-                            )
-                            if result.returncode == 0 or not _concurrent_render_race(result.stdout or "", snapshot_source):
-                                break
+                        result = render_latex(direct, source, work, self.run_process, environment, RENDER_TIMEOUT)
+                    command = result.args
                     output = result.stdout or ""
                     returncode = result.returncode
                     rendered = snapshot_source.with_suffix(".pdf")
@@ -546,9 +525,11 @@ class BuildService:
                     ) from error
                 finally:
                     snapshot_source.unlink(missing_ok=True)
-                    artifacts.extend(self.collect_snapshot_artifacts(snapshot_source, source))
-                self.relocate_build_artifacts([source], existing, include_pdf=False)
-                self.record_artifacts(source, artifacts)
+                    if comparison_pdf is None:
+                        artifacts.extend(self.collect_snapshot_artifacts(snapshot_source, source))
+                if comparison_pdf is None:
+                    self.relocate_build_artifacts([source], existing, include_pdf=False)
+                    self.record_artifacts(source, artifacts)
                 if returncode != 0:
                     message = error_summary(output) if error_summary is not None else f"Render fehlgeschlagen (Exitcode {returncode})."
                     raise ValueError(message)
@@ -560,6 +541,9 @@ class BuildService:
                 self.apply_print_preferences(staged_pdf, source)
                 if html_path is not None and (not staged_html.is_file() or not staged_html.stat().st_size):
                     raise ValueError("Render hat keine HTML-Ausgabe erzeugt.")
+                if comparison_pdf is not None:
+                    shutil.copyfile(staged_pdf, comparison_pdf)
+                    return BuildResult(comparison_pdf, source_revision, command, output, returncode)
 
                 def verify_revision():
                     if not allow_source_changes and text_revision(source.read_text(encoding="utf-8")) != source_revision:

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from flask import current_app, request
+from flask import current_app, request, send_file
 
 from material_ui.errors import InvalidInput
+from material_ui.storage import RevisionConflict
 
 
 def register_unit_routes(app, runtime):
@@ -18,6 +19,19 @@ def register_unit_routes(app, runtime):
             response = current_app.json.response(overview)
         response.set_etag(revision, weak=True)
         return response
+
+    @app.post('/api/units/offline')
+    def export_offline():
+        from material_ui.offline import offline_package
+        data = request.get_json(force=True)
+        try:
+            archive = offline_package(runtime, data)
+        except RevisionConflict:
+            raise
+        except ValueError as error:
+            raise InvalidInput(str(error)) from error
+        name = 'unterricht-lehrkraft.zip' if data.get('teacher') else 'unterricht.zip'
+        return send_file(archive, mimetype='application/zip', as_attachment=True, download_name=name)
 
     @app.get('/api/units/folders')
     def unit_folders():

@@ -14,9 +14,9 @@ pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc f
 
 @pytest.mark.parametrize("marker", ["[Schülerfelder]", "[Schuelerfelder 1cm]"])
 def test_foerderplan_template_renders_student_fields(tmp_path, marker):
-    shutil.copy(ROOT / "src/quarto/templates/foerderplan-template.typst", tmp_path)
-    shutil.copy(ROOT / "src/quarto/templates/student-fields.typst", tmp_path)
-    shutil.copy(ROOT / "src/quarto/filters/exam.lua", tmp_path)
+    shutil.copy(ROOT / "src/support/templates/foerderplan-template.typst", tmp_path)
+    shutil.copy(ROOT / "src/support/templates/student-fields.typst", tmp_path)
+    shutil.copy(ROOT / "src/support/filters/exam.lua", tmp_path)
     (tmp_path / "_quarto.yml").write_text(
         "project:\n  type: default\nfilters:\n  - exam.lua\ntemplate-partials:\n  - student-fields.typst\n", encoding="utf-8"
     )

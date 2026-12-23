@@ -64,9 +64,6 @@ kalender = [
 material-ui = "material_ui.desktop:main"
 course-sync = "course_sync.main:main"
 
-[tool.setuptools]
-py-modules = ["quarto_render_guard"]
-
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["course_sync*", "material_ui*", "wissensbasis*", "material_core*", "excalideck*"]
@@ -78,8 +75,8 @@ include = ["course_sync*", "material_ui*", "wissensbasis*", "material_core*", "e
 
 
 [tool.pytest.ini_options]
-# src/quarto/_local/tests: Tests privater Vorlagen (ignorierter Ordner, fehlt in oeffentlichen Klonen)
-testpaths = ["src/tests", "src/quarto/_local/tests"]
+# src/support/_local/tests: Tests privater Vorlagen (ignorierter Ordner, fehlt in oeffentlichen Klonen)
+testpaths = ["src/tests", "src/support/_local/tests"]
 pythonpath = ["src"]
 # /tmp ist auf diesem Rechner ein tmpfs (RAM): pytest-tmp_path darf nicht dorthin,
 # sonst fuellt ein kompletter Lauf (jede Test-Fixture seedet ~200 MB .h5p-runtime)

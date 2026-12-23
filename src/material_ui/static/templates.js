@@ -17,6 +17,14 @@ export function createTemplateController({ state, elements, getEditorText, setEd
   versionControls.innerHTML = `
     <label>Version <select data-template-version></select></label>
     <button type="button" data-template-edit>Template bearbeiten</button>
+    <details>
+      <summary>Arbeitsblattvarianten</summary>
+      <p>Basis, Standard und Erweiterung mit je einer Lösung. Nur lokale Vorschauen des Editorstands.</p>
+      <p>Markiere Blöcke mit <code>variante="basis"</code> oder <code>variante="erweiterung"</code>.
+      Lösungen stehen in einem eigenen Block <code>::: {.musterantwort}</code>.</p>
+      <button type="button" data-template-variants>Sechs PDFs erstellen</button>
+      <div data-template-files role="status"></div>
+    </details>
     <fieldset data-template-draft hidden>
       <legend>Neue Version · Entwurf</legend>
       <label>Grundschrift (pt; leer = bisheriger Standard, mindestens 11)
@@ -31,10 +39,38 @@ export function createTemplateController({ state, elements, getEditorText, setEd
         <button type="button" data-template-publish>Version freigeben</button>
       </div>
       <a data-template-pdf hidden target="_blank" rel="noopener">Vorschau öffnen</a>
+      <div data-template-comparison></div>
       <p data-template-draft-status role="status"></p>
     </fieldset>`;
   elements.templateStatus.before(versionControls);
   const control = name => versionControls.querySelector(`[data-template-${name}]`);
+
+  control("variants").onclick = async () => {
+    const target = control("files");
+    const session = state.session;
+    const text = getEditorText();
+    control("variants").disabled = true;
+    target.textContent = "Varianten werden gerendert …";
+    try {
+      const data = await api("/api/variants", {method: "POST", timeout: 600000,
+        body: JSON.stringify({path: state.qmdPath, text})});
+      if (session !== state.session || text !== getEditorText()) {
+        target.textContent = "Dokument geändert. Bitte erneut erstellen.";
+        return;
+      }
+      target.replaceChildren();
+      for (const path of data.files) {
+        const link = document.createElement("a");
+        link.href = "/api/pdf?" + new URLSearchParams({path});
+        link.textContent = path.split("/").pop();
+        link.target = "_blank";
+        link.rel = "noopener";
+        target.append(link, document.createElement("br"));
+      }
+    } catch (error) {
+      target.textContent = error.message;
+    } finally { control("variants").disabled = false; }
+  };
 
   function selectVersion(preferred) {
     draft = null;
@@ -66,6 +102,8 @@ export function createTemplateController({ state, elements, getEditorText, setEd
   control("edit").addEventListener("click", () => draftAction(async () => {
     const release = control("version").value;
     const data = await api("/api/template-drafts", { method: "POST", body: JSON.stringify({ release }) });
+    control("comparison").replaceChildren();
+    control("pdf").hidden = true;
     draft = data.draft;
     draftSession = state.session;
     control("fontsize").value = (data.settings.fontsize || "").replace(/pt$/, "");
@@ -91,7 +129,37 @@ export function createTemplateController({ state, elements, getEditorText, setEd
       body: JSON.stringify({ draft, path: state.qmdPath, text: getEditorText() }) });
     control("pdf").href = `/api/pdf?path=${encodeURIComponent(data.pdf)}`;
     control("pdf").hidden = false;
-    control("draft-status").textContent = "PDF-Vorschau fertig. Bitte Umbrüche und Antwortflächen prüfen.";
+    const comparison = control("comparison");
+    comparison.replaceChildren();
+    control("draft-status").textContent = `Seiten vorher / Entwurf: ${data.counts.join(" / ")} · ${data.changed.length ? "Geänderte Seiten: " + data.changed.join(", ") : "Keine sichtbaren Änderungen"}`;
+    for (const number of data.changed) {
+      const row = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Seite " + number + (number > data.counts[0] ? " · neu" : number > data.counts[1] ? " · entfällt" : " vergleichen");
+      row.append(summary);
+      row.addEventListener("toggle", () => {
+        if (!row.open || row.childElementCount > 1) return;
+        const pair = document.createElement("div");
+        pair.style.display = "flex";
+        [data.reference, data.pdf].forEach((path, i) => {
+          const label = i ? "Entwurf" : "Aktuell";
+          const column = document.createElement("div");
+          column.style.width = "50%";
+          column.textContent = label;
+          if (number <= data.counts[i]) {
+            const image = new Image();
+            image.alt = label + " · Seite " + number;
+            image.width = 500;
+            image.style.width = "100%";
+            image.src = "/api/template-drafts/page?" + new URLSearchParams({path, page: number});
+            column.append(image);
+          } else column.append(" · keine Seite");
+          pair.append(column);
+        });
+        row.append(pair);
+      });
+      comparison.append(row);
+    }
   }));
   control("publish").addEventListener("click", () => draftAction(async () => {
     await saveDraft();
@@ -120,6 +188,7 @@ export function createTemplateController({ state, elements, getEditorText, setEd
 
   async function openTemplateModal() {
     const request = ++opening;
+    control("files").replaceChildren();
     const session = state.session;
     const text = getEditorText();
     elements.templateType.replaceChildren();
@@ -224,7 +293,7 @@ export function createTemplateController({ state, elements, getEditorText, setEd
   }
 
   function relativeTemplatePath(templatePath) {
-    if (templatePath.startsWith("src/quarto/templates/")) return templatePath.split("/").pop();
+    if (templatePath.startsWith("src/support/templates/")) return templatePath.split("/").pop();
     if (!state.qmdPath) return templatePath;
     const qmdParts = state.qmdPath.split("/");
     qmdParts.pop();

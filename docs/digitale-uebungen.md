@@ -1,6 +1,6 @@
 # Digitale Übungen an Arbeitsblättern
 
-Stand: 2026-12-09. Lernapps aus `mathe-apps-apps` werden über die Materialwerkstatt an Arbeitsblätter
+Lernapps aus `mathe-apps-apps` werden über die Materialwerkstatt an Arbeitsblätter
 gehängt und mit der Ansicht „Online“ auf material.it-teaching.de veröffentlicht. Es gibt keine
 eigene Ansicht dafür: die Angabe steht im Arbeitsblatt, die Vorschau in „Online“ zeigt das Ergebnis.
 
@@ -38,10 +38,10 @@ der Zeitstrahl hängt den Schülercode als `#code=` an, die App meldet jeden Ver
 - `uebungen` (eingebaut, ohne Oberfläche): Katalog der Lernapps, Prüfung der Angaben, Adressen.
   Der Katalog liest die Manifeste aus dem Apps-Submodul des Containers
   (`apps/grundschule/apps/` und `apps/sek/apps/`) und die gebauten HTML-Dateien aus `dist/`.
-  Die Materialwerkstatt lädt Mathe und Informatik gemeinsam. Sie sucht Mathe unter
-  `../mathe-apps-container` oder `../mathe-apps-refactored/mathe-apps-container` und Informatik unter
-  `../informatik-apps` oder `../informatik/informatik-apps`. Abweichende Stammordner lassen sich über
-  `MATERIAL_LERNAPPS_DIR` und `MATERIAL_INFORMATIK_LERNAPPS_DIR` einstellen.
+  Die Materialwerkstatt lädt Mathe und Informatik gemeinsam. Die Sammlungen werden über
+  `MATERIAL_LERNAPPS_DIR` (Mathe-Container) und `MATERIAL_INFORMATIK_LERNAPPS_DIR` (Informatik-Container)
+  angegeben — unabhängig davon, wo die Repositories auf dem Dateisystem liegen. Ohne diese Variablen
+  stehen keine digitalen Übungen zur Verfügung.
 - `online`: nimmt Übungen, Lösungen und PDFs ins Manifest auf.
 
 Die Apps einmal vor der ersten Veröffentlichung und nach Änderungen im Container bauen:
@@ -75,48 +75,26 @@ python3 tools/sammlung.py bauen
 
 ## Server
 
-Die Apps sind eigenständige HTML-Dateien mit Inline-Skript. Die allgemeine CSP des Servers blockiert
-sie; `server_migration/scripts/online_material_install.py` enthält dafür eine eigene Regel für
-`/klasse-*/apps/*.html`. Solange sie nicht ausgerollt ist, erkennt das Plugin das vor dem Hochladen
-und hält die Übungen zurück (die PDFs gehen trotzdem online).
+Die Werkstatt überträgt Apps und PDFs gemeinsam als [Classroom-Release](gemeinsam-veroeffentlichen.md).
+Die App-Pfade im Manifest dienen der Zuordnung im Paket. Classroom stellt die Übungen über die Lernansicht bereit.
 
 ## QR-Codes auf dem Arbeitsblatt
 
-Ein QR-Code führt zur Einstiegsseite mit `?uebung=<Titelanfang>`, zum Beispiel `/?uebung=Nr.+5`.
-Nach der Code-Eingabe zeigt die Seite oben alle Übungen, deren Titel so beginnt („Nr. 5“ passt
-nicht auf „Nr. 50“), aus der jüngsten Stunde, die welche hat. Der Code des Kindes hängt an jedem Link.
+Verlinke die Startseite der Materialdomain ohne Zugangscode. Nach der Anmeldung wählen die
+Lernenden die Übung im Zeitstrahl. Die frühere Vorauswahl über `?uebung=` ist dort nicht verfügbar.
 
 Die QR-Codes sind SVG-Bilder, damit sie mit jeder Vorlagenversion funktionieren (freigegebene
 Vorlagen frieren ihre Lua-Filter ein). Erzeugen, ohne Netz und ohne Fremdbibliothek:
 
 ```sh
-python -m material_ui.plugins.uebungen.qr "https://<server>/?uebung=Nr.+5" assets/qr/nr-5.svg
+python -m material_ui.plugins.uebungen.qr "https://<server>/" assets/qr/nr-5.svg
 ```
 
 Einbinden im Arbeitsblatt: `![](assets/qr/nr-5.svg){width=13mm}`. In den Workouts steht der Code neben
 seinem Abschnitt (Abschnitt in einer Spalte mit 87 %, rechts eine schmale Spalte mit Code und „Nr. 5“), und
 die Überschrift trägt dieselbe Nummer wie der Selbstdiagnosebogen (`## 5 Nachbaraufgaben`). In Lösungen
 Ergebnisse mit Abstand (`$\qquad$`) trennen, nicht mit „·“ – das liest sich wie ein Malpunkt. Der Encoder ist die
-Python-Fassung von `core/qr.js` aus mathe-lernapps und erzeugt Modul für Modul dasselbe Bild.
-
-## Code merken, Häkchen und Zurück-Knopf (Schülersicht)
-
-- **Code merken:** Auf der Einstiegsseite gibt es das Häkchen „Code auf diesem Gerät merken“.
-  Ein **Klassencode** wird automatisch auf dem Gerät gemerkt (localStorage) — einmal eingeben,
-  jeder QR-Scan funktioniert danach direkt. Ein **Schülercode** wird nur gemerkt, wenn das
-  Häkchen gesetzt ist. „Code vergessen“ (oben rechts) löscht den gemerkten Code wieder.
-- **Häkchen je Übung:** Beendet ein Kind eine Runde, setzt die App ein Häkchen für das Set
-  (`?set=…`): bei einem **Klassencode** im localStorage des Geräts (`om-done:v1`, dort liest die
-  Einstiegsseite es), bei einem **Schülercode** im UserStorage des Servers
-  (`PUT /api/userstorage`, key `done` — der Server antwortet bei Klassencodes mit 403).
-  Die Einstiegsseite zeigt das Häkchen mit „x von y ohne Hilfe“ an der Übung.
-- **Zurück-Knopf:** Am Rundenende gibt es bei fester Übung (`lock=1&embed=1`, wie die QR-Links)
-  den Knopf „Zurück zu meinen Übungen“ — zurück zur Einstiegsseite (Code im Fragment, wird
-  sofort aus der Adresse entfernt). Offline/ohne Code bleibt es beim bisherigen Verhalten.
-- **Dashboard:** Die Lehrkraft sieht unter „Übungen je Nummer“ je Set über alle Codes die
-  Aufgaben, die häufigsten Fehlertypen und wie viele Häkchen (Einzelcodes) es gibt; im
-  Code-Detail je Set die Häkchen-Spalte. Bei Klassencodes liegen die Häkchen lokal auf den
-  Geräten der Kinder — das Dashboard zählt sie nicht.
+Python-Fassung von `core/qr.js` der Mathe-Engine (`mathe-apps-container`, `engines/grundschule`) und erzeugt Modul für Modul dasselbe Bild.
 
 ## Anfängermodus und Titel mit ★
 
@@ -142,9 +120,12 @@ der den erkannten Fehler benennt); die Eule sagt ihn statt „Schau noch einmal 
 ## Selbstdiagnose online eintragen
 
 - Ein Selbstdiagnosebogen (Dateiname mit `selbstdiagnose`, ohne Lösung, oder `diagnose: true` im
-  Frontmatter) bekommt im Manifest seine Nummern: `material[].diagnose = [{nr, text}]`. Gelesen
-  werden die Tabellenzeilen `| 3 | … Ich-kann-Satz |` oder, wenn es keine gibt, die Überschriften
-  `## 3 Thema`. Klausuren bekommen das nie.
+  Frontmatter) bekommt im Manifest seine Nummern: `material[].diagnose = [{nr, text, …}]`. Gelesen
+  werden die Tabellenzeilen `| 3 | … Ich-kann-Satz | Beispielaufgabe |` oder, wenn es keine gibt, die
+  Überschriften `## 3 Thema` mit den Ich-kann-Sätzen aus `::: {.kompetenz}`. Klausuren bekommen das nie.
+- Liegt neben dem Bogen `<bogen>.test.yaml`, entsteht daraus ein Kompetenztest. Jede Bogennummer braucht
+  einen Eintrag und jede Ich-kann-Aussage eine Aufgabe; fehlende Angaben brechen den Bau ab. Die YAML-Datei
+  ist Teil der Veröffentlichungsrevision. Format und Beispiele: `docs/kompetenztest.md` in `classroom_core`.
 - Die Einstiegsseite zeigt dazu die Karte „Ergebnisse eintragen“: je Nummer „Kann ich“ oder
   „Übe ich“. Danach steht oben „Das rechnest du: Nr. 3, Nr. 9“ (Sprung zur Nummer; gestrichelt,
   wenn es nur das Arbeitsblatt gibt), und die Nummern-Karten tragen „Das rechnest du“ bzw.

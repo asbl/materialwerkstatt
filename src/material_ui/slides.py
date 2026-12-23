@@ -191,7 +191,7 @@ class SlidesService:
         ensure_renderable(source)
         if self.queue is None:
             raise RuntimeError('Folien-Auftragsverwaltung fehlt.')
-        if not template_slide_design(source.read_text(encoding='utf-8'))[0]:
+        if not template_slide_design(source.read_text(encoding='utf-8'), source)[0]:
             raise ValueError('Bitte zuerst ein Template mit Foliendesign wählen.')
 
         def work():
@@ -227,11 +227,15 @@ class SlidesService:
 
     def signature(self, source: Path) -> str:
         text = source.read_text(encoding='utf-8')
-        enabled, design = template_slide_design(text)
+        enabled, design = template_slide_design(text, source)
         if not enabled:
             raise ValueError('Bitte zuerst ein Template mit Foliendesign wählen.')
         design = resolved_slide_design(text, source, self.config.root)
         digest = hashlib.sha256((render_content(text, source) + json.dumps(design, sort_keys=True, ensure_ascii=False)).encode('utf-8'))
+        from material_core.publication_assets import has_private_blocks
+        if has_private_blocks(text):
+            digest.update(b"public-content-v1")
+            digest.update((Path(__file__).parents[1] / "material_core/public_content.lua").read_bytes())
         dependencies = set()
 
         def visit(blocks):

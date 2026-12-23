@@ -9,8 +9,8 @@ export function register(ctx) {
       section.innerHTML = `
         <header class="om-header">
           <h2>Online-Material</h2>
-          <p class="om-purpose">Stellt vergangene Unterrichtsstunden mit ihren Arbeitsblättern auf
-            material.it-teaching.de — dorthin, wo deine Klassen nachschauen.</p>
+          <p class="om-purpose">Überträgt Arbeitsblätter und Übungen als Klassenpaket an Classroom.
+            Welche Version Lernende sehen, bestimmt die zugeordnete Ansicht.</p>
           <label class="om-filter">Klasse <input data-om="klasse" type="text" placeholder="alle" size="4"></label>
         </header>
         <p class="om-status" data-om="status" role="status"></p>
@@ -24,13 +24,13 @@ export function register(ctx) {
           <summary>Was die Wörter bedeuten</summary>
           <p><strong>Abgehakt:</strong> Nur abgehakte Einsätze gehen online, nach ihrem Datum oder
             mit ausdrücklicher Vorabfreigabe. Ein Arbeitsblatt mit eigenem Termin erscheint nur dort.</p>
-          <p><strong>PDFs:</strong> „Stunden anzeigen“ prüft nur. „Veröffentlichung prüfen“ baut fehlende
-            oder veraltete PDFs der freigegebenen Quellen neu. Bereinigte Fremdmaterialien bleiben unverändert.</p>
+          <p><strong>Material:</strong> „Stunden anzeigen“ prüft nur. „Veröffentlichung prüfen“ baut fehlende
+            oder veraltete Dateien der freigegebenen Quellen neu. Bereinigte Fremdmaterialien bleiben unverändert.</p>
           <p><strong>Bereinigt:</strong> Material mit fremden Rechten wird nur in der freigegebenen
             Fassung hochgeladen (online_datei im QMD), sonst gar nicht.</p>
           <p><strong>Veröffentlichung:</strong> „Veröffentlichung prüfen“ bereitet die Dateien vor und
             vergleicht sie mit dem Online-Stand. Hochladen braucht ein Ziel in der .env:
-            OM_PUBLISH_URL + OM_PUBLISH_KEY (HTTPS) oder OM_PUBLISH_TARGET (rsync).</p>
+            Für Classroom die Materialdomain (OM_PUBLISH_URL) und den Materialschlüssel (OM_PUBLISH_KEY) eintragen. OM_PUBLISH_TARGET ist nur für separate rsync-Ziele vorgesehen.</p>
           <p><strong>Lösungen:</strong> gefunden wie in der Arbeitsblatt-Ansicht (zugeordnet, <code>loesung:</code>
             im Arbeitsblatt oder gleichnamige …-loesung). „Lösungen bis hier freigeben“ gibt sie für die
             gewählte Stunde und alle älteren frei, je Klasse. Notizen und Klausuren gehen nie online.</p>
@@ -105,7 +105,11 @@ export function register(ctx) {
 
       function stunde(stunde, bis, editable) {
         const material = (stunde.material || [])
-          .map(m => `${esc(m.titel)} ${m.pdf ? '<span class="om-flag">PDF</span>' : '<span class="om-flag om-missing">PDF fehlt</span>'}`)
+          .map(m => {
+            const formats = [m.pdf && 'PDF', m.url && ({ folien: 'Folien', excalideck: 'Excalideck' }[m.html_art] || 'HTML'),
+              m.quelle && 'QMD-Download'].filter(Boolean);
+            return esc(m.titel) + ' ' + formats.map(f => `<span class="om-flag">${f}</span>`).join(' ');
+          })
           .join(' · ') || '<span class="om-missing">kein bereinigtes Material</span>';
         // Übungen nur eingeklappt und je Arbeitsblatt in einer Zeile: pro Blatt oft Dutzende Titel,
         // die sonst das Material verdrängen. Die Gruppierung kommt vom Manifest (`gruppe`).
@@ -182,9 +186,10 @@ export function register(ctx) {
 
       function renderPreview(data) {
         const warn = [];
+        warn.push(...(data.link_warnungen || []));
         if (data.not_online.length) warn.push('Nicht zum Online-Stellen freigegeben (online: true fehlt im QMD): ' + data.not_online.join(', '));
         if (data.pdf_probleme?.length) {
-          warn.push('„Veröffentlichung prüfen“ baut diese PDFs neu:');
+          warn.push('„Veröffentlichung prüfen“ baut diese Dateien neu:');
           for (const item of data.pdf_probleme) warn.push(`${item.quelle}: ${item.grund}`);
         } else if (data.missing_pdf.length) warn.push('Freigegeben, aber PDF fehlt oder ist veraltet: ' + data.missing_pdf.join(', '));
         if (data.lizenz_gesperrt.length) warn.push('Lizenz nicht frei und keine bereinigte Datei — Veröffentlichen gesperrt: ' + data.lizenz_gesperrt.join(', '));
@@ -240,15 +245,17 @@ export function register(ctx) {
           <h3 class="om-sub">Veröffentlichung für Klasse ${label}</h3>
           <p class="om-hint">${note}</p>
           ${groups || '<p class="om-hint">Keine Änderungen an Materialien, Lösungen, Übungen oder Förderangeboten.</p>'}
-          ${data.uebungen_zurueckgehalten ? `<p class="om-warn">${data.uebungen_zurueckgehalten} Übungen bleiben aus dem Paket: Der Server kann Lernapps noch nicht ausliefern.</p>` : ''}
           ${data.ziel ? `<button type="button" class="om-confirm" data-om-confirm>Klasse ${label} jetzt veröffentlichen</button>` : ''}
         </section>`;
         const confirm = review.querySelector('[data-om-confirm]');
         if (confirm) confirm.onclick = () => run(async () => {
           confirm.disabled = true;
-          await call('publish', { klasse: data.klasse, revision: data.revision, dry_run: false });
+          const result = await call('publish', { klasse: data.klasse, revision: data.revision, dry_run: false });
           review.replaceChildren();
-          status.textContent = `Klasse ${data.klasse.replace(/^klasse-/, '')} veröffentlicht.`;
+          const label = data.klasse.replace(/^klasse-/, '');
+          status.textContent = result.release_id
+            ? `Klasse ${label} an Classroom übertragen. Release ${result.release_id.slice(0, 12)}.`
+            : `Klasse ${label} veröffentlicht.`;
         });
       }
 
@@ -273,7 +280,7 @@ export function register(ctx) {
       });
       prepareButton.onclick = () => run(async () => {
         review.replaceChildren();
-        status.textContent = 'Prüfe Veröffentlichung und aktualisiere bei Bedarf die PDFs …';
+        status.textContent = 'Prüfe Veröffentlichung und aktualisiere bei Bedarf die Dateien …';
         const data = await call('prepare', { klasse: klasse() });
         renderPreview(data.vorschau);
         renderReview(data);

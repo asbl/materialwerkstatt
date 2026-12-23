@@ -34,8 +34,12 @@ jobs:
       - run: pip install -e '.[dev,deck,kalender]'
       - run: playwright install --with-deps chromium
       - name: Praesentationsansicht bauen
+        id: present
         run: npm ci && npm run build
         working-directory: src/excalideck/present
       - run: inv oss-pruefen
       # Tests, die private Kursinhalte oder H5P-Libraries brauchen, ueberspringen sich mit Begruendung.
       - run: python -m pytest -q -rfEs
+      - name: Präsentation im Browser prüfen
+        if: "!cancelled() && steps.present.outcome == 'success' && matrix.python == '3.12'"
+        run: python src/excalideck/present/smoke_test.py

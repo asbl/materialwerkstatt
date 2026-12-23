@@ -48,6 +48,8 @@ def target_for(klasse):
     url = os.environ.get("OM_PUBLISH_URL", "").rstrip("/")
     key = os.environ.get("OM_PUBLISH_KEY", "")
     if url and key:
+        if not url.startswith("https://"):
+            raise InvalidInput("OM_PUBLISH_URL muss HTTPS verwenden.")
         return "https", url, key
     target = os.environ.get("OM_PUBLISH_TARGET", "")
     if target:
@@ -63,14 +65,20 @@ def target_for(klasse):
 
 
 def published_manifest(target, klasse):
-    transport, address, _ = target
+    transport, address, key = target
     try:
         if transport == "https":
-            response = httpx.get(f"{address}/{klasse}/manifest.json", headers={"Cache-Control": "no-cache"}, timeout=20)
-            if response.status_code == 404:
+            response = httpx.get(
+                f"{address}/api/publish", params={"klasse": klasse},
+                headers={"Authorization": f"Bearer {key}", "Cache-Control": "no-cache"}, timeout=20,
+            )
+            previous = response.headers.get(PREVIOUS_HEADER)
+            if response.status_code == 404 and previous == "-":
                 return {}, "-"
             response.raise_for_status()
             content = response.content
+            if previous != hashlib.sha256(content).hexdigest():
+                raise ValueError("Classroom-Revision fehlt oder passt nicht zum Manifest")
         elif transport == "rsync":
             with TemporaryDirectory() as folder:
                 subprocess.run(
@@ -90,21 +98,6 @@ def published_manifest(target, klasse):
         return manifest, hashlib.sha256(content).hexdigest()
     except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as error:
         raise InvalidInput("Der veröffentlichte Klassenstand konnte nicht geladen werden. Vorschau erneut laden.") from error
-
-
-def apps_supported(target, klasse):
-    transport, address, _ = target
-    if transport != "https":
-        return True
-    try:
-        response = httpx.head(f"{address}/{klasse}/apps/probe.html", timeout=20)
-        # Auch eine 404-Antwort trägt die CSP der nginx-Regel, wenn sie eingerichtet ist.
-        return publication.apps_bereit(
-            "\n".join(f"Content-Security-Policy: {value}"
-                      for value in response.headers.get_list("content-security-policy"))
-        )
-    except httpx.RequestError:
-        return False
 
 
 def revision(src, target, expected, without_apps, release_date):
@@ -171,7 +164,14 @@ def upload(src, target, without_apps, expected):
                 timeout=httpx.Timeout(600, connect=20),
             )
             response.raise_for_status()
-            return {"dry_run": False, "url": address, "response": response.text.strip()}
+            result = {"dry_run": False, "url": address, "response": response.text.strip()}
+            try:
+                report = response.json()
+            except ValueError:
+                report = None
+            if isinstance(report, dict) and re.fullmatch(r"[a-f0-9]{64}", str(report.get("release_id"))):
+                result["release_id"] = report["release_id"]
+            return result
         _rsync_mit_stundenkennungen(src, target, expected)
         return {"dry_run": False, "published": f"{address}{src.name}/"}
     except httpx.HTTPStatusError as error:

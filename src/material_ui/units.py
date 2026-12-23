@@ -26,6 +26,7 @@ from material_ui.assets import parse_tags, sanitize_stem
 from material_ui.metadata import online_material_role, read_metadata, solution_filename
 from material_ui.storage import revision, RevisionConflict
 from material_core.filesystem import atomic_write_text
+from material_core.designs import template_slide_design
 from material_core.metadata import is_material_draft
 from material_ui.unit_copy import local_references, plan_copies
 
@@ -321,6 +322,8 @@ class UnitService:
             for key in ('lerngruppe', 'notiz', 'material'):
                 if key in use and not isinstance(use[key], str):
                     raise InvalidInput(f'{key} muss Text sein.')
+            if 'ueberarbeiten' in use and not isinstance(use['ueberarbeiten'], bool):
+                raise InvalidInput('Überarbeitung muss als ja oder nein markiert sein.')
             if 'vorab' in use and not isinstance(use['vorab'], bool):
                 raise InvalidInput('vorab muss true oder false sein.')
             if 'status' in use and use['status'] not in USE_STATUSES:
@@ -498,6 +501,18 @@ class UnitService:
                 result[entry['path']] = {'kind': 'worksheet'}
             elif PRESENTATION_KIND.search(entry['kind'] or '') or PRESENTATION_STEM.search(path.stem):
                 result[entry['path']] = {'kind': 'presentation'}
+            elif str(entry['kind'] or '').strip().lower() == 'qmd':
+                # Ausdruecklich als QMD-Dokument deklariert (Frontmatter `kind: qmd`): Das Plugin
+                # online-material publiziert es als gerendertes HTML mit Quelle (url + quelle).
+                result[entry['path']] = {'kind': 'qmd'}
+            else:
+                # Folien-QMDs ohne passenden Dateinamen oder kind-Frontmatter erkennen am
+                # Template (slide-template.typst u. a., siehe template_slide_design).
+                try:
+                    if template_slide_design(path.read_text(encoding='utf-8'))[0]:
+                        result[entry['path']] = {'kind': 'presentation'}
+                except OSError:
+                    pass
         return result
 
     def scheduled_units(self):
@@ -918,9 +933,18 @@ class UnitService:
             raise InvalidInput('Lerngruppe muss Text sein.')
         if not isinstance(payload.get('material', ''), str):
             raise InvalidInput('Material muss Text sein.')
+        if 'ueberarbeiten' in payload and (type(payload['ueberarbeiten']) is not bool or len(dates) != 1):
+            raise InvalidInput('Überarbeitung bitte für genau einen Einsatz angeben.')
+        if 'notiz' in payload and (not isinstance(payload['notiz'], str) or len(dates) != 1):
+            raise InvalidInput('Eine Notiz gehört zu genau einem Einsatz.')
         status = payload.get('status')
         if 'status' in payload and status not in USE_STATUSES:
             raise InvalidInput('Einsatzstatus muss „geplant“ oder „verwendet“ sein.')
+        # Beim Erben bleiben Notiz und Status am geplanten Termin der Einheit.
+        inherit = payload.get('mergeIntoUnit') is True
+        inherit_date = payload.get('inheritDate', '')
+        if inherit and (not isinstance(inherit_date, str) or not inherit_date):
+            raise InvalidInput('Der Plandatum-Termin zum Erben fehlt.')
         group = payload.get('lerngruppe', '').strip()
         material = payload.get('material', '').strip()
         for removal in removals:
@@ -955,6 +979,22 @@ class UnitService:
                 for position, use in enumerate(uses):
                     if (use['datum'] == removal['datum'] and use.get('lerngruppe', '') == removal.get('lerngruppe', '').strip()
                             and use.get('material', '') == removal.get('material', '').strip()):
+                        if inherit and use.get('material'):
+                            # Notiz und Status wandern an den Termin der Einheit, von dem
+                            # das Material künftig still erbt. Fehlt dort ein Eintrag,
+                            # entsteht genau dieser Termin (ohne Materialbezug).
+                            target = next((item for item in uses if item is not use
+                                           and not item.get('material') and item['datum'] == inherit_date), None)
+                            if target is None:
+                                target = {'datum': inherit_date}
+                                if use.get('lerngruppe'):
+                                    target['lerngruppe'] = use['lerngruppe']
+                                uses.append(target)
+                            if use.get('status') == 'verwendet' or not target.get('status'):
+                                if use.get('status'):
+                                    target['status'] = use['status']
+                            if use.get('notiz'):
+                                target['notiz'] = ' · '.join(filter(None, [target.get('notiz'), use['notiz']]))
                         del uses[position]
                         break
             for value in dates:
@@ -966,6 +1006,17 @@ class UnitService:
                     uses.append(use)
                 if status:
                     use['status'] = status
+                elif payload.get('clearStatus') is True:
+                    use.pop('status', None)
+                if payload.get('ueberarbeiten'):
+                    use['ueberarbeiten'] = True
+                elif 'ueberarbeiten' in payload:
+                    use.pop('ueberarbeiten', None)
+                if 'notiz' in payload:
+                    if note := payload['notiz'].strip():
+                        use['notiz'] = note
+                    else:
+                        use.pop('notiz', None)
             if material and (dates or unused is not None):
                 names = [name for name in data.get('nicht_verwendet', []) if name != material]
                 if unused:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pymupdf
@@ -14,6 +15,7 @@ from material_core.print_empfehlung import (
 )
 from material_ui.app import create_app
 from material_ui.config import AppConfig
+from material_ui.print_routes import _print_groups
 
 
 def make_pdf(path: Path, *, size=(595, 842), pages=2) -> Path:
@@ -104,6 +106,24 @@ def test_apply_empfehlung_setzt_duplex(material):
         value = document.xref_get_key(document.pdf_catalog(), "ViewerPreferences")[1]
     assert result["pdfDuplex"] in value
     assert CUPS_SIDES[result["modus"]] == "two-sided-long-edge"
+
+
+def test_druck_lerngruppe_bevorzugt_material_im_aktuellen_schuljahr(tmp_path):
+    repo = tmp_path / 'repo'
+    folder = repo / 'unterricht/mathematik/klasse-05/thema'
+    source = make_source(folder / 'ab.qmd', 'kind: Arbeitsblatt')
+    (folder / 'einheit.yaml').write_text(
+        'titel: Test\nthema: Test\nkurzbeschreibung: Test\neinsatz:\n'
+        '  - {datum: 2026-09-10, lerngruppe: 5A}\n'
+        '  - {datum: 2026-09-11, lerngruppe: 5B, material: ab.qmd}\n'
+        '  - {datum: 2026-07-10, lerngruppe: 5C, material: ab.qmd}\n', encoding='utf-8')
+    app = create_app(config=AppConfig(repo))
+    runtime = app.extensions['material_runtime']
+    try:
+        assert _print_groups(runtime.services.units, source, repo, date(2026, 12, 14)) == ['5B']
+        assert _print_groups(runtime.services.units, source, repo, date(2026, 7, 1)) == ['5C']
+    finally:
+        runtime.close()
 
 
 def test_route_liefert_empfehlung(tmp_path):

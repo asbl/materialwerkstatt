@@ -6,7 +6,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FILTER = ROOT / "src/quarto/filters/exam.lua"
+FILTER = ROOT / "src/support/filters/exam.lua"
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
 

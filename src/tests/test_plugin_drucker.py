@@ -23,6 +23,9 @@ from material_ui.config import AppConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DRUCKER_PLUGIN_DIR = REPO_ROOT / "plugins" / "drucker"
+# plugins/ ist privat und fehlt in öffentlichen Klonen und in der CI.
+pytestmark = pytest.mark.skipif(not (DRUCKER_PLUGIN_DIR / "plugin.json").is_file(),
+                                reason="privates Plugin plugins/drucker fehlt")
 
 
 def write_qmd(path: Path, text: str = "---\ntitle: Testmaterial\n---\n\n<!-- material-ui -->\n") -> Path:
@@ -339,7 +342,7 @@ def test_nachtrag_patch_am_eintrag(drucker_repo):
         app.extensions["material_runtime"].close()
 
 
-def test_frontend_registriert_cups_handler_und_reicht_drucker_nach():
+def test_druckdialog_empfehlung_abbruch_und_bestaetigung():
     if not shutil.which("node"):
         pytest.skip("Node.js ist nicht installiert")
     if run_node(["--version"]).returncode != 0:
@@ -356,7 +359,9 @@ let handler = null;
 const ctx = {{
   api: async (url, options) => {{
     calls.push({{ url, options }});
-    if (url.endsWith('/direkt')) return {{ ok: true, printer: 'Kopierer', copies: 1, sides: 'two-sided-long-edge' }};
+    if (url.endsWith('/drucker')) return {{ printers: ['Kopierer'], default: 'Kopierer' }};
+    if (url.endsWith('/groups')) return {{ groups: [{{ id: 'c', klasse: '5c', anzahl: 25, fach: 'MA' }}] }};
+    if (url.endsWith('/direkt')) return {{ ok: true, printer: 'Kopierer', copies: 3 }};
     return {{ gruppen: [] }};
   }},
   views: {{ register: () => {{}} }},
@@ -364,31 +369,107 @@ const ctx = {{
   documents: {{ open: () => {{}} }},
   print: {{ registerHandler: (h) => {{ handler = h; }} }},
 }};
-const {{ register }} = await import({json.dumps(plugin_js)});
+const {{ register, suggestedGroup }} = await import({json.dumps(plugin_js)});
 await register(ctx);
-assert.ok(handler, 'CUPS-Druckweg wurde registriert');
-// Ohne Empfehlung übernimmt der Handler den Druck nicht (Browserdialog bleibt).
-assert.equal(await handler.print({{ path: 'a/b.qmd', pdf: '' }}), false);
-assert.equal(calls.length, 0);
-const ok = await handler.print({{ path: 'a/b.qmd', pdf: 'build/x.pdf',
-  empfehlung: {{ modus: 'long-edge', label: 'An der langen Seite' }} }});
-assert.equal(ok, true);
-assert.equal(calls[0].url, '/api/plugins/drucker/direkt');
-const direkt = JSON.parse(calls[0].options.body);
-assert.equal(direkt.modus, 'long-edge');
-assert.ok(status.some((text) => text.includes('An der langen Seite')));
-// Der Kern meldet print-started erst danach: Drucker/Exemplare werden nachgereicht.
-listeners['material:print-started']({{ detail: {{ path: 'a/b.qmd', pdf: 'build/x.pdf', at: 1700000000000 }} }});
+""" + """
+const path = 'unterricht/mathematik/klasse-05/thema/ab_test.qmd';
+const groups = [{ klasse: '5c', fach: 'MA' }, { klasse: '5a', fach: 'Mathematik' }];
+assert.equal(suggestedGroup(path, groups, []), null);
+const defaults = [{ grade: '05', year: '2026/2027', group: '05 C' }];
+assert.equal(suggestedGroup(path, groups, defaults, new Date(2026, 11, 14)), groups[0]);
+assert.equal(suggestedGroup(path, groups, defaults, new Date(2026, 11, 14), ['05A']), groups[1]);
+assert.equal(suggestedGroup(path, groups, defaults, new Date(2026, 11, 14), ['05A', '05C']), null);
+assert.equal(suggestedGroup(path, groups, defaults, new Date(2026, 5, 14)), null);
+const printer = { replaceChildren(option) { this.value = option.value; } };
+const copies = { value: 1, get valueAsNumber() { return Number(this.value); } };
+const group = { parentElement: {}, replaceChildren() {} };
+const modus = {};
+const form = { elements: Object.assign([printer, copies, modus, group], { printer, copies, modus, group }) };
+const controls = { form };
+const dialog = {
+  querySelector(selector) { return controls[selector] ??= {}; },
+  showModal() { this.open = true; },
+  close() { this.open = false; this.onclose(); },
+  remove() {}, setAttribute() {},
+};
+globalThis.Option = class { constructor(value) { this.value = value; } };
+document.createElement = () => dialog;
+document.body = { append() {} };
+const job = { path: 'a/b.qmd', pdf: 'build/x.pdf' };
+const ready = () => new Promise(resolve => setImmediate(resolve));
+const empfehlung = { modus: 'long-edge', seiten: 3 };
+const classPrint = handler.print({ ...job, path, empfehlung });
+await ready();
+assert.equal(copies.valueAsNumber, 25);
+assert.equal(controls['[data-paper]'].textContent, 'Papierbedarf: 50 Blatt');
+modus.value = 'one-sided';
+modus.onchange();
+assert.equal(controls['[data-paper]'].textContent, 'Papierbedarf: 75 Blatt');
+controls['[data-cancel]'].onclick();
+await classPrint;
+const mini = handler.print({ ...job, path: path.replace('ab_test', 'ab_mini_test'), empfehlung });
+await ready();
+assert.equal(copies.valueAsNumber, 13);
+controls['[data-cancel]'].onclick();
+await mini;
+const manual = handler.print({ ...job, path, empfehlung });
+copies.value = 3;
+copies.oninput();
+await ready();
+assert.equal(copies.valueAsNumber, 3);
+controls['[data-browser]'].onclick();
+assert.equal(await manual, false);
+for (const mode of ['one-sided', 'short-edge', 'long-edge']) {
+  const pending = handler.print({ ...job, empfehlung: { modus: mode } });
+  await Promise.resolve();
+  assert.equal(modus.value, mode);
+  assert.ok(dialog.open);
+  controls['[data-cancel]'].onclick();
+  assert.deepEqual(await pending, { cancelled: true });
+}
+assert.ok(!calls.some(call => call.url.endsWith('/direkt')));
+const pending = handler.print({ ...job, empfehlung: { modus: 'long-edge' } });
+await ready();
+modus.value = 'short-edge';
+await form.onsubmit({ preventDefault() {} });
+const result = await pending;
+assert.deepEqual(result, { printer: 'Kopierer', copies: 3, source: 'cups' });
+const sent = calls.filter(call => call.url.endsWith('/direkt'));
+assert.equal(sent.length, 1);
+assert.deepEqual(JSON.parse(sent[0].options.body), { ...job, printer: 'Kopierer', copies: 3, modus: 'short-edge' });
+listeners['material:print-started']({ detail: { ...job, ...result } });
 await new Promise((resolve) => setTimeout(resolve, 20));
 const verlauf = calls.find((call) => call.url.endsWith('/ereignis'));
 assert.ok(verlauf, 'Druckverlauf wurde gespeichert');
 const body = JSON.parse(verlauf.options.body);
 assert.equal(body.source, 'cups');
+assert.equal(body.copies, 3);
 assert.equal(body.printer, 'Kopierer');
-assert.equal(body.copies, 1);
 """
     result = run_node(["--input-type=module", "-e", script])
     assert result.returncode == 0, result.stderr
+
+
+def test_deaktivierter_drucker_erhaelt_keinen_auftrag(drucker_repo, monkeypatch):
+    app = make_app(drucker_repo)
+    try:
+        import material_ui_plugins.drucker.cups as cups
+
+        def run(args):
+            assert args == ["lpstat", "-h", "localhost", "-p", "Canon"]
+            return "printer Canon disabled since Fri Dec 11 16:05:19 2026 -\n"
+
+        monkeypatch.setattr(cups, "_default_printer", lambda: "Canon")
+        monkeypatch.setattr(cups, "_run", run)
+        monkeypatch.setattr(cups.shutil, "which", lambda name: name)
+        write_pdf(drucker_repo / "build" / "pdf" / "ab-1.pdf")
+        response = app.test_client().post("/api/plugins/drucker/direkt", json={
+            "pdf": "build/pdf/ab-1.pdf", "modus": "long-edge",
+        })
+        assert response.status_code == 503
+        assert "Canon ist deaktiviert" in response.get_json()["error"]["message"]
+    finally:
+        app.extensions["material_runtime"].close()
 
 
 def test_direktdruck_route_setzt_cups_sides(drucker_repo, monkeypatch):
@@ -406,11 +487,12 @@ def test_direktdruck_route_setzt_cups_sides(drucker_repo, monkeypatch):
         write_pdf(drucker_repo / "build" / "pdf" / "ab-1.pdf")
         client = app.test_client()
         response = client.post("/api/plugins/drucker/direkt", json={
-            "path": AB1, "pdf": "build/pdf/ab-1.pdf", "modus": "short-edge", "copies": 2,
+            "path": AB1, "pdf": "build/pdf/ab-1.pdf", "modus": "short-edge", "copies": 2, "printer": "P",
         })
         assert response.status_code == 200, response.get_json()
         assert response.get_json()["sides"] == "two-sided-short-edge"
         assert auftraege[0][1] == "two-sided-short-edge" and auftraege[0][2]["copies"] == 2
+        assert auftraege[0][2]["printer"] == "P"
         # Ungültige Eingaben werden abgelehnt; CUPS-Fehler führen auf den Browserdialog zurück.
         assert client.post("/api/plugins/drucker/direkt", json={"pdf": "build/pdf/ab-1.pdf", "modus": "x"}).status_code == 400
         assert client.post("/api/plugins/drucker/direkt", json={"pdf": "../x.pdf", "modus": "long-edge"}).status_code == 400

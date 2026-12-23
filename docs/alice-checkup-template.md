@@ -1,6 +1,6 @@
 # Alice Check-up Template
 
-Das Template `src/quarto/templates/checkup-alice.typst` verbindet Regelkarten
+Das Template `src/support/templates/checkup-alice.typst` verbindet Regelkarten
 links mit den zugehörigen Aufgaben rechts. V5 wurde am Potenz-Check-up für
 Klasse 10 mit zwei AB-Seiten und vier Lösungsseiten geprüft. Ältere
 Freigaben bleiben erhalten.
@@ -25,7 +25,7 @@ Freigaben bleiben erhalten.
 
 ## QMD-Struktur
 
-Dokumente benötigen das Template sowie `src/quarto/filters/checkup.lua` als
+Dokumente benötigen das Template sowie `src/support/filters/checkup.lua` als
 Dokumentfilter. Pfade zum Filter sind relativ zur Quelle anzugeben. Beim
 Anlegen neuer Materialien eine konkrete Template-Freigabe und den zugehörigen
 Kontext binden.
@@ -135,7 +135,7 @@ verwendet. Aufgabenüberschriften, Regelkarten, 12-pt-Fließtext und Formeln
 behalten die bisherigen Schriften und Größen.
 
 Die Fontsoftware wird unter SIL OFL 1.1 einschließlich Copyright und Lizenztext
-in `src/quarto/fonts/alice/` und `src/quarto/fonts/static/alice/` mitgeliefert.
+in `src/support/fonts/alice/` und `src/support/fonts/static/alice/` mitgeliefert.
 Herkunft, Quell-Commit, Umbenennung und SHA-256 sind in den Fontmanifesten
 festgehalten. Eine Systeminstallation oder ein Online-Abruf beim Bauen ist
 nicht erforderlich. Die OFL überträgt sich nicht auf die erzeugten PDFs.

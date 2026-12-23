@@ -7,10 +7,10 @@ dasselbe Verzeichnis, dann verhaelt sich alles wie bisher.
 Auswahl: Umgebungsvariable `MATERIAL_HOME`, sonst die Einstellung dieses Rechners in
 `$XDG_CONFIG_HOME/material-ui/workspace.json` (je Programmverzeichnis), sonst `CODE_ROOT`.
 
-Dokumente verweisen relativ auf Filter und Vorlagen (`src/quarto/...`), und Quarto braucht
+Dokumente verweisen relativ auf Filter und Vorlagen (`src/support/...`), und Quarto braucht
 `_quarto.yml` im Projekt. Deshalb bekommt ein eigener Arbeitsbereich eine **verwaltete Kopie**
 genau dieser Dateien (`prepare`). Sie wird bei jedem Start abgeglichen; eigene Dateien
-(vor allem `src/quarto/_local/`) bleiben unberuehrt. Nur Standardbibliothek.
+(vor allem `src/support/_local/`) bleiben unberuehrt. Nur Standardbibliothek.
 """
 
 from __future__ import annotations
@@ -30,9 +30,9 @@ MANIFEST = ".material-werkzeuge.json"
 # Liegt im Programmverzeichnis einer Paketinstallation (z. B. /usr/share/material-ui).
 SYSTEM_MARKER = ".system-install"
 # Aus dem Code-Verzeichnis gespiegelt: Dateien und Ordner (rekursiv).
-MIRRORED_FILES = ("_quarto.yml", "src/quarto_render_guard.py", ".markdownlint-cli2.yaml")
+MIRRORED_FILES = ("_quarto.yml", ".markdownlint-cli2.yaml")
 MIRRORED_GLOBS = ("src/material_core/*.json",)
-MIRRORED_TREES = ("src/quarto",)
+MIRRORED_TREES = ("src/support",)
 SKIPPED_DIRS = {"_local", "__pycache__", ".quarto", ".pytest_cache"}
 
 # Damit `inv ...` auch im Arbeitsbereich funktioniert. Ohne rechnerspezifische Pfade, weil der
@@ -256,7 +256,7 @@ def prepare(target: Path, code_root: Path | None = None) -> list[str]:
         changed.append("tasks.py")
     # Ein Wheel kann einen Arbeitsbereich übernehmen, dessen bisheriges
     # Programm zusätzliche Ressourcen bereitgestellt hat.
-    if not bundled and (code_root / "_quarto.yml").is_file() and (code_root / "src/quarto").is_dir():
+    if not bundled and (code_root / "_quarto.yml").is_file() and (code_root / "src/support").is_dir():
         for name in previous - set(wanted):
             stale = target / name
             if not Path(name).is_absolute() and ".." not in Path(name).parts and stale.is_file():

@@ -17,13 +17,13 @@ from material_core.template_roots import (
     find_template, is_private, is_template_dir, logical_relative, private_dirname, private_root, sibling,
 )
 
-STORE = "src/quarto/template-releases"
+STORE = "src/support/template-releases"
 # Privater Speicher: Freigaben aller nicht ausdruecklich freigegebenen Vorlagen.
 
 
 def local_store() -> str:
     """Privater Freigabespeicher; folgt MATERIAL_PRIVATE_DIR zur Laufzeit (wie private_root())."""
-    return f"src/quarto/{private_dirname()}/template-releases"
+    return f"src/support/{private_dirname()}/template-releases"
 
 
 def __getattr__(name: str):   # LOCAL_STORE bleibt als dynamische Modulkonstante lesbar (Tests)
@@ -51,7 +51,7 @@ def sha(data):
 class TemplateVersions:
     def __init__(self, root: Path):
         self.root = root.resolve()
-        self.support = self.root / "src/quarto"
+        self.support = self.root / "src/support"
 
     def path(self, value):
         if not isinstance(value, str) or not value:
@@ -133,7 +133,7 @@ class TemplateVersions:
                         return
                     visited.add(path)
                     if not path.is_relative_to(self.support) or not path.is_file():
-                        raise ValueError(f"Template-Abhängigkeit fehlt oder liegt außerhalb von src/quarto: {path}")
+                        raise ValueError(f"Template-Abhängigkeit fehlt oder liegt außerhalb von src/support: {path}")
                     if store == self.root / STORE and self.local_template(path):
                         raise ValueError("Lokale Abhängigkeiten dürfen nur in lokale Template-Freigaben aufgenommen werden.")
                     data = path.read_bytes()
@@ -252,7 +252,7 @@ class TemplateVersions:
     def catalog_entry(self, entry):
         entry = dict(entry)
         path = self.root / entry.get("path", "")
-        if not path.is_file() and entry.get("path", "").startswith("src/quarto/templates/"):
+        if not path.is_file() and entry.get("path", "").startswith("src/support/templates/"):
             path = find_template(entry["path"], self.support) or path
         if path.is_file() and is_template_dir(path.parent, self.support):
             initial = self.initial(entry["path"])
@@ -406,7 +406,7 @@ class TemplateVersions:
         return dump_text(text, metadata)
 
     def add_context_filter(self, context, store):
-        data = (Path(__file__).resolve().parents[1] / "quarto/filters/template-context.lua").read_bytes()
+        data = (Path(__file__).resolve().parents[1] / "support/filters/template-context.lua").read_bytes()
         path = store / "contexts/assets" / (sha(data) + ".lua")
         if not path.exists():
             atomic_write_bytes(path, data, overwrite=False)
@@ -457,7 +457,7 @@ class TemplateVersions:
             # Preserve their root-relative meaning at any document depth.
             options["font-paths"] = [
                 os.path.relpath(self.root / path, source.parent)
-                if isinstance(path, str) and path.startswith("src/quarto/") else path
+                if isinstance(path, str) and path.startswith("src/support/") else path
                 for path in options["font-paths"]
             ]
         if "fontsize" in options:

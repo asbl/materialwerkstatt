@@ -54,7 +54,7 @@ IMAGE_MAX_WIDTH = 800.0
 # 400 statt 480: Mit Textgroesse 36 bleibt pro Folie sonst keine Zeile fuer
 # Frage plus drei Antworten (Budget: 900 - Rand - Folientitel - Bild).
 IMAGE_MAX_HEIGHT = 400.0
-# Muss zu RED in src/quarto/filters/exam.lua passen ([Rot …]-Kuerzel).
+# Muss zu RED in src/support/filters/exam.lua passen ([Rot …]-Kuerzel).
 MARKER_RED = "#c62828"
 # Muss zu CHAR_WIDTH_FACTOR in Excaligen passen: Textbreite ≈ Zeichenzahl
 # mal Schriftgroesse mal diesem Faktor. Grundlage des Spalten-Umbruchs.
@@ -844,6 +844,7 @@ def generate_deck(
     *,
     output_path: Path | None = None,
     force: bool = False,
+    public: bool = False,
 ) -> Path:
     """Aus einer Outline-Datei ein Excalidraw-Deck erzeugen.
 
@@ -854,7 +855,7 @@ def generate_deck(
     output = Path(output_path) if output_path else outline_path.with_suffix(".excalidraw")
     if output.exists() and not force:
         raise DeckExistsError(output)
-    outline = parse_outline(outline_path)
+    outline = parse_outline(outline_path, public=public)
     if not outline.slides:
         raise ValueError(f"Outline ohne Folien: {outline_path}")
     scene = _import_scene_builder()()

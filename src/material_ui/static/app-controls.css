@@ -108,6 +108,8 @@ button {
   left: 0;
   right: 0;
   z-index: 15;
+  max-height: calc(100dvh - 100px);
+  overflow: auto;
   display: grid;
   gap: 8px;
   padding: 10px;
@@ -145,7 +147,7 @@ button {
 
 .facet-filters {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 

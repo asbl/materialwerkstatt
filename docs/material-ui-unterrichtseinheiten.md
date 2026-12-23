@@ -378,6 +378,19 @@ erneut gespeichert werden. Der vollständige Metadateneditor ist weiterhin über
 **Bearbeiten** erreichbar.
 
 
+## Einsatzdatum je Material
+
+Materialien erben das Plandatum der Einheit, ohne einen eigenen Einsatz zu brauchen:
+das ist der erste Termin ohne Materialbezug, sonst der erste Termin der Einheit. Der
+Einsatz-Knopf steht nicht mehr in der Materialzeile, sondern in der ruhigen zweiten
+Zeile neben Lösung und Notiz; er zeigt das geerbte Datum mit dem Zusatz
+„Plandatum". Nur wenn ein Material an einem anderen Tag eingesetzt wurde, wird ein
+eigener Einsatz mit abweichendem Datum gespeichert; ein Statuswechsel zum
+Plandatum bleibt ein bestehender Einsatz. **Plandatum übernehmen** löst das Erben
+aus: der eigene Eintrag entfällt, Notiz und Status bleiben aber am Termin der
+Einheit erhalten. Hat die Einheit keinen Termin, bleibt das Feld leer. Bereits
+gespeicherte Einsätze werden im Dialog weiterhin einzeln aufgelistet.
+
 ## Material nicht verwendet
 
 Der Einsatz-Knopf am Material bietet **Nicht verwendet** an, ohne Datum. Der Vermerk

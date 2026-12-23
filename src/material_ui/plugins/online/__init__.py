@@ -8,7 +8,7 @@ Routen (alle unter /api/plugins/online-material/):
   POST loesungen {klasse, bis}    Lösungen aller Stunden bis einschließlich `bis` freigeben (null: keine)
 
 Veröffentlichungsregel und Manifest-Format: publication.py bzw. Plan-Doku
-materialwerkstatt/docs/online-material-eigener-server-plan.md Abschnitt 3.
+docs/gemeinsam-veroeffentlichen.md.
 """
 
 from __future__ import annotations
@@ -65,16 +65,36 @@ class PublicationPlan:
     candidates: list
     manifest: dict
     bis: dict
-    pending: dict[Path, str]
+    pending: dict[Path, dict[str, str]]
     apps: dict[str, Path]
 
     def revision(self, root):
         from material_ui.plugins.online.publication import file_hash
 
         source = {key: value for key, value in self.manifest.items() if key != "generated"}
-        pdfs = {item["pdf"] for day in source["stunden"] for item in day["material"]}
-        source["pdfs"] = {name: file_hash(root / name) for name in pdfs}
+        from material_core.publication_assets import asset_rules
+        from material_ui.plugins.online.publication import artifacts
+
+        source["pdfs"] = {}
+        for _, files in artifacts(root, self.manifest):
+            for artifact in files:
+                group = "pdfs" if artifact.kind == "pdf" else "artifacts"
+                key = artifact.source.relative_to(root).as_posix() if group == "pdfs" else str(artifact.target)
+                hashes = source.setdefault(group, {})
+                if key not in hashes:
+                    hashes[key] = file_hash(artifact.source)
+        source["public_render"] = {"version": 1, "assets": asset_rules()}
         source["apps"] = {name: file_hash(path) for name, path in self.apps.items()}
+        test_yaml = {}
+        for day in source["stunden"]:
+            for item in day["material"]:
+                if not item.get("diagnose"):
+                    continue
+                quelle = root / (day.get("einheit") or "") / item["name"]
+                aufgaben = quelle.with_suffix(".test.yaml")
+                if aufgaben.is_file():
+                    test_yaml[aufgaben.relative_to(root).as_posix()] = file_hash(aufgaben)
+        source["test_yaml"] = test_yaml
         return hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
 
 
@@ -85,9 +105,14 @@ def _source_record(target):
 def register(ctx) -> None:
     from flask import Blueprint, request
 
+    from material_core.folien_html import VIEWER_FILE, VIEWER_JS, folien_html
     from material_core.lernstand import pdf_path
+    from material_ui.deck_routes import PRESENT_DIST
+    from material_core.publication_assets import (check_linked_deck, has_private_blocks, public_deck,
+                                                  public_html, publication_signature)
+    from material_core.public_solutions import has_solutions
     from material_ui.metadata import read_metadata
-    from material_ui.plugins.online import delivery, publication
+    from material_ui.plugins.online import delivery, diagnose, publication
     from material_ui.units import is_exam_name, is_solution_file
     from material_ui.worksheet_routes import solution_key
 
@@ -104,6 +129,23 @@ def register(ctx) -> None:
 
     def _pdf_rel(path):
         return pdf_path(path, root).relative_to(root).as_posix()
+
+    def _output(path, kind, metadata):
+        if kind != "excalideck":
+            return (Path("build") / kind / path.relative_to(root).with_suffix(".html")).as_posix()
+        generated = ctx.runtime.services.slides.deck_path(path).relative_to(root).as_posix()
+        if metadata.get("deck"):
+            deck = service.documents.deck_link(path, path.read_text(encoding="utf-8"))
+            if not deck:
+                raise InvalidInput(f"Verknüpftes Deck fehlt: {path.name}")
+            if deck != generated:
+                if (root / deck).is_file():
+                    try:
+                        check_linked_deck(path, root / deck)
+                    except (OSError, ValueError) as error:
+                        raise InvalidInput(str(error)) from error
+                return deck
+        return (Path("build/excalideck") / path.relative_to(root).with_suffix(".excalidraw")).as_posix()
 
     def _online_datei(metadata):
         value = metadata.get("online_datei")
@@ -206,6 +248,23 @@ def register(ctx) -> None:
                 online_datei = _online_datei(metadata)
                 lizenz_meta = {"online": online, "lizenz": lizenz, "pdf": pdf_rel, "online_datei": online_datei}
                 titel = entry.get("title") or name
+                kind = materials[name].get("kind")
+                klausur = _klausur(path, entry, metadata)
+                mode = metadata.get("online_folien")
+                if online and mode is not None and type(mode) is not bool and mode not in ("html", "excalideck"):
+                    raise InvalidInput(f"{name}: online_folien muss true, false, html oder excalideck sein.")
+                html_art = None
+                if online and not klausur and publication.lizenz_frei(lizenz):
+                    if kind == "qmd":
+                        html_art = "neutral"
+                    elif kind == "presentation" and mode:
+                        html_art = "excalideck" if mode == "excalideck" else "folien"
+                # Der normale Druck-Build enthält ggf. Lehrkraftnotizen und ist dann nicht freigegeben.
+                fmt = metadata.get("format")
+                html_only = fmt == "html" or (isinstance(fmt, dict) and set(fmt) == {"html"})
+                skip_pdf = kind == "qmd" or (html_art and (
+                    html_only or has_private_blocks(path.read_text(encoding="utf-8"))
+                    or has_solutions(path.read_text(encoding="utf-8"))))
                 sets, set_fehler = ([], [])
                 if auswahl is not None and online:
                     sets, set_fehler = auswahl.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
@@ -216,17 +275,23 @@ def register(ctx) -> None:
                     "titel": titel,
                     "online": online,
                     # Auszuliefernde Datei: bei nicht freier Lizenz nur die bereinigte online_datei.
-                    "pdf": publication.ausliefer_pdf(lizenz_meta),
+                    # Kind qmd ist immer URL-basiert (HTML, Quelle optional), nie PDF.
+                    "pdf": None if skip_pdf else publication.ausliefer_pdf(lizenz_meta),
                     "lizenz": str(lizenz or ""),
-                    "lizenz_gesperrt": publication.lizenz_gesperrt(lizenz_meta),
-                    "klausur": _klausur(path, entry, metadata),
+                    "lizenz_gesperrt": (bool(online and not publication.lizenz_frei(lizenz))
+                                        if kind == "qmd" else publication.lizenz_gesperrt(lizenz_meta)),
+                    "klausur": klausur,
                     "loesung": _loesung(folder, path, metadata, titel, links) if online else None,
                     "uebungen": sets,
                     # Selbstdiagnosebogen: Nummern für die Eingabe der eigenen Einschätzung auf der Einstiegsseite
-                    "diagnose": (publication.diagnose_eintraege(path.read_text(encoding="utf-8"))
+                    "diagnose": (diagnose.eintraege(path.read_text(encoding="utf-8"))
                                  if online and publication.ist_selbstdiagnose(name, metadata) else []),
                     # Fördermaterial (`rolle: foerder`) steht auf der Einstiegsseite in einem eigenen Bereich.
                     "rolle": publication.rolle(metadata),
+                    # Gerendertes HTML + Quelle (Build-Quellpfade; stage_materials schreibt Web-Pfade).
+                    **({"html": _output(path, html_art, metadata),
+                        "quelle": path.relative_to(root).as_posix() if metadata.get("online_quelle") is True else None,
+                        "html_art": html_art} if html_art else {}),
                 }
             unit_sets = []
             if auswahl is not None:
@@ -246,25 +311,50 @@ def register(ctx) -> None:
             events = []
         return publication.lesson_ends(events)
 
-    def _check_pdfs(candidates, bis):
+    def _check_outputs(candidates, bis):
         pending = {}
+
+        def pend(source, reason, kind="pdf"):
+            pending.setdefault(source, {})[kind] = reason
 
         @cache
         def current(source, pdf):
+            """PDF aktuell? Nur PDF-Probleme landen in pending — HTML-Probleme getrennt."""
             if not ctx.config.safe_path(pdf).is_file():
-                pending[source] = "PDF fehlt"
-            else:
-                state = ctx.builds.pdf_is_current(source)
-                if state is not True:
-                    pending[source] = "PDF veraltet" if state is False else "Render-Nachweis fehlt"
-            return source not in pending
+                pend(source, "PDF fehlt")
+                return False
+            state = ctx.builds.pdf_is_current(source)
+            if state is not True:
+                pend(source, "PDF veraltet" if state is False else "Render-Nachweis fehlt")
+                return False
+            return True
 
         for day in candidates:
             for item in day["materials"]:
                 if not item["online"]:
                     continue
+                source = root / day["einheit"] / item["name"]
+                if item.get("html"):
+                    html = root / item["html"]
+                    kind = item["html_art"]
+                    if kind == "excalideck" and not (PRESENT_DIST / "index.html").is_file():
+                        raise InvalidInput("Present-App nicht gebaut — bitte inv deck-present-build ausführen.")
+                    # Verknüpfte Handdecks sind selbst die Quelle; alles Erzeugte braucht einen aktuellen Nachweis.
+                    if kind == "excalideck" and not item["html"].startswith("build/excalideck/"):
+                        if not html.is_file():
+                            item["html"] = None
+                            pend(source, "Deck fehlt", kind)
+                    else:
+                        stamp = html.with_name(html.name + ".signature")
+                        script = html.with_name(VIEWER_FILE)
+                        script_ok = kind != "folien" or (script.is_file() and script.read_bytes() == VIEWER_JS.encode())
+                        if not (script_ok and html.is_file() and stamp.is_file() and
+                                stamp.read_text() == publication_signature(ctx.builds, source) + publication.file_hash(html)):
+                            item["html"] = None
+                            label = {"folien": "Folien", "excalideck": "Deck"}.get(kind, "HTML")
+                            pend(source, label + (" veraltet" if html.is_file() else " fehlt"), kind)
                 if (item["pdf"] and publication.lizenz_frei(item["lizenz"])
-                        and not current(root / day["einheit"] / item["name"], item["pdf"])):
+                        and not current(source, item["pdf"])):
                     item["pdf"] = None
                 solution = item.get("loesung")
                 if (publication.loesung_frei(solution, day["datum"], bis.get(day["klasse"]))
@@ -297,7 +387,7 @@ def register(ctx) -> None:
                     angebot["pdf"] = _pdf_rel(source)
         generated = datetime.now(timezone.utc).isoformat(timespec="seconds")
         bis = _loesungen_bis()
-        pending = _check_pdfs(candidates, bis)
+        pending = _check_outputs(candidates, bis)
         manifest = publication.build_manifest(klasse or "alle", candidates, ends, sets, angebote, generated, url_for,
                                               loesungen_bis=bis)
         for stunde, c in zip(manifest["stunden"], candidates):
@@ -327,7 +417,7 @@ def register(ctx) -> None:
         stunden = []
         for stunde, c in zip(manifest["stunden"], candidates):
             # Lösungen je Stunde: online bzw. noch privat (für die Markierung „Lösungen bis hier“).
-            loesungen = [m["loesung"] for m in c["materials"] if m["online"] and m["pdf"] and m.get("loesung")]
+            loesungen = [m["loesung"] for m in c["materials"] if m["online"] and (m["pdf"] or m.get("html")) and m.get("loesung")]
             frei = [l for l in loesungen if publication.loesung_frei(l, c["datum"], bis.get(c.get("klasse")))]
             stunden.append(dict(stunde, loesungen_online=len(frei),
                                 loesungen_privat=sum(1 for l in loesungen if l.get("pdf") and l not in frei),
@@ -337,8 +427,8 @@ def register(ctx) -> None:
             "count": len(candidates), "stunden": stunden,
             "loesungen_bis": bis.get(klasse) if klasse else None,
             "not_online": sorted({m["name"] for c in candidates for m in c["materials"] if not m["online"]}),
-            "missing_pdf": sorted({path.name for path in data.pending}),
-            "pdf_probleme": [{"quelle": path.relative_to(root).as_posix(), "grund": reason}
+            "missing_pdf": sorted({path.name for path, jobs in data.pending.items() if "pdf" in jobs}),
+            "pdf_probleme": [{"quelle": path.relative_to(root).as_posix(), "grund": "; ".join(reason.values())}
                              for path, reason in data.pending.items()],
             "lizenz_gesperrt": _lizenz_gesperrt(candidates),
             "klausur_gesperrt": sorted({m["name"] for c in candidates for m in c["materials"] if m.get("klausur")}),
@@ -397,16 +487,24 @@ def register(ctx) -> None:
         _require_licenses(data)
         if not data.pending:
             return data
-        for source in data.pending:
+        for source, jobs in data.pending.items():
             try:
-                ctx.builds.build_document(source)
+                for kind in jobs:
+                    if kind == "pdf":
+                        ctx.builds.build_document(source)
+                    else:
+                        signature = publication_signature(ctx.builds, source)
+                        writer = {"folien": folien_html, "neutral": public_html, "excalideck": public_deck}[kind]
+                        output = writer(root, source)
+                        atomic_write_text(output.with_name(output.name + ".signature"),
+                                          signature + publication.file_hash(output))
             except (OSError, ValueError) as error:
-                raise InvalidInput(f"PDF-Neubau fehlgeschlagen: {source.relative_to(root)}: {error}") from error
+                raise InvalidInput(f"Neubau fehlgeschlagen: {source.relative_to(root)}: {error}") from error
         data = _payload(klasse, auswahl)
         _require_licenses(data)
         if data.pending:
             paths = ", ".join(str(path.relative_to(root)) for path in data.pending)
-            raise InvalidInput(f"PDF nach Neubau nicht aktuell: {paths}. Veröffentlichung erneut prüfen.")
+            raise InvalidInput(f"Nach Neubau nicht aktuell: {paths}. Veröffentlichung erneut prüfen.")
         return data
 
     def _build_package(target, data):
@@ -414,7 +512,11 @@ def register(ctx) -> None:
         manifest = deepcopy(data.manifest)
         with TemporaryDirectory(dir=target.parent) as folder:
             stage = Path(folder) / target.name
-            copied = publication.stage_materials(root, stage, manifest, data.apps)
+            try:
+                warnings = set()
+                copied = publication.stage_materials(root, stage, manifest, data.apps, warnings=warnings)
+            except ValueError as error:
+                raise InvalidInput(str(error)) from error
             if source_revision != data.revision(root):
                 raise Conflict("Dateien wurden während des Paketbaus geändert. Veröffentlichung erneut prüfen.")
             previous = Path(folder) / "previous"
@@ -430,7 +532,7 @@ def register(ctx) -> None:
             source_revision, publication.file_hash(target / "manifest.json"),
         ]))
         return {"target": target.relative_to(root).as_posix(), "stunden": len(manifest["stunden"]),
-                "pdfs": copied, "manifest": manifest}
+                "pdfs": copied, "manifest": manifest, "link_warnungen": sorted(warnings)}
 
     def _package_review(src, target, release_date):
         manifest_path = src / "manifest.json"
@@ -438,11 +540,7 @@ def register(ctx) -> None:
             raise InvalidInput("Kein Paket vorhanden. Zuerst die Veröffentlichung prüfen.")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         previous, expected = delivery.published_manifest(target, src.name)
-        count = sum(len(st.get("uebungen") or []) for st in manifest["stunden"])
-        without_apps = bool(count and not delivery.apps_supported(target, src.name))
-        if without_apps:
-            for stunde in manifest["stunden"]:
-                stunde["uebungen"] = []
+        # Classroom übernimmt Apps im Release. Es gibt keinen öffentlichen Probe-Pfad.
         transport, _, _ = target
         try:
             changes = publication.manifest_changes(previous, manifest)
@@ -453,9 +551,8 @@ def register(ctx) -> None:
             "klasse": src.name,
             "ziel": transport,
             "stand": "veroeffentlicht" if previous else ("leer" if transport else "kein_ziel"),
-            "revision": delivery.revision(src, target, expected, without_apps, release_date),
+            "revision": delivery.revision(src, target, expected, False, release_date),
             "aenderungen": changes,
-            "uebungen_zurueckgehalten": count if without_apps else 0,
         }, expected
 
     def _check_source(src, klasse):
@@ -486,7 +583,7 @@ def register(ctx) -> None:
         with _package_lock(src):
             data = _ready_plan(klasse)
             vorschau = _preview(klasse, data)
-            _build_package(src, data)
+            vorschau["link_warnungen"] = _build_package(src, data)["link_warnungen"]
             review, _ = _package_review(src, target, vorschau["loesungen_bis"])
             return {**review, "vorschau": vorschau}
 
@@ -508,6 +605,6 @@ def register(ctx) -> None:
             _check_source(src, klasse)
             if dry_run:
                 return review
-            return delivery.upload(src, target, bool(review["uebungen_zurueckgehalten"]), expected)
+            return delivery.upload(src, target, False, expected)
 
     ctx.register_routes(bp)

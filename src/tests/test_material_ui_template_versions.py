@@ -42,7 +42,7 @@ def test_api_publish_pins_new_documents_and_only_explicitly_updates_old_ones(ver
     assert retro["release"] == v2
     assert len(retro["releases"]) == 2
     service = app.extensions["material_runtime"].services.documents
-    entry = service.template_by_path("src/quarto/templates/worksheet-retro.typst")
+    entry = service.template_by_path("src/support/templates/worksheet-retro.typst")
     new = service.document_skeleton("Neu", "Arbeitsblatt", source.with_name("neu.qmd"), entry)
     assert read_metadata(new)["template-release"] == v2
     for ref in (v2, v1):
@@ -63,6 +63,12 @@ def test_api_pdf_preview_does_not_change_source_or_release(version_app):
     response = client.post("/api/template-drafts/preview", json={"draft": draft, "path": "blatt.qmd", "text": original})
     assert response.status_code == 200, response.get_json()
     assert client.get("/api/pdf", query_string={"path": response.get_json()["pdf"]}).status_code == 200
+    preview = response.get_json()
+    assert preview["counts"] == [1, 1] and preview["changed"] == [1]
+    for path in (preview["reference"], preview["pdf"]):
+        image = client.get("/api/template-drafts/page", query_string={"path": path, "page": 1})
+        assert image.status_code == 200 and image.data.startswith(b"\x89PNG")
+        assert client.get("/api/template-drafts/page", query_string={"path": path, "page": 2}).status_code == 404
     assert source.read_text() == original
     assert TemplateVersions(source.parent).load(v1)["settings"] == {}
     assert not list(source.parent.glob("template-preview-*.qmd"))

@@ -772,6 +772,8 @@ def main():
     check("Formerkennung, Lasso, Marker/Radierer (Audit-Regressionen)", shapes.returncode == 0)
     unit = subprocess.run(["node", str(Path(__file__).with_name("shape_lasso_unit_test.mjs"))], timeout=60, capture_output=True, text=True)
     check("Node-Unittests shape-recognition/lasso", unit.returncode == 0, (unit.stdout + unit.stderr)[-400:])
+    online = subprocess.run(["node", str(Path(__file__).with_name("online_deck_unit_test.mjs"))], timeout=60, capture_output=True, text=True)
+    check("Node-Unittest Online-Modus ?deck=", online.returncode == 0, (online.stdout + online.stderr)[-400:])
     print()
     if failures:
         print("FEHLER:", ", ".join(failures))

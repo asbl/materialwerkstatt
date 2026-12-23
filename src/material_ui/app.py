@@ -39,7 +39,6 @@ ROOT = workspace.root()
 
 load_dotenv_file(ROOT / ".env", os.environ)
 
-QUARTO = os.environ.get("QUARTO", "quarto")
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
 CODEX_BIN = os.environ.get("CODEX_BIN", "codex")
 CODEX_MODEL = os.environ.get("CODEX_MODEL", "gpt-6.1-sol")
@@ -63,7 +62,7 @@ KURS_PREVIEW_PORT = 8767
 def initialize_runtime(runtime, config=None):
     if runtime.services is None:
         runtime.config = config or runtime.config or AppConfig(
-            ROOT, quarto=QUARTO, preview_port=KURS_PREVIEW_PORT,
+            ROOT, preview_port=KURS_PREVIEW_PORT,
             claude_bin=CLAUDE_BIN, codex_bin=CODEX_BIN, vibe_bin=VIBE_BIN,
             codex_model=CODEX_MODEL,
             mistral_admin_api_key=MISTRAL_ADMIN_API_KEY,

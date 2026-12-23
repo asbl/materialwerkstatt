@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 
-FILTER = Path(__file__).resolve().parents[1] / "quarto/filters/exam.lua"
+FILTER = Path(__file__).resolve().parents[1] / "support/filters/exam.lua"
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
 

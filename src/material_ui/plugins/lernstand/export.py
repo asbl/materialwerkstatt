@@ -26,10 +26,10 @@ def publication_entries(data, folder, root, solutions=False):
             for role, source in online_sources(item, folder, root, solutions)]
 
 
-def ensure_pdf(source, service, quarto=None):
+def ensure_pdf(source, service):
     """Use the managed build's dependency signature to avoid repeated renders."""
     if service.pdf_is_current(source) is not True:
-        return service.build_document(source, **({'quarto': quarto} if quarto else {}))
+        return service.build_document(source)
 
 
 @contextmanager
@@ -95,7 +95,8 @@ def _export(folder, root, build=None, solutions=False):
             relative = Path('dateien') / item['id'] / ('loesung.pdf' if role == 'loesung' else 'blatt.pdf')
             dest = stage / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(pdf, dest)
+            from material_core.publication_assets import public_pdf
+            shutil.copy2(public_pdf(root, source, pdf), dest)
             record = published.setdefault(item['id'], {k: v for k, v in item.items() if k in ('id', 'rolle', 'kompetenz', 'stufe', 'titel')})
             record[role] = relative.as_posix()
             record[role + '_sha256'] = hashlib.sha256(dest.read_bytes()).hexdigest()

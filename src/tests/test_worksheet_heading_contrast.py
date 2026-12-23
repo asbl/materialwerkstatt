@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def render_design(tmp_path, template):
     for source in all_template_files():
         shutil.copy(source, tmp_path)
-    shutil.copy(ROOT / "src/quarto/filters/exam.lua", tmp_path / "exam.lua")
+    shutil.copy(ROOT / "src/support/filters/exam.lua", tmp_path / "exam.lua")
     (tmp_path / "_quarto.yml").write_text(
         "project:\n  type: default\nfilters:\n  - exam.lua\n"
         "template-partials:\n  - student-fields.typst\n  - exam-functions.typst\n  - worksheet-design.typst\n",

@@ -64,6 +64,11 @@
           <label>Tag<input id="tagFilter" type="search" list="tagFilterOptions" placeholder="Alle Tags" aria-label="Tag" autocomplete="off"></label>
           <datalist id="tagFilterOptions"></datalist>
           <label>PDF-Status<select id="pdfFilter" aria-label="PDF-Status"></select></label>
+          <label>Einsatz<select id="usageFilter"><option value="">Alle Einsätze</option>
+            <option value="verwendet">Verwendet</option><option value="geplant">Geplant</option>
+            <option value="überarbeiten">Überarbeiten</option><option value="nicht verwendet">Nicht verwendet</option><option value="ohne Angabe">Ohne Angabe</option>
+          </select></label>
+          <label>Kompetenz<input type="search" id="competenceFilter" placeholder="Kompetenz-ID"></label>
           <label>Sortierung<select id="sortFilter" aria-label="Sortierung">
             <option value="relevance">Relevanz</option>
             <option value="recent">Zuletzt bearbeitet</option>
@@ -72,6 +77,7 @@
         </div>
         <p id="fulltextStatus" class="muted search-status" role="status" hidden></p>
         <div id="documentResults" class="document-results" role="listbox"></div>
+        <button id="moreResults" type="button" hidden>Weitere laden</button>
       </div>
     </section>
     <div class="view-switch" role="group" aria-label="Darstellung">
@@ -895,7 +901,7 @@
             <dt>unterricht/</dt><dd>Material und Kurse</dd>
             <dt>wissen/</dt><dd>Wissensbasis</dd>
             <dt>ressourcen/quellen/</dt><dd>Originalquellen</dd>
-            <dt>src/quarto/_local/</dt><dd>Eigene Vorlagen (übrige Dateien unter src/ verwaltet das Programm)</dd>
+            <dt>src/support/_local/</dt><dd>Eigene Vorlagen (übrige Dateien unter src/ verwaltet das Programm)</dd>
             <dt>plugins/</dt><dd>Eigene Plugins</dd>
             <dt>build/</dt><dd>Erzeugte PDFs, nicht synchronisieren</dd>
           </dl>

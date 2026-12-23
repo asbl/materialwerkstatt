@@ -239,7 +239,7 @@ def test_chapter_upload_runs_only_selected_course_content_tests(tmp_path, monkey
     for directory in (
         f"unterricht/kurse/{course}/tests",
         "unterricht/kurse/another-course/tests",
-        "src/quarto/_local/tests",
+        "src/support/_local/tests",
     ):
         (tmp_path / directory).mkdir(parents=True)
 

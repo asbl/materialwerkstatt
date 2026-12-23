@@ -14,27 +14,27 @@ from material_core.template_versions import TemplateVersions
 
 @pytest.fixture
 def versions(tmp_path):
-    templates = tmp_path / "src/quarto/templates"
+    templates = tmp_path / "src/support/templates"
     templates.mkdir(parents=True)
     (templates / "worksheet-test.typst").write_text('#let body-font = "DejaVu Sans"\n$layout.typst()$')
     (templates / "layout.typst").write_text('#set text(font: body-font, size: 10pt, lang: "de")\n$body$\n')
-    filters = tmp_path / "src/quarto/filters"
+    filters = tmp_path / "src/support/filters"
     filters.mkdir()
     # Exercise the production dispatch guard, including PANDOC_SCRIPT_FILE resolution.
-    shutil.copy(Path(__file__).parents[1] / "quarto/filters/exam.lua", filters / "exam.lua")
-    for path in (Path(__file__).parents[1] / "quarto/filters").glob("*.lua"):
+    shutil.copy(Path(__file__).parents[1] / "support/filters/exam.lua", filters / "exam.lua")
+    for path in (Path(__file__).parents[1] / "support/filters").glob("*.lua"):
         shutil.copy(path, filters / path.name)
     (tmp_path / "_quarto.yml").write_text(
-        'filters:\n  - src/quarto/filters/exam.lua\n'
-        'template-partials:\n  - src/quarto/templates/layout.typst\n'
-        'format:\n  typst:\n    template: src/quarto/templates/worksheet-test.typst\n')
+        'filters:\n  - src/support/filters/exam.lua\n'
+        'template-partials:\n  - src/support/templates/layout.typst\n'
+        'format:\n  typst:\n    template: src/support/templates/worksheet-test.typst\n')
     return TemplateVersions(tmp_path)
 
 
 def document(versions):
     source = versions.root / "ab_test.qmd"
     text = '---\nformat:\n  typst:\n    template: worksheet-test.typst\n---\nHello worksheet\n'
-    reference = versions.initial("src/quarto/templates/worksheet-test.typst")
+    reference = versions.initial("src/support/templates/worksheet-test.typst")
     text = versions.bind(text, reference)
     source.write_text(text)
     return source, text, reference
@@ -69,14 +69,14 @@ def test_live_layout_and_filter_changes_cannot_change_release(versions):
 
 def test_frozen_project_font_paths_work_for_nested_documents(versions):
     config = versions.root / "_quarto.yml"
-    config.write_text(config.read_text() + "    font-paths:\n      - src/quarto/fonts/static\n")
+    config.write_text(config.read_text() + "    font-paths:\n      - src/support/fonts/static\n")
     source, text, reference = document(versions)
     nested = versions.root / "build/scratch/nested/ab_probe.qmd"
     nested.parent.mkdir(parents=True)
     rendered = read_metadata(versions.render(nested, text))
     paths = rendered["format"]["typst"]["font-paths"]
-    assert (nested.parent / paths[0]).resolve() == versions.root / "src/quarto/fonts/static"
-    assert versions.load(reference)["defaults"]["typst"]["font-paths"] == ["src/quarto/fonts/static"]
+    assert (nested.parent / paths[0]).resolve() == versions.root / "src/support/fonts/static"
+    assert versions.load(reference)["defaults"]["typst"]["font-paths"] == ["src/support/fonts/static"]
 
 
 def test_refresh_preserves_selected_fontsize_and_existing_releases(versions):
@@ -153,8 +153,8 @@ def test_local_catalog_never_exports_protected_templates(versions):
     private.mkdir(exist_ok=True)
     (private / "template-designs.json").write_text('[{"id": "test"}]')
     reference = versions.initial("worksheet-test.typst")
-    assert reference.startswith(f"src/quarto/{private_dirname()}/")
-    assert not (versions.root / "src/quarto/template-releases").exists()
+    assert reference.startswith(f"src/support/{private_dirname()}/")
+    assert not (versions.root / "src/support/template-releases").exists()
 
 
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc ist nicht installiert")
@@ -245,7 +245,7 @@ def test_build_update_does_not_overwrite_edits_during_question(versions):
 
 
 def test_pruefung_laeuft_ohne_git_repo(tmp_path):
-    (tmp_path / "src/quarto/template-releases").mkdir(parents=True)
+    (tmp_path / "src/support/template-releases").mkdir(parents=True)
     result = subprocess.run([sys.executable, "-m", "material_core.template_versions", "check", "--root", str(tmp_path)],
                             capture_output=True, text=True,
                             env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1])})

@@ -18,6 +18,8 @@ import os
 import re
 import shutil
 import zipfile
+from dataclasses import dataclass
+from urllib.parse import quote
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -25,7 +27,8 @@ from ruamel.yaml import YAML
 
 from material_core.metadata import is_material_draft
 from material_ui.metadata import online_material_role as rolle
-from material_ui.plugins.online.klartext import klartext, klartext_manifest
+from material_ui.plugins.online import diagnose
+from material_ui.plugins.online.klartext import klartext_manifest
 
 SCHEMA = 1
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -87,10 +90,6 @@ def ausliefer_pdf(meta) -> str | None:
     return candidate if online_datei_ok(candidate) else None
 
 
-_SD_ZEILE = re.compile(r"^\|\s*(\d{1,3})\s*\|\s*(.+?)\s*\|", re.M)
-_SD_KOPF = re.compile(r"^##\s+(\d{1,3})(?:\s+und\s+\d{1,3})?\s+(.+?)\s*$", re.M)
-
-
 def ist_selbstdiagnose(name, metadata=None) -> bool:
     """Selbstdiagnosebogen: `diagnose: true` im Frontmatter oder Dateiname mit „selbstdiagnose“ (ohne Lösung)."""
     metadata = metadata or {}
@@ -117,26 +116,6 @@ def vorschaubild(pdf, ziel, breite=THUMB_BREITE) -> bool:
         return True
     except Exception:  # noqa: BLE001 - ohne Vorschau zeigt die Seite einen Platzhalter
         return False
-
-
-def diagnose_eintraege(text) -> list[dict]:
-    """Nummern eines Selbstdiagnosebogens für die Online-Eingabe: [{"nr": "3", "text": "…"}].
-
-    Zwei Formen: Tabellenzeilen `| 3 | … Ich-kann-Satz | …` (kompakter Bogen) oder Überschriften
-    `## 3 Thema` (Bogen mit Abschnitten). Doppelte Nummern zählen einmal, Reihenfolge wie im Bogen."""
-    body = str(text or "")
-    if body.startswith("---"):
-        ende = body.find("\n---", 3)
-        body = body[ende + 4:] if ende >= 0 else body
-    treffer = [(m[1], m[2]) for m in _SD_ZEILE.finditer(body)] or [(m[1], m[2]) for m in _SD_KOPF.finditer(body)]
-    out, seen = [], set()
-    for nr, satz in treffer:
-        if nr in seen:
-            continue
-        seen.add(nr)
-        satz = re.sub(r"^(\.\.\.|…)\s*", "", klartext(satz)).strip()   # LaTeX/Markdown -> lesbarer Text
-        out.append({"nr": nr, "text": satz[:160]})
-    return out
 
 
 def lizenz_gesperrt(meta) -> bool:
@@ -255,6 +234,9 @@ def collect_candidates(entries, today, klasse=None):
                 "uebungen": [] if klausur else list(m.get("uebungen") or []),
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
                 "rolle": m.get("rolle") or "unterricht",
+                # URL-basierte Materialien (Kind qmd, Folien): gerendertes HTML + Quelle statt/zusätzlich PDF.
+                **({"html": m["html"], "quelle": m.get("quelle"), "html_art": m.get("html_art", "neutral")}
+                   if m.get("html") else {}),
             })
         # Termine der Klausur dieser Einheit (Einsatz einer gesperrten Klausurdatei): Eine Stunde
         # mit Selbstdiagnosebogen davor bleibt bis zum Vortag „Heute dran“ (siehe build_manifest).
@@ -390,34 +372,124 @@ def pdf_ohne_autor(src, dst) -> None:
         shutil.copy2(src, dst)
 
 
-def stage_materials(root, target, manifest, apps=None):
-    """PDFs ins Build-Ziel kopieren, Manifest-PDF-Pfade auf die Web-Pfade umschreiben, manifest.json schreiben.
+@dataclass(frozen=True)
+class PublicationArtifact:
+    kind: str
+    source: Path
+    target: Path
+    folder: Path = Path()          # Quellordner für Verweise zwischen Materialien
+    neutral: Path | None = None    # Quelle, aus der die öffentliche PDF-Fassung entsteht
 
-    `pdf` im Manifest zeigt danach auf die ausgelieferte Datei (material/<einheit>/<datei>.pdf),
-    nicht mehr auf die Build-Quelle. Löscht ein vorhandenes target vorher. Rückgabe: kopierte Web-Pfade.
-    """
-    root = Path(root)
-    target = Path(target)
+
+def artifacts(root, manifest):
+    """Gemeinsamer Dateiplan für Revision und Staging, vor dem ersten Schreibzugriff geprüft."""
+    try:
+        from material_core.folien_html import VIEWER_FILE
+    except ImportError:  # QMD-Paketbau ohne den später gestapelten Folien-Writer
+        VIEWER_FILE = None
+    from material_ui.deck_routes import PRESENT_DIST
+
+    occupied = {}
+    viewer = None
+    for day in manifest["stunden"]:
+        for item in day["material"]:
+            unit = Path(day.get("einheit", ""))
+            folder = unit / Path(item["name"]).parent
+            web = Path("folien" if item.get("kind") == "presentation" else "dokumente") / folder
+            files = []
+            # Classroom leitet Material-IDs aus dem PDF-Pfad ab: Einheit deshalb unverändert mit `__`.
+            pdf_base = Path("material") / unit.as_posix().replace("/", "__") / Path(item["name"]).parent
+            for field, base in (("pdf", pdf_base), ("quelle", web), ("url", web)):
+                if not item.get(field):
+                    continue
+                src = root / item[field]
+                if not src.resolve().is_relative_to(root.resolve()):
+                    raise ValueError(f"Ungültige Quelle: {item['name']}")
+                if field == "url" and item.get("html_art") == "excalideck":
+                    if viewer is None:
+                        viewer = [PublicationArtifact("viewer", path, Path("viewer/excalideck") / path.relative_to(PRESENT_DIST))
+                                  for path in sorted(PRESENT_DIST.rglob("*")) if path.is_file()]
+                        if not any(a.target.name == "index.html" for a in viewer):
+                            raise ValueError("Present-App nicht gebaut.")
+                    files.extend(viewer)
+                    field = "deck"
+                neutral = None
+                if field == "pdf":
+                    quelle = root / unit / item["name"]
+                    if quelle.is_file() and src.is_relative_to(root / "build/pdf") and lizenz_frei(item.get("lizenz")):
+                        neutral = quelle
+                files.append(PublicationArtifact(field, src, base / src.name, folder, neutral))
+                if field == "url" and item.get("html_art") == "folien":
+                    if VIEWER_FILE is None:
+                        raise ValueError("Folien-Writer nicht verfügbar.")
+                    files.append(PublicationArtifact("script", src.with_name(VIEWER_FILE), web / VIEWER_FILE, folder))
+            for artifact in files:
+                dst = artifact.target
+                if dst.is_absolute() or ".." in dst.parts or any(c in str(dst) for c in "?#%\\"):
+                    raise ValueError(f"Ungültiger Paketpfad: {dst}")
+                if occupied.setdefault(dst, artifact) != artifact:
+                    raise ValueError(f"Doppeltes Ziel im Klassenpaket: {dst}")
+            yield item, files
+
+
+def stage_materials(root, target, manifest, apps=None, *, warnings=None):
+    """Paket einmal je Ziel schreiben, für jeden Einsatz dieselben Prüfsummen verwenden."""
+    from material_core.publication_assets import public_pdf, public_qmd
+
+    root, target = Path(root), Path(target)
+    from .package_links import PackageLinks, destinations
+    plan = list(artifacts(root, manifest))
+    paths = destinations(root, plan)
+    warnings = set() if warnings is None else warnings
     if target.exists():
         shutil.rmtree(target)
-    material_dir = target / "material"
-    material_dir.mkdir(parents=True)
-    copied = []
-    for stunde in manifest["stunden"]:
-        for m in stunde["material"]:
-            src = root / m["pdf"]
-            dst = material_dir / stunde["einheit"].replace("/", "__") / Path(m["pdf"]).name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            pdf_ohne_autor(src, dst)
-            m["pdf"] = dst.relative_to(target).as_posix()
-            m["sha256"] = file_hash(dst)
-            copied.append(m["pdf"])
-            # Vorschaubild der ersten Seite (nicht für Lösungen): erkennt man auf der Einstiegsseite wieder.
-            if m.get("kind") != "loesung":
+    (target / "material").mkdir(parents=True)
+    copied, hashes = [], {}
+    viewer_hash = None
+    for item, files in plan:
+        checksums = {}
+        for artifact in files:
+            field, src, rel = artifact.kind, artifact.source, artifact.target
+            path = rel.as_posix()
+            dst = target / rel
+            if path not in hashes:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if field == "pdf":
+                    pdf_ohne_autor(public_pdf(root, artifact.neutral, src) if artifact.neutral else src, dst)
+                elif field == "url":
+                    html = PackageLinks(artifact, paths, warnings).rewrite(src.read_text(encoding="utf-8"))
+                    dst.write_text(html, encoding="utf-8")
+                elif field == "quelle":
+                    dst.write_text(public_qmd(src), encoding="utf-8")
+                else:
+                    shutil.copy2(src, dst)
+                hashes[path] = file_hash(dst)
+                copied.append(path)
+            if field == "viewer":
+                continue
+            checksums[field] = hashes[path]
+            if field != "script":
+                item[field] = path
+            if field == "pdf" and item.get("kind") != "loesung":
                 bild = dst.with_suffix(".jpg")
-                if vorschaubild(dst, bild):
-                    m["thumb"] = bild.relative_to(target).as_posix()
-                    copied.append(m["thumb"])
+                if bild.is_file() or vorschaubild(dst, bild):
+                    item["thumb"] = bild.relative_to(target).as_posix()
+                    if item["thumb"] not in copied:
+                        copied.append(item["thumb"])
+        if "deck" in checksums:
+            if viewer_hash is None:
+                viewer = {k: v for k, v in hashes.items() if k.startswith("viewer/")}
+                viewer_hash = hashlib.sha256(json.dumps(viewer, sort_keys=True).encode()).hexdigest()
+            checksums["viewer"] = viewer_hash
+            item["url"] = "viewer/excalideck/index.html?deck=" + quote("../../" + item["deck"])
+        if checksums:
+            item["sha256"] = next(checksums[k] for k in ("pdf", "deck", "url") if k in checksums)
+            if item.get("url"):
+                item["hashes"] = checksums
+                item["artifacts"] = [
+                    {"role": a.kind, "path": a.target.as_posix(), "sha256": checksums[a.kind]}
+                    for a in files if a.kind != "viewer"
+                ]
     # Lernapps: eigenständige HTML-Dateien, eine Kopie je benutzter App im Klassenordner (apps/<datei>).
     for name, src in sorted((apps or {}).items()):
         dst = target / "apps" / name
@@ -430,6 +502,7 @@ def stage_materials(root, target, manifest, apps=None):
             checksum = app_hashes.get(uebung.get("app"))
             if checksum:
                 uebung["sha256"] = checksum
+    copied.extend(diagnose.ins_paket(root, target, manifest))
     (target / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return copied
@@ -452,12 +525,12 @@ def manifest_changes(previous, current):
                 ("Förderangebot", stunde.get("foerder", []), "id"),
             ):
                 for item in items:
-                    if kind == "Material" and not item.get("pdf"):
+                    if kind == "Material" and not (item.get("pdf") or item.get("url")):
                         continue
                     item_kind = "Lösung" if item.get("kind") == "loesung" else kind
                     key = (*slot, item_kind, item.get(identity), item.get("zu"))
                     details = {field: item.get(field) for field in
-                               ("titel", "pdf", "rolle", "lizenz", "url", "pflicht", "gruppe", "diagnose")}
+                               ("titel", "pdf", "rolle", "lizenz", "url", "quelle", "deck", "hashes", "pflicht", "gruppe", "diagnose")}
                     details.update(due=stunde.get("due"), stunde=stunde.get("titel"))
                     label = {"datum": slot[0], "lerngruppe": slot[1], "stunde": stunde.get("titel"),
                              "art": item_kind, "titel": item.get("titel") or item.get(identity)}
@@ -471,8 +544,16 @@ def manifest_changes(previous, current):
             changes["neu"].append(label)
             continue
         old_details, old_checksum, _ = before[key]
-        if details != old_details or (checksum and old_checksum and checksum != old_checksum):
+        core = {key: value for key, value in details.items() if key != "hashes"}
+        old_core = {key: value for key, value in old_details.items() if key != "hashes"}
+        hashes, old_hashes = details.get("hashes"), old_details.get("hashes")
+        if core != old_core or (checksum and old_checksum and checksum != old_checksum):
             changes["ersetzt"].append(label)
+        elif hashes != old_hashes:
+            if hashes and old_hashes:
+                changes["ersetzt"].append(label)
+            else:
+                changes["dateistand_unbekannt"].append(label)
         elif checksum and not old_checksum:
             changes["dateistand_unbekannt"].append(label)
     changes["entfaellt"] = [label for key, (_, _, label) in before.items() if key not in after]
@@ -480,11 +561,10 @@ def manifest_changes(previous, current):
 
 
 def make_package(target, ohne_uebungen=False):
-    """build/online/<klasse>/ als ZIP (Bytes) — für POST /api/publish auf den Server.
+    """build/online/<klasse>/ als ZIP (Bytes) — für PUT /api/publish an Classroom.
 
     Nur reguläre Dateien, flache relative Pfade; das Server-Ende validiert erneut (Zip-Slip).
-    ohne_uebungen: Lernapps (apps/) weglassen und die Übungen aus dem Manifest nehmen — solange der
-    Server die Apps noch nicht ausliefern kann (siehe apps_bereit).
+    ohne_uebungen: Lernapps (apps/) und Kompetenztests (tests/) weglassen und die Übungen aus dem Manifest nehmen.
     """
     target = Path(target)
     buffer = io.BytesIO()
@@ -493,12 +573,15 @@ def make_package(target, ohne_uebungen=False):
             if not path.is_file():
                 continue
             rel = path.relative_to(target)
-            if ohne_uebungen and rel.parts[0] == "apps":
+            if ohne_uebungen and rel.parts[0] in ("apps", "tests"):
                 continue
             if ohne_uebungen and rel.as_posix() == "manifest.json":
                 manifest = json.loads(path.read_text(encoding="utf-8"))
                 for stunde in manifest.get("stunden", []):
                     stunde["uebungen"] = []
+                    for bogen in stunde.get("material", []):
+                        for nummer in bogen.get("diagnose", []):
+                            nummer.pop("test", None)
                 zf.writestr(path.relative_to(target.parent).as_posix(),
                             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
                 continue
@@ -513,21 +596,6 @@ def zaehle_uebungen(target) -> int:
     except (OSError, ValueError):
         return 0
     return sum(len(s.get("uebungen") or []) for s in manifest.get("stunden", []))
-
-
-def apps_bereit(headers: str) -> bool:
-    """Liefert der Server unter <klasse>/apps/ eine CSP aus, mit der die Lernapps laufen?
-
-    Die Apps sind eigenständige HTML-Dateien mit Inline-Skript; die allgemeine CSP des Servers
-    (default-src 'self') blockiert sie. Erkannt an den Kopfzeilen einer Probe-Anfrage (auch 404)."""
-    for line in str(headers or "").splitlines():
-        name, _, value = line.partition(":")
-        if name.strip().lower() == "content-security-policy":
-            for directive in value.split(";"):
-                parts = directive.split()
-                if parts and parts[0] == "script-src" and "'unsafe-inline'" in parts:
-                    return True
-    return False
 
 
 def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, url_for=None, loesungen_bis=None):
@@ -548,11 +616,16 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
         pflicht = set(online.get("pflicht") or [])
         material, sets = [], []
         for m in c["materials"]:
-            if not (m["online"] and m["pdf"]):
+            # Quelldownload nur bei gesonderter Freigabe.
+            if not (m["online"] and (m["pdf"] or m.get("html"))):
                 continue
             # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
             # Kandidaten (Preview) müssen die Build-Quellpfade behalten.
-            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur")}
+            item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle")}
+            if m.get("html"):
+                item["url"] = m["html"]
+                if m.get("quelle"):
+                    item["quelle"] = m["quelle"]
             material.append(item)
             loesung = m.get("loesung")
             if loesung_frei(loesung, datum, loesungen_bis.get(c.get("klasse"))):
@@ -574,6 +647,9 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
                       "pflicht": s["id"] in pflicht or s.get("pflicht") is True}
             if s.get("datei"):
                 uebung["app"] = s["datei"]
+            for feld in ("app_titel", "app_thema", "subject", "topic_id", "subtopic", "titel_alt", "thema_alt"):
+                if s.get(feld):
+                    uebung[feld] = s[feld]
             if s.get("gruppe"):
                 uebung["gruppe"] = s["gruppe"]      # Arbeitsblatt, zu dem die Übung gehört (Zeitstrahl gruppiert)
             uebungen.append(uebung)

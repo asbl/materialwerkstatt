@@ -61,6 +61,7 @@ export function createUnitEditor({ api, drafts, saving, persistDrafts, groupSele
     const rows = form.querySelector('[data-uses]');
     function add(use = {}) {
       const row = document.createElement('fieldset');
+      if (use.vorab !== undefined) row.dataset.vorab = String(use.vorab);
       row.innerHTML = `<legend>Einsatz</legend><label>Datum<input type="date" name="datum" required value="${esc(use.datum || '')}"></label>
         <label>Lerngruppe${groupSelect(use.lerngruppe || '')}</label>
         <label>Material<select name="material"><option value="">Gesamte Einheit</option>${[...new Set([...unit.materials, ...(use.material ? [use.material] : [])])].map(material => {
@@ -70,7 +71,8 @@ export function createUnitEditor({ api, drafts, saving, persistDrafts, groupSele
           return `<option value="${esc(material)}" ${material === use.material ? 'selected' : ''}>${esc(label)}</option>`;
         }).join('')}</select></label>
         <label>Status<select name="status">${useStatusOptions(use.status)}</select></label>
-        <label>Notiz<input name="notiz" value="${esc(use.notiz || '')}"></label><button type="button">Einsatz entfernen</button>`;
+        <label>Notiz<textarea name="notiz" rows="2">${esc(use.notiz || '')}</textarea></label>
+        <label class="unit-review-flag"><input type="checkbox" name="ueberarbeiten" ${use.ueberarbeiten ? 'checked' : ''}> Überarbeiten</label><button type="button">Einsatz entfernen</button>`;
       row.querySelector('button').onclick = () => { row.remove(); remember(); };
       rows.append(row);
     }
@@ -85,6 +87,8 @@ export function createUnitEditor({ api, drafts, saving, persistDrafts, groupSele
         const use = Object.fromEntries(['datum', 'lerngruppe', 'material', 'notiz'].map(key => [key, row.querySelector(`[name=${key}]`).value]));
         const status = row.querySelector('[name=status]').value;
         if (status) use.status = status;
+        if (row.querySelector('[name=ueberarbeiten]').checked) use.ueberarbeiten = true;
+        if (row.dataset.vorab !== undefined) use.vorab = row.dataset.vorab === 'true';
         return use;
       });
       return data;

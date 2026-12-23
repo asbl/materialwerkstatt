@@ -12,7 +12,8 @@ def lernapps(tmp_path):
     app = tmp_path / "apps/c8_punktefeld"
     app.mkdir(parents=True)
     (app / "manifest.json").write_text(json.dumps({
-        "id": "c8", "file": "c8_punktefeld.html", "title": "Punktefeld",
+        "id": "c8", "file": "c8_punktefeld.html", "title": "Punktefeld", "topic": "Multiplikation",
+        "subject": "mathematik", "topic_id": "multiplikation", "subtopic": "punktefeld",
         "modes": [{"id": "zerlegen", "title": "Zerlegen", "levels": [1, 2, 3]},
                   {"id": "waehlen", "title": "Zerlegen oder ergänzen?", "levels": [2, 3]},
                   {"id": "spiel", "title": "Spiel", "free": True, "levels": []}],
@@ -21,6 +22,16 @@ def lernapps(tmp_path):
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist/c8_punktefeld.html").write_text("<html></html>", encoding="utf-8")
     return tmp_path
+
+
+def test_fachliche_vorgaben_lassen_app_und_blatt_unveraendert(lernapps):
+    spec = dict(app="c8", modus="zerlegen", stufe=2, titel="Nr. 1", titel_alt="Zerlegen", thema_alt="Rechnen")
+    sets, fehler = k.aus_frontmatter({"uebungen": [spec]}, k.load_katalog(lernapps), "blatt.qmd")
+    assert not fehler
+    assert sets[0]["app_titel"] == "Punktefeld · Zerlegen – bis 50"
+    assert sets[0]["app_thema"] == "Multiplikation"
+    assert [sets[0][key] for key in ('subject', 'topic_id', 'subtopic')] == ['mathematik', 'multiplikation', 'punktefeld']
+    assert (sets[0]["titel"], sets[0]["titel_alt"], sets[0]["thema_alt"]) == ("Nr. 1", "Zerlegen", "Rechnen")
 
 
 def test_katalog_liest_manifeste_ohne_freie_spiele(lernapps):
@@ -137,20 +148,18 @@ def test_app_sammlung_liest_alle_bereiche(lernapps):
     assert k.lernapps_dir({k.ENV: str(lernapps)}) == lernapps
 
 
-def test_lernapps_dir_findet_container_im_projektordner(tmp_path, monkeypatch):
+def test_lernapps_dir_ignoriert_nachbarordner(tmp_path, monkeypatch):
     werkzeug = tmp_path / "materialwerkstatt"
     monkeypatch.setattr(k, "__file__", str(werkzeug / "src/material_ui/plugins/uebungen/katalog.py"))
-    for base in (tmp_path / "mathe-apps-container", tmp_path / "mathe-apps", tmp_path / "mathe-apps-refactored/mathe-apps-container"):
-        (base / "apps/sek/apps").mkdir(parents=True)
-        (base / "sammlung.json").write_text(json.dumps({"apps_pfad": "apps", "bereiche": {"sek": {}}}))
-    neuer_container = tmp_path / "mathe-apps-refactored/mathe-apps-container"
-    for base in (tmp_path / "mathe-apps", neuer_container):
-        app = base / "apps/sek/apps/c8_punktefeld"
-        app.mkdir()
-        (app / "manifest.json").write_text('{"id": "c8"}')
+    container = tmp_path / "lernapps" / "mathe-apps-container"
+    app = container / "apps/sek/apps/c8_punktefeld"
+    app.mkdir(parents=True)
+    (container / "sammlung.json").write_text(json.dumps({"apps_pfad": "apps", "bereiche": {"sek": {}}}))
+    (app / "manifest.json").write_text('{"id": "c8"}')
 
-    assert k.lernapps_dir({}) == neuer_container
-    assert list(k.load_katalog(neuer_container)) == ["c8_punktefeld"]
+    assert k.lernapps_dir({}) is None  # Nachbarordner werden nicht durchsucht
+    assert k.lernapps_dir({k.ENV: str(container)}) == container
+    assert list(k.load_katalog(container)) == ["c8_punktefeld"]
 
 
 def test_lernapps_dir_aus_umgebung(lernapps, tmp_path):
@@ -174,7 +183,7 @@ def test_mathe_und_informatik_uebungen_aus_ihren_sammlungen(lernapps, tmp_path, 
     datei.touch()
     # Eine lose Altdatei im ersten Container darf nicht als Informatik-App ausgeliefert werden.
     (lernapps / "dist/i1_sortieren.html").touch()
-    sammlungen = k.lernapps_dirs({k.ENV: str(lernapps)})
+    sammlungen = k.lernapps_dirs({k.ENV: str(lernapps), k.INFORMATIK_ENV: str(informatik)})
     assert sammlungen == (lernapps, informatik)
     assert k.lernapps_dirs({k.ENV: str(informatik), k.INFORMATIK_ENV: str(informatik)}) == (informatik,)
     uebungen = Uebungen(*sammlungen)

@@ -10,7 +10,7 @@ from material_ui import app as material_app
 from material_ui.slides import annotations_path
 from test_material_ui import material_root, write_pdf, staged_pdf
 
-TEMPLATE = Path(__file__).resolve().parents[1] / 'quarto/templates/slide-template.typst'
+TEMPLATE = Path(__file__).resolve().parents[1] / 'support/templates/slide-template.typst'
 
 
 def test_index_fields_are_ignored_but_visible_fields_and_meta_shortcodes_are_not(tmp_path):
@@ -32,7 +32,7 @@ def test_index_fields_are_ignored_but_visible_fields_and_meta_shortcodes_are_not
 
 @pytest.fixture
 def rendered_document(material_root, monkeypatch):
-    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
+    monkeypatch.delenv("MATERIAL_RENDERER", raising=False)
     source = material_root / 'slide.qmd'
     source.write_text(set_template('---\ntitle: Metatest\ntags: [vorher]\n---\n\n## Einstieg\n\nText\n<!-- material-ui -->\n' + '\n' * 16, str(TEMPLATE), 'typst'))
     services = material_app.services()

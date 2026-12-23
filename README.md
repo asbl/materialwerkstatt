@@ -3,15 +3,15 @@
 Markdown ist hier die Autorensprache: Unterrichtsmaterial liegt als `.qmd` vor und wird
 mit Pandoc aufbereitet und nach Typst oder LaTeX gesetzt. Das Repository buendelt vier Werkzeuge:
 
-- **Pandoc- und Typst-Build**: Klausuren, Arbeitsblaetter und Decks bauen (`src/quarto/`, Filter
-  `exam.lua`, Templates in `src/quarto/templates/`).
+- **Pandoc- und Typst-Build**: Klausuren, Arbeitsblaetter und Decks bauen (`src/support/`, Filter
+  `exam.lua`, Templates in `src/support/templates/`).
 - **Material-UI**: lokale Web-App zum Bearbeiten und Rendern von QMDs mit Vorschau.
   Das externe [Blog-Plugin](docs/blog.md) bearbeitet Markdown-Beiträge offline
   und erzeugt mit Pelican eine statische Blog-Website.
 - **course-sync**: interaktive H5P-Kurse als Textdateien pflegen und nach Moodle hochladen
   (Einstieg: [docs/course-sync/getting-started.md](docs/course-sync/getting-started.md)).
 - **Wissensbasis**: Fachdidaktik-Quellen erschliessen, durchsuchen und als Karten aufbereiten
-  (Einstieg: [wissen/README.md](wissen/README.md)).
+  (Einstieg: [Wissensbasis](#wissensbasis-fachdidaktik)).
 
 ## Voraussetzungen
 
@@ -85,7 +85,7 @@ hat, muss das Plugin einmal aktivieren (je Inhaltsordner, Zustand in `daten/plug
 **Programm und Inhalte trennen:** Unter Einstellungen, Reiter „Ordner“, laesst sich ein
 Inhaltsordner waehlen (z. B. in einem Nextcloud- oder Syncthing-Ordner); danach den Server neu
 starten. Dort liegen `unterricht/`, `wissen/`, `ressourcen/quellen/`, eigene Vorlagen
-(`src/quarto/_local/`), `plugins/` und `build/`. Das Programm legt dort zusaetzlich eine
+(`src/support/_local/`), `plugins/` und `build/`. Das Programm legt dort zusaetzlich eine
 verwaltete Kopie seiner Filter, Vorlagen und Schriften (`src/`), `_quarto.yml` und `tasks.py` an;
 sie wird bei jedem Start abgeglichen und darf nicht bearbeitet werden. `inv build` laeuft im
 Inhaltsordner wie im Programmordner. Die Einstellung gilt je Rechner
@@ -110,7 +110,7 @@ nicht auf zwei Rechnern gleichzeitig benutzen und vor dem Wechsel den Sync abwar
 entstehen Konfliktkopien.
 
 Tests, die zu den Inhalten gehoeren, liegen bei ihnen (`unterricht/kurse/<kurs>/tests/`,
-`src/quarto/_local/tests/`) und laufen mit `inv test-inhalte`; `inv test` prueft das Werkzeug.
+`src/support/_local/tests/`) und laufen mit `inv test-inhalte`; `inv test` prueft das Werkzeug.
 
 **Manuell:**
 
@@ -198,8 +198,6 @@ inv preview --source pfad/zum/material.qmd
 
 Der direkte Build ist Standard in Invoke und Material-UI. Die Vorschau
 öffnet das PDF im Standardbetrachter und baut bei Änderungen neu.
-`MATERIAL_RENDERER=quarto` ist für Vergleichsläufe verfügbar. Die Material-UI
-liest diese Einstellung auch aus der `.env` des Arbeitsbereichs.
 
 Bei Quellen mit unterstütztem `format.html` zusätzlich zu `format.pdf`
 entsteht auch HTML unter `build/artefakte/<quellpfad>/<name>.html`.
@@ -381,7 +379,7 @@ Die gemeinsame Build- und Kursarchitektur, Exportregeln und Prüfabläufe stehen
 in [`docs/architecture.md`](docs/architecture.md). `inv test` startet die gesamte
 Testsammlung; dafür die Entwicklungsabhängigkeiten mit `pip install -e '.[dev]'`
 installieren.
-Die Testsammlung umfasst zusätzlich `src/quarto/_local/tests/` (Tests privater Vorlagen,
+Die Testsammlung umfasst zusätzlich `src/support/_local/tests/` (Tests privater Vorlagen,
 nur lokal vorhanden; fehlt der Ordner, entfallen sie). Den öffentlichen Bestand ohne private
 Vorlagen prüft `MATERIAL_PRIVATE_DIR=_nicht_vorhanden inv test`. Vor dem Weitergeben des
 Werkzeugrepos: `inv oss-pruefen` (und einmalig `inv oss-hook` für den pre-commit-Hook).

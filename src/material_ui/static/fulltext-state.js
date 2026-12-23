@@ -3,6 +3,8 @@
 export function createFulltextState() {
   return {
     results: [],
+    more: false,
+    offset: 0,
     sources: [],
     key: null,
     load: 0,

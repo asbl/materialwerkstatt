@@ -370,7 +370,7 @@ def test_browser_applies_and_removes_template_from_structured_frontmatter(tmp_pa
             page.goto(url, wait_until="networkidle")
             page.locator("#changeTemplate").click()
             page.locator("#templateType").select_option("Arbeitsblatt")
-            page.locator("#templateSelect").select_option("src/quarto/templates/latex-template.tex")
+            page.locator("#templateSelect").select_option("src/support/templates/latex-template.tex")
             page.locator("#applyTemplate").click()
             page.wait_for_function("window.materialEditor.getText().includes('latex-template.tex')")
             assert "# Titel" in page.evaluate("window.materialEditor.getText()")
