@@ -2631,6 +2631,9 @@ def test_presentation_only_unit_keeps_free_status_until_toggled(units):
     ('slides_overview.qmd', '---\ntitle: Übersicht\n---\n', None),
     ('material.qmd', '---\ntitle: Sonst\n---\n', None),
     ('slide-loesung.qmd', '---\ntitle: Lösung\n---\n', None),
+    ('dokument.qmd', '---\ntitle: D\nkind: qmd\n---\n', 'qmd'),
+    ('ab_dokument.qmd', '---\ntitle: AB\nkind: qmd\n---\n', 'worksheet'),
+    ('warm-up.qmd', '---\ntitle: W\nformat:\n  typst:\n    template: slide-template.typst\n---\n', 'presentation'),
 ])
 def test_completion_material_kinds(units, name, text, expected):
     service, folder = units

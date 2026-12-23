@@ -453,11 +453,16 @@ class _Parser:
         self._current_id = None
 
 
-def parse_outline(path: Path) -> DeckOutline:
+def parse_outline(path: Path, *, public: bool = False) -> DeckOutline:
     """Outline-Datei lesen und in ein DeckOutline-Modell ueberfuehren."""
     text = path.read_text(encoding="utf-8")
     metadata, body = _split_frontmatter(text)
-    title, slides = _Parser(body).parse()
+    # Sprechernotizen gehören auch bei generierten Decks nicht auf die Projektionsfläche.
+    from material_core.publication_assets import public_body
+    if public:
+        from material_core.public_solutions import strip_solutions
+        body = strip_solutions(body)
+    title, slides = _Parser(public_body(body)).parse()
     frontmatter_title = metadata.get("title")
     if frontmatter_title and not title:
         blocks: tuple[Block, ...] = (TextBlock((str(frontmatter_title),), DECK_TITLE_FONTSIZE, "titel"),)

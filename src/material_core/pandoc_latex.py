@@ -74,7 +74,7 @@ def resolve_latex(root: Path, source: Path, text: str) -> LatexInput | None:
     return inputs if inputs is not None and inputs.writer != "typst" else None
 
 
-def resolve_pandoc(root: Path, source: Path, text: str) -> LatexInput | None:
+def resolve_pandoc(root: Path, source: Path, text: str, *, public=False) -> LatexInput | None:
     layers = []
     config = root / "_quarto.yml"
     project_defaults = config.is_file()
@@ -97,14 +97,14 @@ def resolve_pandoc(root: Path, source: Path, text: str) -> LatexInput | None:
             selected = fmt
             html = None
         elif isinstance(fmt, Mapping) and fmt:
-            if set(fmt) == {"html", "pdf"}:
+            if set(fmt) == {"html", "pdf"} or (public and set(fmt) == {"html"}):
                 options = fmt["html"]
                 if options is None or options == "default":
                     options = {}
                 if not isinstance(options, Mapping) or options.keys() - {"toc", "toc-depth", "toc-title", "number-sections"}:
                     return None
                 html = dict(options)
-                selected = "pdf"
+                selected = "pdf" if "pdf" in fmt else "html"
             elif len(fmt) > 1 and not (project_defaults and index == 0):
                 return None
             else:
@@ -112,7 +112,9 @@ def resolve_pandoc(root: Path, source: Path, text: str) -> LatexInput | None:
                 html = None
         elif fmt is not None and not isinstance(fmt, Mapping):
             return None
-    if selected not in {"pdf", "beamer", "typst"}:
+    if public and selected == "html":
+        html = html or {}
+    elif selected not in {"pdf", "beamer", "typst"}:
         return None
     writer = "latex" if selected == "pdf" else selected
     format_metadata = PDF_METADATA | BEAMER_METADATA if writer == "beamer" else PDF_METADATA
@@ -130,7 +132,7 @@ def resolve_pandoc(root: Path, source: Path, text: str) -> LatexInput | None:
         fmt = layer.get("format")
         settings = {key: value for key, value in layer.items() if key in format_options}
         if isinstance(fmt, Mapping):
-            fields = fmt.get(selected) or {}
+            fields = {} if selected == "html" else fmt.get(selected) or {}
             if fields == "default":
                 fields = {}
             if not isinstance(fields, Mapping) or fields.keys() - format_options:
@@ -203,14 +205,18 @@ def resolve_pandoc(root: Path, source: Path, text: str) -> LatexInput | None:
     return inputs
 
 
-def render_html(inputs: LatexInput, source: Path, staged: Path, destination: Path, pdf: Path, runner, env, timeout):
+def render_html(inputs: LatexInput, source: Path, staged: Path, destination: Path, pdf: Path | None, runner, env, timeout, *, embed=True):
     metadata = {k: v for k, v in inputs.metadata.items() if k not in
                 PDF_METADATA | set(INCLUDES.values()) | {"template-frozen-includes"}}
     if "lang" in inputs.metadata:
         metadata["lang"] = inputs.metadata["lang"]
     options = inputs.html
     command = [os.environ.get("PANDOC", "pandoc"), "--from=markdown+tex_math_single_backslash",
-               "--to=html5", "--standalone", "--embed-resources", "--math-method=mathml"]
+               "--to=html5", "--standalone", "--math-method=mathml"]
+    if embed:
+        command.append("--embed-resources")
+    if pdf is None:
+        command.extend(["--lua-filter", str(Path(__file__).with_name("public_content.lua"))])
     for key in ("toc", "number-sections"):
         if options.get(key):
             command.append(f"--{key}")

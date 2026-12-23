@@ -574,30 +574,31 @@ export default function App() {
     };
   }, [loadMaterialDeck]);
 
-  // Online-Modus (material.it-teaching.de, slides.opencoding.de): ?deck=<URL> lädt ein
-  // veröffentlichtes Deck ohne Werkstatt-API. Nur dieselbe Herkunft und nur .excalidraw;
-  // Speichern lädt wie im Standalone-Modus eine Datei herunter.
+  // Online-Modus: ?deck=<URL> lädt ein veröffentlichtes Deck ohne Werkstatt-API. Nur dieselbe
+  // Herkunft und nur .excalidraw; „Speichern“ lädt wie im Standalone-Modus eine Datei herunter.
   useEffect(() => {
     const deck = new URLSearchParams(window.location.search).get("deck");
     if (!deck || window.__MATERIAL_TOKEN__) return;
     const url = onlineDeckUrl(deck, window.location.href);
     if (!url) { setLoadError("Deck-Adresse ungültig: nur eigene .excalidraw-Dateien."); return; }
     let cancelled = false;
-    fetch(url, { credentials: "same-origin", cache: "no-cache" })
+    const applyWhenReady = (scene, versuch = 0) => {
+      if (cancelled) return;
+      if (!apiRef.current) {
+        // Die Excalidraw-API ist beim Mount bereits da; zur Sicherheit kurz warten.
+        if (versuch < 20) setTimeout(() => applyWhenReady(scene, versuch + 1), 100);
+        else setLoadError("Deck konnte nicht geladen werden.");
+        return;
+      }
+      applyScene(scene, decodeURIComponent(url.pathname.split("/").pop()));
+    };
+    fetch(url, { mode: "same-origin", credentials: "same-origin", cache: "no-cache" })
       .then(response => {
-        if (!response.ok) throw new Error(response.status === 401 || response.status === 403
-          ? "Für dieses Deck ist eine Anmeldung als Lehrkraft nötig." : `HTTP ${response.status}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();
       })
-      .then(data => {
-        if (cancelled) return;
-        materialPathRef.current = null;
-        setMaterialPath(null);
-        applyScene(validateScene(data), decodeURIComponent(url.pathname.split("/").pop()));
-      })
-      .catch(error => {
-        if (!cancelled) setLoadError(error.message?.startsWith("Für dieses") ? error.message : "Deck konnte nicht geladen werden.");
-      });
+      .then(data => applyWhenReady(validateScene(data)))
+      .catch(() => { if (!cancelled) setLoadError("Deck konnte nicht geladen werden."); });
     return () => { cancelled = true; };
   }, [applyScene]);
 

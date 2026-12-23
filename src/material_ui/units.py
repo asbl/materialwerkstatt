@@ -26,6 +26,7 @@ from material_ui.assets import parse_tags, sanitize_stem
 from material_ui.metadata import online_material_role, read_metadata, solution_filename
 from material_ui.storage import revision, RevisionConflict
 from material_core.filesystem import atomic_write_text
+from material_core.designs import template_slide_design
 from material_core.metadata import is_material_draft
 from material_ui.unit_copy import local_references, plan_copies
 
@@ -500,6 +501,18 @@ class UnitService:
                 result[entry['path']] = {'kind': 'worksheet'}
             elif PRESENTATION_KIND.search(entry['kind'] or '') or PRESENTATION_STEM.search(path.stem):
                 result[entry['path']] = {'kind': 'presentation'}
+            elif str(entry['kind'] or '').strip().lower() == 'qmd':
+                # Ausdruecklich als QMD-Dokument deklariert (Frontmatter `kind: qmd`): Das Plugin
+                # online-material publiziert es als gerendertes HTML mit Quelle (url + quelle).
+                result[entry['path']] = {'kind': 'qmd'}
+            else:
+                # Folien-QMDs ohne passenden Dateinamen oder kind-Frontmatter erkennen am
+                # Template (slide-template.typst u. a., siehe template_slide_design).
+                try:
+                    if template_slide_design(path.read_text(encoding='utf-8'))[0]:
+                        result[entry['path']] = {'kind': 'presentation'}
+                except OSError:
+                    pass
         return result
 
     def scheduled_units(self):

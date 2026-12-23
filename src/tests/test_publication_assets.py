@@ -61,43 +61,6 @@ def test_private_raster_is_absent_and_body_picture_survives(tmp_path):
         assert 'Aufgabe' in doc[0].get_text()
 
 
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
-def test_public_html_is_selfcontained_without_author_and_pdf_link(tmp_path):
-    source = tmp_path / 'unit' / 'blatt.qmd'
-    source.parent.mkdir()
-    (source.parent / 'bild.svg').write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><circle r="1"/></svg>')
-    source.write_text('---\ntitle: Brüche\nauthor: Erika Muster\nformat: pdf\n---\n\n'
-                      '## Aufgabe\n\n![Bild](bild.svg)\n\n$\\frac{1}{2}$\n')
-    dest = assets.public_html(tmp_path, source)
-    assert dest == tmp_path / 'build/neutral/unit/blatt.html'
-    html = dest.read_text()
-    assert 'Brüche' in html and 'Erika Muster' not in html
-    assert 'src="data:image/svg+xml' in html and '<math' in html
-    assert '.pdf' not in html
-    assert source.read_text().startswith('---\ntitle: Brüche')
-
-
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
-def test_public_html_rejects_external_resources_and_keeps_previous_version(tmp_path):
-    source = tmp_path / 'blatt.qmd'
-    source.write_text('---\ntitle: Alt\n---\n\nText\n')
-    dest = assets.public_html(tmp_path, source)
-    before = dest.read_text()
-    source.write_text('---\ntitle: Neu\n---\n\n<img src="https://example.org/x.png">\n')
-    with pytest.raises(ValueError, match='externe Inhalte'):
-        assets.public_html(tmp_path, source)
-    assert dest.read_text() == before
-
-
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
-def test_public_html_keeps_plain_raw_typst_text_but_drops_typst_code(tmp_path):
-    source = tmp_path / 'blatt.qmd'
-    source.write_text('---\ntitle: T\n---\n\n„ja`“`{=typst} und `#v(1cm)`{=typst} Ende\n')
-    html = assets.public_html(tmp_path, source).read_text()
-    assert '„ja“' in html and '#v(' not in html
-
-
 def test_external_resource_scanner_findings():
     cases = [
         ('<img src="https://example.org/x.png">', True),
@@ -141,35 +104,42 @@ def test_external_resource_findings_unterscheiden_aktiv_und_extern():
 
 
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
-def test_public_html_rejects_external_stylesheet_and_keeps_previous_version(tmp_path):
+def test_public_html_is_selfcontained_without_author_and_pdf_link(tmp_path):
+    source = tmp_path / 'unit' / 'blatt.qmd'
+    source.parent.mkdir()
+    (source.parent / 'bild.svg').write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><circle r="1"/></svg>')
+    source.write_text('---\ntitle: Brüche\nauthor: Erika Muster\nformat: pdf\n---\n\n'
+                      '## Aufgabe\n\n![Bild](bild.svg)\n\n$\\frac{1}{2}$\n')
+    dest = assets.public_html(tmp_path, source)
+    assert dest == tmp_path / 'build/neutral/unit/blatt.html'
+    html = dest.read_text()
+    assert 'Brüche' in html and 'Erika Muster' not in html
+    assert 'src="data:image/svg+xml' in html and '<math' in html
+    assert '.pdf' not in html
+    assert source.read_text().startswith('---\ntitle: Brüche')
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_public_html_filters_author_from_metadata_layer(tmp_path):
+    (tmp_path / '_metadata.yml').write_text('author: Erika Muster\n', encoding='utf-8')
+    source = tmp_path / 'blatt.qmd'
+    source.write_text('---\ntitle: T\n---\n\nText\n', encoding='utf-8')
+    html = assets.public_html(tmp_path, source).read_text(encoding='utf-8')
+    assert 'Erika Muster' not in html
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_public_html_rejects_external_resources_and_keeps_previous_version(tmp_path):
     source = tmp_path / 'blatt.qmd'
     source.write_text('---\ntitle: Alt\n---\n\nText\n')
     dest = assets.public_html(tmp_path, source)
     before = dest.read_text()
-    source.write_text('---\ntitle: Neu\ncss: https://example.org/evil.css\n---\n\nText\n')
-    with pytest.raises(ValueError, match='externe Inhalte'):
+    source.write_text('---\ntitle: Neu\n---\n\n<img src="https://example.org/x.png">\n')
+    with pytest.raises(assets.PublicationError) as error:
         assets.public_html(tmp_path, source)
+    assert error.value.category == "external"
     assert dest.read_text() == before
-
-
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
-def test_public_html_rejects_raw_html_loading_and_redirect(tmp_path):
-    for name, raw in [('link', '<link rel="stylesheet" href="//example.org/evil.css">'),
-                      ('refresh', '<meta http-equiv="refresh" content="0; url=https://example.org/evil">')]:
-        source = tmp_path / f'{name}.qmd'
-        source.write_text(f'---\ntitle: T\n---\n\n```{{=html}}\n{raw}\n```\n')
-        with pytest.raises(ValueError, match='externe Inhalte'):
-            assets.public_html(tmp_path, source)
-
-
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
-def test_public_html_allows_code_samples_and_clickable_links(tmp_path):
-    source = tmp_path / 'blatt.qmd'
-    source.write_text('---\ntitle: T\n---\n\n'
-                      'Attribut `src=https://example.org/x.png` und [Link](https://example.org).\n\n'
-                      '```\n<img src="https://example.org/y.png">\n```\n')
-    html = assets.public_html(tmp_path, source).read_text()
-    assert 'https://example.org/x.png' in html and 'https://example.org/y.png' in html
 
 
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
@@ -197,12 +167,11 @@ def test_public_html_rejects_active_content(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
-def test_public_html_filters_author_from_metadata_layer(tmp_path):
-    (tmp_path / '_metadata.yml').write_text('author: Erika Muster\n', encoding='utf-8')
+def test_public_html_keeps_plain_raw_typst_text_but_drops_typst_code(tmp_path):
     source = tmp_path / 'blatt.qmd'
-    source.write_text('---\ntitle: T\n---\n\nText\n', encoding='utf-8')
-    html = assets.public_html(tmp_path, source).read_text(encoding='utf-8')
-    assert 'Erika Muster' not in html
+    source.write_text('---\ntitle: T\n---\n\n„ja`“`{=typst} und `#v(1cm)`{=typst} Ende\n')
+    html = assets.public_html(tmp_path, source).read_text()
+    assert '„ja“' in html and '#v(' not in html
 
 
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
@@ -217,3 +186,100 @@ def test_public_html_raw_typst_codechars(tmp_path):
     assert '“' in html and ' red ' in html          # klare Rohtexte bleiben (Heuristik)
     for c in code:                                   # Code-Zeichen verwerfen den Rohtext
         assert c not in html, c
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_public_html_rejects_external_stylesheet_and_keeps_previous_version(tmp_path):
+    source = tmp_path / 'blatt.qmd'
+    source.write_text('---\ntitle: Alt\n---\n\nText\n')
+    dest = assets.public_html(tmp_path, source)
+    before = dest.read_text()
+    source.write_text('---\ntitle: Neu\ncss: https://example.org/evil.css\n---\n\nText\n')
+    with pytest.raises(assets.PublicationError) as error:
+        assets.public_html(tmp_path, source)
+    assert error.value.category == "external"
+    assert dest.read_text() == before
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_public_html_rejects_raw_html_loading_and_redirect(tmp_path):
+    for name, raw in [('link', '<link rel="stylesheet" href="//example.org/evil.css">'),
+                      ('refresh', '<meta http-equiv="refresh" content="0; url=https://example.org/evil">')]:
+        source = tmp_path / f'{name}.qmd'
+        source.write_text(f'---\ntitle: T\n---\n\n```{{=html}}\n{raw}\n```\n')
+        with pytest.raises(assets.PublicationError) as error:
+            assets.public_html(tmp_path, source)
+        assert error.value.category == "external"
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_public_html_allows_code_samples_and_clickable_links(tmp_path):
+    source = tmp_path / 'blatt.qmd'
+    source.write_text('---\ntitle: T\n---\n\n'
+                      'Attribut `src=https://example.org/x.png` und [Link](https://example.org).\n\n'
+                      '```\n<img src="https://example.org/y.png">\n```\n')
+    html = assets.public_html(tmp_path, source).read_text()
+    assert 'https://example.org/x.png' in html and 'https://example.org/y.png' in html
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_public_html_entfernt_html_kommentare(tmp_path):
+    source = tmp_path / 'blatt.qmd'
+    source.write_text('---\ntitle: T\n---\n\nText\n\n```{=html}\n<!-- geschlossene Notiz -->\n```\n\n'
+                      '```{=html}\n<!-- unclosed Notiz\n```\n', encoding='utf-8')
+    html = assets.public_html(tmp_path, source).read_text(encoding='utf-8')
+    assert 'geschlossene Notiz' not in html
+    assert 'unclosed Notiz' not in html
+    assert 'Text' in html
+
+
+def test_public_qmd_uebernimmt_nur_oeffentliche_kopfangaben(tmp_path):
+    source = tmp_path / 'blatt.qmd'
+    original = ('---\ntitle: Öffentlich\nauthor: Private Person\nonline_quelle: true\n---\n'
+                '<!-- interne Notiz -->\n# Inhalt\n')
+    source.write_text(original, encoding='utf-8')
+    public = assets.public_qmd(source)
+    assert 'title: Öffentlich' in public
+    assert '# Inhalt' in public
+    assert 'Private Person' not in public
+    assert 'online_quelle' not in public
+    assert 'interne Notiz' not in public
+    assert source.read_text(encoding='utf-8') == original
+
+
+def test_publication_signature_erfasst_bildabhaengigkeiten(tmp_path):
+    import subprocess
+    from material_core.builds import BuildService
+
+    source = tmp_path / 'blatt.qmd'
+    bild = tmp_path / 'bild.svg'
+    source.write_text('---\ntitle: T\n---\n\n![Bild](bild.svg)\n', encoding='utf-8')
+    bild.write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>', encoding='utf-8')
+    service = BuildService(tmp_path, subprocess.run)
+    first = assets.publication_signature(service, source)
+    bild.write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>', encoding='utf-8')
+    assert assets.publication_signature(service, source) != first
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+@pytest.mark.parametrize("fmt", ["html", "\n  html:\n    toc: true", "pdf"])
+def test_public_html_ohne_notizen(tmp_path, fmt):
+    from material_core.pandoc_latex import resolve_pandoc
+    source = tmp_path / "folie.qmd"
+    source.write_text(f"---\ntitle: Titel\nformat: {fmt}\n---\n\n## Sichtbar\n\n"
+                      ":::: {.notes}\n::: {.box}\nIntern\n:::\n::::\n\n"
+                      "::: private\nIntern\n:::\n\n[Intern]{.speaker-notes}\n\nEnde\n")
+    html = assets.public_html(tmp_path, source).read_text()
+    assert "Intern" not in html and "Sichtbar" in html and "Ende" in html
+    if "html" in fmt:
+        assert resolve_pandoc(tmp_path, source, source.read_text()) is None
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="Pandoc fehlt")
+def test_download_entfernt_verschachtelte_notizen(tmp_path):
+    source = tmp_path / "deck.qmd"
+    source.write_text("---\ntitle: Titel\n---\n\n## Start\n\n:::: {.notes}\n::: box\nGeheim\n:::\n::::\n\n"
+                      "::: private\nVertraulich\n:::\n\nEnde\n")
+    result = assets.public_qmd(source)
+    assert "Geheim" not in result and "Vertraulich" not in result
+    assert "Start" in result and "Ende" in result and "title: Titel" in result
