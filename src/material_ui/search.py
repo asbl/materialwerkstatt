@@ -8,7 +8,8 @@ from collections import OrderedDict
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-from material_core.metadata import read_metadata
+from material_core.kompetenzen import competence_ids
+from material_core.metadata import read_metadata_fast
 from material_core.pdf_sources import manifest_pfad, page_texts, read_manifest
 from material_core.search_text import normalize_query, source_span
 from material_ui.assets import parse_tags, tag_path_matches
@@ -23,13 +24,6 @@ MAX_PROVIDERS = 16
 PDF_SOURCE = "original-pdf"
 PDF_SOURCE_NAME = "Original-PDFs"
 SOURCE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
-
-
-def competence_ids(values):
-    if not isinstance(values, list):
-        return []
-    ids = [item.get("id") if isinstance(item, dict) else item for item in values]
-    return sorted({v.strip() for v in ids if isinstance(v, str) and v.strip()})
 
 
 def teaching_context(units):
@@ -211,10 +205,8 @@ class SearchService:
         stamp = fingerprint(path)
         text = self.documents.catalog.read_text(path)
         entry, pdfs, decks = self.documents.source_details(path, text=text, expected_fingerprint=stamp)
-        try:
-            entry["skills"] = competence_ids(read_metadata(text).get("kompetenzen"))
-        except ValueError:
-            entry["skills"] = []
+        if "skills" not in entry:   # gespeicherter Eintrag aus der Zeit vor der Kompetenzsuche
+            entry["skills"] = competence_ids(read_metadata_fast(text).get("kompetenzen"))
         entry["pdf_candidates"] = [str(candidate.relative_to(self.config.root)) for candidate in pdfs]
         return entry, [(0, text)], [str(candidate.relative_to(self.config.root)) for candidate in decks]
 

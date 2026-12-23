@@ -103,6 +103,10 @@ def resolved_slide_design(text: str, source: Path, root: Path | None = None) -> 
     reference = read_metadata(text).get("template-release")
     if not enabled:
         return design_by_id(read_metadata(text).get("deck-design"))
+    if not (template_value(text) or reference):
+        # slide.qmd ohne Vorlage: deck-design gilt, ein unbekanntes führt zum Standarddeck.
+        wanted = read_metadata(text).get("deck-design")
+        return next((item for item in DESIGNS if item["id"] == wanted), None)
     if not reference:
         return design
     if root is None:

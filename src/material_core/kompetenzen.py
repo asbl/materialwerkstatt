@@ -42,3 +42,10 @@ def validate_references(refs, root: Path) -> None:
             catalogs[ref['fach']] = katalog(root, ref['fach'])
         if ref['id'] not in catalogs[ref['fach']]:
             raise ValueError(f'Unbekannte zentrale Kompetenz: {ref["fach"]}/{ref["id"]}.')
+
+
+def competence_ids(values):
+    if not isinstance(values, list):
+        return []
+    ids = [item.get("id") if isinstance(item, dict) else item for item in values]
+    return sorted({v.strip() for v in ids if isinstance(v, str) and v.strip()})

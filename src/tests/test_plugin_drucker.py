@@ -23,6 +23,9 @@ from material_ui.config import AppConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DRUCKER_PLUGIN_DIR = REPO_ROOT / "plugins" / "drucker"
+# plugins/ ist privat und fehlt in öffentlichen Klonen und in der CI.
+pytestmark = pytest.mark.skipif(not (DRUCKER_PLUGIN_DIR / "plugin.json").is_file(),
+                                reason="privates Plugin plugins/drucker fehlt")
 
 
 def write_qmd(path: Path, text: str = "---\ntitle: Testmaterial\n---\n\n<!-- material-ui -->\n") -> Path:

@@ -20,6 +20,7 @@ from material_ui.folder_notes import is_folder_note
 from material_ui.tags import TagService
 from material_core.designs import DESIGNS, slide_templates, sync_template_design
 from material_core.template_roots import find_template, private_root
+from material_core.kompetenzen import competence_ids
 from material_core.metadata import read_metadata_fast
 
 # Vorpruefung fuer die Notiz-Erkennung: Frontmatter beginnt am Dateianfang.
@@ -415,6 +416,7 @@ class DocumentService:
         pdf = next((candidate for candidate in candidates if candidate.suffix.lower() == ".pdf" and candidate.is_file()), None)
         deck = next((candidate for candidate in decks if candidate.is_file()), None)
         entry = self._qmd_entry(path, metadata, pdf, deck)
+        entry["skills"] = competence_ids(metadata.get("kompetenzen"))
         if cacheable and fingerprint(path) == stamp:
             with self.entry_lock:
                 self.entry_cache[path] = (stamp, dict(entry), candidates, decks)
