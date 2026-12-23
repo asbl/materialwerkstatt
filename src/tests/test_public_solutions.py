@@ -3,7 +3,7 @@
 import pytest
 
 from material_core.public_solutions import has_solutions, strip_solutions
-from material_core.publication_assets import public_html
+from material_core.publication_assets import public_html, public_qmd
 
 MARKIERT = """---
 title: Titel
@@ -94,6 +94,7 @@ def test_ohne_marker_unveraendert():
 def test_alle_oeffentlichen_ausgaben(tmp_path):
     quelle = tmp_path / "ab.qmd"
     quelle.write_text(MARKIERT, encoding="utf-8")
+    _sauber(public_qmd(quelle))
     _sauber(public_html(tmp_path, quelle).read_text(encoding="utf-8"))
 
 

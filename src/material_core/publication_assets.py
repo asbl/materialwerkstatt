@@ -222,6 +222,7 @@ def public_qmd(source: Path) -> str:
     """Nur nach Freigabe: Lesetext ohne interne Kopfzeilen und HTML-Kommentare."""
     import yaml
     from material_core.metadata import split_frontmatter
+    from material_core.public_solutions import strip_solutions
 
     text = source.read_text(encoding="utf-8")
     parts = split_frontmatter(text)
@@ -229,13 +230,13 @@ def public_qmd(source: Path) -> str:
         metadata = yaml.safe_load(parts.header) or {}
         public = {key: metadata[key] for key in ("title", "subtitle", "lang", "lizenz")
                   if isinstance(metadata.get(key), str)}
-        text = public_body(parts.body)
+        text = public_body(strip_solutions(parts.body))
         if public:
             text = "---\n" + yaml.safe_dump(public, allow_unicode=True) + "---\n" + text
     elif text.lstrip("\ufeff").startswith("---"):
         raise ValueError(f"Unvollständiger QMD-Kopf: {source.name}")
     else:
-        text = public_body(text)
+        text = public_body(strip_solutions(text))
     return re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
 
 
@@ -244,7 +245,7 @@ def publication_signature(builds, source: Path) -> str:
     text = source.read_text(encoding="utf-8")
     digest = hashlib.sha256(builds.render_signature(source, text).encode())
     digest.update(text.encode())
-    for name in ("publication_assets.py", "folien_html.py", "html_raw_typst.lua", "public_content.lua"):
+    for name in ("publication_assets.py", "public_solutions.py", "folien_html.py", "html_raw_typst.lua", "public_content.lua"):
         path = Path(__file__).with_name(name)
         if path.is_file():
             digest.update(path.read_bytes())
