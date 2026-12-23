@@ -142,9 +142,12 @@ der den erkannten Fehler benennt); die Eule sagt ihn statt „Schau noch einmal 
 ## Selbstdiagnose online eintragen
 
 - Ein Selbstdiagnosebogen (Dateiname mit `selbstdiagnose`, ohne Lösung, oder `diagnose: true` im
-  Frontmatter) bekommt im Manifest seine Nummern: `material[].diagnose = [{nr, text}]`. Gelesen
-  werden die Tabellenzeilen `| 3 | … Ich-kann-Satz |` oder, wenn es keine gibt, die Überschriften
-  `## 3 Thema`. Klausuren bekommen das nie.
+  Frontmatter) bekommt im Manifest seine Nummern: `material[].diagnose = [{nr, text, …}]`. Gelesen
+  werden die Tabellenzeilen `| 3 | … Ich-kann-Satz | Beispielaufgabe |` oder, wenn es keine gibt, die
+  Überschriften `## 3 Thema` mit den Ich-kann-Sätzen aus `::: {.kompetenz}`. Klausuren bekommen das nie.
+- Liegt neben dem Bogen `<bogen>.test.yaml`, entsteht daraus ein Kompetenztest. Jede Bogennummer braucht
+  einen Eintrag und jede Ich-kann-Aussage eine Aufgabe; fehlende Angaben brechen den Bau ab. Die YAML-Datei
+  ist Teil der Veröffentlichungsrevision. Format und Beispiele: `docs/kompetenztest.md` in `classroom_core`.
 - Die Einstiegsseite zeigt dazu die Karte „Ergebnisse eintragen“: je Nummer „Kann ich“ oder
   „Übe ich“. Danach steht oben „Das rechnest du: Nr. 3, Nr. 9“ (Sprung zur Nummer; gestrichelt,
   wenn es nur das Arbeitsblatt gibt), und die Nummern-Karten tragen „Das rechnest du“ bzw.

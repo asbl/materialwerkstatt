@@ -16,7 +16,7 @@ from werkzeug.exceptions import Conflict
 from material_ui.config import AppConfig
 from material_ui.errors import InvalidInput
 from material_ui.units import UnitService
-from material_ui.plugins.online import publication
+from material_ui.plugins.online import PublicationPlan, diagnose, publication
 from pdf_support import stamp_pdf
 
 TODAY = "2026-12-04"
@@ -1003,13 +1003,87 @@ def test_sortierung_vertraegt_hochgestellte_zahlen_und_sterne_im_titel():
 
 def test_diagnose_eintraege_aus_tabelle_und_aus_ueberschriften():
     tabelle = ("---\ntitle: Bogen\n---\n\n::: {.selbstdiagnose}\n| Nr. | Ich kann … | Beispiel | 🙂 | 😕 |\n"
-               "|:---:|:---|:---|:---:|:---:|\n| 1 | … Potenzen berechnen. | $2^6$ | ○ | ○ |\n"
-               "| 2 | … mit [Potenzen]{.loesung} zählen.<br>Mehr | x | ○ | ○ |\n:::\n")
-    assert publication.diagnose_eintraege(tabelle) == [
-        {"nr": "1", "text": "Potenzen berechnen."}, {"nr": "2", "text": "mit Potenzen zählen. Mehr"}]
-    kopf = "---\ntitle: Bogen\n---\n\n## 1 Ergebnisse einschätzen\n\ntext\n\n## 2 Zerlegen\n\n## 2 Zerlegen, Teil 2\n"
-    assert publication.diagnose_eintraege(kopf) == [
-        {"nr": "1", "text": "Ergebnisse einschätzen"}, {"nr": "2", "text": "Zerlegen"}]
+               "|:---:|:---|:---|:---:|:---:|\n| 1 | … Potenzen berechnen. | Berechne $2^6 \\qquad 3^2$. | ○ | ○ |\n"
+               "| 2 | … mit [Potenzen]{.loesung} zählen.<br>Mehr | Lies ab. [Koordinatensystem \\| x=-3..3] | ○ | ○ |\n:::\n")
+    assert diagnose.eintraege(tabelle) == [
+        {"nr": "1", "text": "Potenzen berechnen.", "beispiel": "Berechne 2⁶, 3²."},
+        {"nr": "2", "text": "mit Potenzen zählen. Mehr", "beispiel": "Lies ab. (Abbildung im Bogen)"}]
+    kopf = ("---\ntitle: Bogen\n---\n\n## 1 Ergebnisse einschätzen\n\n::: {.kompetenz stufe=\"1\"}\nIch kann $x$ schätzen.\n:::\n\n"
+            "text\n\n::: {.kompetenz stufe=\"2\"}\nIch kann rechnen.\n:::\n\n## 2 Zerlegen\n\n## 2 Zerlegen, Teil 2\n")
+    assert diagnose.eintraege(kopf) == [
+        {"nr": "1", "text": "Ergebnisse einschätzen", "kompetenzen": ["Ich kann x schätzen.", "Ich kann rechnen."]},
+        {"nr": "2", "text": "Zerlegen"}]
+
+
+def test_kompetenztest_kommt_aus_dem_bogen_ins_paket(tmp_path):
+    ordner = tmp_path / "unterricht/thema/einheit"
+    ordner.mkdir(parents=True)
+    (ordner / "selbstdiagnose.qmd").write_text(
+        "## 1 Zahlen\n\n::: {.kompetenz stufe=\"1\"}\nIch kann zählen.\n:::\n\n## 2 Formen\n", encoding="utf-8")
+    aufgaben = ordner / "selbstdiagnose.test.yaml"
+    aufgaben.write_text("titel: Teste dich\nnummern:\n  1:\n    - {kompetenz: 1, typ: eingabe, text: 1 + 1, "
+                        "felder: [{loesung: 2}]}\n  2:\n    - {typ: eingabe, text: 2 + 2, felder: [{loesung: 4}]}\n",
+                        encoding="utf-8")
+    ziel = tmp_path / "klasse-05"
+    ziel.mkdir()
+    fremd = {"set": "a", "titel": "Nr. 1", "url": "/klasse-05/apps/a.html"}
+    manifest = {"stunden": [{"einheit": "unterricht/thema/einheit", "uebungen": [fremd], "material": [
+        {"name": "selbstdiagnose.qmd", "titel": "Bogen", "diagnose": [{"nr": "1", "text": "alt", "tipp": "Tipp"}]}]}]}
+    for _ in range(2):                    # erneuter Lauf ersetzt, statt zu verdoppeln
+        pfade = diagnose.ins_paket(tmp_path, ziel, manifest)
+    assert pfade == ["tests/thema-einheit-selbstdiagnose.json"]
+    test = json.loads((ziel / pfade[0]).read_text())
+    assert test["schema"] == "classroom.test/1"
+    assert test["kompetenzen"] == [
+        {"id": "1", "titel": "Zahlen", "tipp": "Tipp", "aufgaben": [
+            {"typ": "eingabe", "text": "1 + 1", "felder": [{"loesung": 2}], "kompetenz": "Ich kann zählen."}]},
+        {"id": "2", "titel": "Formen", "aufgaben": [
+            {"typ": "eingabe", "text": "2 + 2", "felder": [{"loesung": 4}]}]}]
+    stunde = manifest["stunden"][0]
+    assert stunde["material"][0]["diagnose"] == [
+        {"nr": "1", "text": "Zahlen", "kompetenzen": ["Ich kann zählen."], "tipp": "Tipp",
+         "test": "test-thema-einheit-selbstdiagnose"},
+        {"nr": "2", "text": "Formen", "test": "test-thema-einheit-selbstdiagnose"}]
+    assert [u["set"] for u in stunde["uebungen"]] == ["a", "test-thema-einheit-selbstdiagnose"]
+    assert stunde["uebungen"][1]["sha256"] == publication.file_hash(ziel / pfade[0])
+
+    (ziel / "manifest.json").write_text(json.dumps(manifest))
+    with zipfile.ZipFile(io.BytesIO(publication.make_package(ziel, ohne_uebungen=True))) as paket:
+        assert paket.namelist() == ["klasse-05/manifest.json"]
+        assert '"test"' not in paket.read("klasse-05/manifest.json").decode()
+
+    aufgaben.write_text("titel: T\nnummern: {1: [{kompetenz: 1, typ: eingabe, text: x, felder: [{loesung: 2}]}]}\n",
+                        encoding="utf-8")
+    with pytest.raises(ValueError, match="Nummern ohne Aufgaben: 2"):
+        diagnose.ins_paket(tmp_path, ziel, manifest)
+    aufgaben.write_text("titel: T\nnummern: {1: [{typ: eingabe, text: x, felder: [{loesung: 2}]}], "
+                        "2: [{typ: eingabe, text: y, felder: [{loesung: 4}]}]}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Ich kann zählen"):
+        diagnose.ins_paket(tmp_path, ziel, manifest)
+    aufgaben.write_text("titel: T\nnummern: {9: []}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="fehlen im Bogen: 9"):
+        diagnose.ins_paket(tmp_path, ziel, manifest)
+
+def test_revision_beruecksichtigt_test_yaml(tmp_path):
+    quelle = tmp_path / "unterricht/thema/selbstdiagnose.qmd"
+    quelle.parent.mkdir(parents=True)
+    quelle.write_text("## 1 Zahlen", encoding="utf-8")
+    pdf = tmp_path / "build/pdf/selbstdiagnose.pdf"
+    pdf.parent.mkdir(parents=True)
+    pdf.write_bytes(b"pdf")
+    manifest = {"stunden": [{"einheit": "unterricht/thema", "material": [
+        {"name": "selbstdiagnose.qmd", "pdf": "build/pdf/selbstdiagnose.pdf",
+         "diagnose": [{"nr": "1", "text": "Zahlen"}]}]}]}
+    plan = PublicationPlan(TODAY, [], [], manifest, {}, {}, {})
+    vorher = plan.revision(tmp_path)
+    aufgaben = quelle.with_suffix(".test.yaml")
+    aufgaben.write_text("titel: Test\nnummern: {}\n", encoding="utf-8")
+    angelegt = plan.revision(tmp_path)
+    assert angelegt != vorher
+    aufgaben.write_text("titel: Geändert\nnummern: {}\n", encoding="utf-8")
+    assert plan.revision(tmp_path) != angelegt
+    aufgaben.unlink()
+    assert plan.revision(tmp_path) == vorher
 
 
 def test_ist_selbstdiagnose_nach_name_oder_frontmatter():
@@ -1052,7 +1126,7 @@ def test_klartext_formeln_und_auszeichnung():
 
 def test_diagnose_und_manifest_in_klartext():
     bogen = "| 20 | … berechnen, wie $x$ auf $y$ wirkt. | $y=a\\cdot x^2$ | ○ | ○ |\n"
-    assert publication.diagnose_eintraege(bogen) == [{"nr": "20", "text": "berechnen, wie x auf y wirkt."}]
+    assert diagnose.eintraege(bogen) == [{"nr": "20", "text": "berechnen, wie x auf y wirkt.", "beispiel": "y = a · x²"}]
     u = unit(data={"titel": "Potenzen $a^n$", "thema": "Potenzen", "fertig": True,
                    "einsatz": [{"datum": "2026-12-01", "material": "ab.qmd"}], "arbeitsblaetter_fertig": {"ab.qmd": True}})
     meta = {"ab.qmd": {"titel": "Rechnen mit $10^{-3}$", "online": True, "pdf": "a.pdf"}}

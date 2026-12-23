@@ -25,7 +25,8 @@ from ruamel.yaml import YAML
 
 from material_core.metadata import is_material_draft
 from material_ui.metadata import online_material_role as rolle
-from material_ui.plugins.online.klartext import klartext, klartext_manifest
+from material_ui.plugins.online import diagnose
+from material_ui.plugins.online.klartext import klartext_manifest
 
 SCHEMA = 1
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -87,10 +88,6 @@ def ausliefer_pdf(meta) -> str | None:
     return candidate if online_datei_ok(candidate) else None
 
 
-_SD_ZEILE = re.compile(r"^\|\s*(\d{1,3})\s*\|\s*(.+?)\s*\|", re.M)
-_SD_KOPF = re.compile(r"^##\s+(\d{1,3})(?:\s+und\s+\d{1,3})?\s+(.+?)\s*$", re.M)
-
-
 def ist_selbstdiagnose(name, metadata=None) -> bool:
     """Selbstdiagnosebogen: `diagnose: true` im Frontmatter oder Dateiname mit „selbstdiagnose“ (ohne Lösung)."""
     metadata = metadata or {}
@@ -117,26 +114,6 @@ def vorschaubild(pdf, ziel, breite=THUMB_BREITE) -> bool:
         return True
     except Exception:  # noqa: BLE001 - ohne Vorschau zeigt die Seite einen Platzhalter
         return False
-
-
-def diagnose_eintraege(text) -> list[dict]:
-    """Nummern eines Selbstdiagnosebogens für die Online-Eingabe: [{"nr": "3", "text": "…"}].
-
-    Zwei Formen: Tabellenzeilen `| 3 | … Ich-kann-Satz | …` (kompakter Bogen) oder Überschriften
-    `## 3 Thema` (Bogen mit Abschnitten). Doppelte Nummern zählen einmal, Reihenfolge wie im Bogen."""
-    body = str(text or "")
-    if body.startswith("---"):
-        ende = body.find("\n---", 3)
-        body = body[ende + 4:] if ende >= 0 else body
-    treffer = [(m[1], m[2]) for m in _SD_ZEILE.finditer(body)] or [(m[1], m[2]) for m in _SD_KOPF.finditer(body)]
-    out, seen = [], set()
-    for nr, satz in treffer:
-        if nr in seen:
-            continue
-        seen.add(nr)
-        satz = re.sub(r"^(\.\.\.|…)\s*", "", klartext(satz)).strip()   # LaTeX/Markdown -> lesbarer Text
-        out.append({"nr": nr, "text": satz[:160]})
-    return out
 
 
 def lizenz_gesperrt(meta) -> bool:
@@ -430,6 +407,7 @@ def stage_materials(root, target, manifest, apps=None):
             checksum = app_hashes.get(uebung.get("app"))
             if checksum:
                 uebung["sha256"] = checksum
+    copied.extend(diagnose.ins_paket(root, target, manifest))
     (target / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return copied
@@ -483,7 +461,7 @@ def make_package(target, ohne_uebungen=False):
     """build/online/<klasse>/ als ZIP (Bytes) — für POST /api/publish auf den Server.
 
     Nur reguläre Dateien, flache relative Pfade; das Server-Ende validiert erneut (Zip-Slip).
-    ohne_uebungen: Lernapps (apps/) weglassen und die Übungen aus dem Manifest nehmen — solange der
+    ohne_uebungen: Lernapps (apps/) und Kompetenztests (tests/) weglassen und die Übungen aus dem Manifest nehmen — solange der
     Server die Apps noch nicht ausliefern kann (siehe apps_bereit).
     """
     target = Path(target)
@@ -493,12 +471,15 @@ def make_package(target, ohne_uebungen=False):
             if not path.is_file():
                 continue
             rel = path.relative_to(target)
-            if ohne_uebungen and rel.parts[0] == "apps":
+            if ohne_uebungen and rel.parts[0] in ("apps", "tests"):
                 continue
             if ohne_uebungen and rel.as_posix() == "manifest.json":
                 manifest = json.loads(path.read_text(encoding="utf-8"))
                 for stunde in manifest.get("stunden", []):
                     stunde["uebungen"] = []
+                    for bogen in stunde.get("material", []):
+                        for nummer in bogen.get("diagnose", []):
+                            nummer.pop("test", None)
                 zf.writestr(path.relative_to(target.parent).as_posix(),
                             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
                 continue

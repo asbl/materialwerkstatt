@@ -75,6 +75,16 @@ class PublicationPlan:
         pdfs = {item["pdf"] for day in source["stunden"] for item in day["material"]}
         source["pdfs"] = {name: file_hash(root / name) for name in pdfs}
         source["apps"] = {name: file_hash(path) for name, path in self.apps.items()}
+        test_yaml = {}
+        for day in source["stunden"]:
+            for item in day["material"]:
+                if not item.get("diagnose"):
+                    continue
+                quelle = root / (day.get("einheit") or "") / item["name"]
+                aufgaben = quelle.with_suffix(".test.yaml")
+                if aufgaben.is_file():
+                    test_yaml[aufgaben.relative_to(root).as_posix()] = file_hash(aufgaben)
+        source["test_yaml"] = test_yaml
         return hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
 
 
@@ -87,7 +97,7 @@ def register(ctx) -> None:
 
     from material_core.lernstand import pdf_path
     from material_ui.metadata import read_metadata
-    from material_ui.plugins.online import delivery, publication
+    from material_ui.plugins.online import delivery, diagnose, publication
     from material_ui.units import is_exam_name, is_solution_file
     from material_ui.worksheet_routes import solution_key
 
@@ -223,7 +233,7 @@ def register(ctx) -> None:
                     "loesung": _loesung(folder, path, metadata, titel, links) if online else None,
                     "uebungen": sets,
                     # Selbstdiagnosebogen: Nummern für die Eingabe der eigenen Einschätzung auf der Einstiegsseite
-                    "diagnose": (publication.diagnose_eintraege(path.read_text(encoding="utf-8"))
+                    "diagnose": (diagnose.eintraege(path.read_text(encoding="utf-8"))
                                  if online and publication.ist_selbstdiagnose(name, metadata) else []),
                     # Fördermaterial (`rolle: foerder`) steht auf der Einstiegsseite in einem eigenen Bereich.
                     "rolle": publication.rolle(metadata),
