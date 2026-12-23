@@ -77,7 +77,8 @@ class _ExternalScan(HTMLParser):
     def _scan(self, tag, attrs):
         if self.finding:
             return
-        if set((dict(attrs).get("class") or "").split()) & {"notes", "speaker-notes", "private"}:
+        if set((dict(attrs).get("class") or "").split()) & {"notes", "speaker-notes", "private",
+                                                            "loesung", "lösung", "solution"}:
             self.finding = "privat " + tag
             return
         if tag == 'script':
@@ -175,6 +176,8 @@ def public_html(root, source):
     inputs = resolve_pandoc(root, source, service.render_text(source, text), public=True)
     if inputs is None:
         raise ValueError(f'Keine HTML-Fassung möglich (Format nicht unterstützt): {rel}')
+    from material_core.public_solutions import strip_solutions
+    inputs.text = strip_solutions(inputs.text)
     inputs.html = dict(inputs.html or {})  # None → {} : render_html ruft options.get auf
     inputs.metadata = {k: v for k, v in inputs.metadata.items() if k.lower() not in PRIVATE_HTML_METADATA}
     dest = root / 'build/neutral' / rel.with_suffix('.html')
