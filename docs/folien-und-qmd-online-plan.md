@@ -245,3 +245,15 @@ als Launch-Ziel verwendet.
 - Audit 2026-12-19: Scanner-Lücken geschlossen (iframe-srcdoc rekursiv, aktive Inhalte
   wie Script/Event-Handler/javascript:-URLs werden blockiert), Lua-Filter als
   prüfbare Zeichensuche umgeschrieben — PR #25, Commit `05a0128`.
+
+## Lösungen in öffentlichen Ausgaben
+
+Lesefassung, HTML-Folien, QMD-Download und Schülerdeck entfernen Lösungen auf dem Quelltext
+(`material_core/public_solutions.py`): `[Lösung: …]`, `[Erwartungshorizont: …]`, `[Rot …]`, `.loesung`,
+`.content-hidden`, profilabhängiges `.content-visible`, `.mini-auswertung` und `loesung`-Angaben in
+Zeichnungen. Lässt sich eine Markierung nicht sicher entfernen, wird nicht veröffentlicht.
+
+- Folien mit Lösungen bekommen in den Online-Modi keine Druckfassung.
+- Das Schülerdeck entsteht neu unter `build/excalideck/`, ohne Anmerkungen aus dem Lehrkraftdeck.
+- Handgepflegte Decks werden bei Lösungen in der Quelle oder roter Schrift abgewiesen.
+- Nicht erkennbar sind Lösungen ohne Markierung, in Bildern oder handschriftlich in anderer Farbe.

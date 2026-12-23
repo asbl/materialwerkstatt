@@ -240,6 +240,35 @@ def public_qmd(source: Path) -> str:
     return re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
 
 
+# Rot ist im Unterrichtsmaterial die Lösungsfarbe (Deck-Generator und Excalidraw-Palette).
+_SOLUTION_INK = {"#c62828", "#e03131"}
+
+
+def public_deck(root, source):
+    """Schülerdeck unter build/excalideck/ aus der bereinigten Quelle erzeugen.
+
+    Das Lehrkraftdeck bleibt unberührt. Handschriftliche Anmerkungen darin werden nicht übernommen,
+    weil sich nicht erkennen lässt, ob sie Lösungen sind."""
+    from excalideck.generator import generate_deck
+    root, source = Path(root).resolve(), Path(source).resolve()
+    dest = root / "build/excalideck" / source.relative_to(root).with_suffix(".excalidraw")
+    return generate_deck(source, output_path=dest, force=True, public=True)
+
+
+def check_linked_deck(source: Path, deck: Path) -> None:
+    """Ein handgepflegtes Deck lässt sich nicht bereinigen: nur ohne erkennbare Lösungen freigeben."""
+    import json
+    from material_core.public_solutions import has_solutions
+
+    if has_solutions(source.read_text(encoding="utf-8")):
+        raise ValueError(f"{source.name}: Die Quelle enthält Lösungen, das verknüpfte Deck lässt sich nicht "
+                         "bereinigen. Ohne `deck:` wird ein Schülerdeck erzeugt.")
+    elements = json.loads(deck.read_text(encoding="utf-8")).get("elements", [])
+    if any(not e.get("isDeleted") and str(e.get("strokeColor", "")).lower() in _SOLUTION_INK for e in elements):
+        raise ValueError(f"{source.name}: Das verknüpfte Deck enthält rote Einträge (Lösungsfarbe). "
+                         "Bitte entfernen oder andere Farbe wählen.")
+
+
 def publication_signature(builds, source: Path) -> str:
     import hashlib
     text = source.read_text(encoding="utf-8")

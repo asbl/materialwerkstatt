@@ -1353,20 +1353,20 @@ def test_build_route_publiziert_praesentation_als_foliensatz_zum_pdf(tmp_path, m
         app.extensions["material_runtime"].close()
 
 
-def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypatch):
+@pytest.mark.parametrize("loesung", ["", "\n[Rot GEHEIM]\n\n[Lösung: 1]\n\nGEHEIM\n\n[/Lösung]\n"])
+def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypatch, loesung):
     """End-to-end: Folien-QMD mit `online_folien: excalideck` -> Present-Bundle + Deck-Artefakt
     als Ordner unter folien/, Manifest-url mit ?deck=-Parameter; Vorschau meldet 'Deck fehlt'."""
     from material_ui.app import create_app
     from material_core.builds import BuildService
     from material_core.lernstand import pdf_path
-    from material_ui.slides import SlidesService
     import material_ui.deck_routes as deck_routes
 
     folder = tmp_path / "unterricht/mathematik/klasse-05/arithmetik/multiplikation"
     folder.mkdir(parents=True)
     (folder / "slide.qmd").write_text(
         "---\ntitle: Deck\nonline: true\nlizenz: eigen\nonline_folien: excalideck\n---\n"
-        "## Erste Folie\nText\n", encoding="utf-8")
+        "## Erste Folie\nText\n" + loesung, encoding="utf-8")
     (folder / "einheit.yaml").write_text(
         "titel: Einheit\nthema: Arithmetik\nkurzbeschreibung: Kurz\nfertig: true\n"
         "einsatz:\n  - datum: '2020-01-06'\n    material: slide.qmd\n    lerngruppe: 5a\n",
@@ -1377,20 +1377,12 @@ def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypa
     (dist / "index.html").write_text("<html>present</html>", encoding="utf-8")
     (dist / "assets" / "app.js").write_text("// app", encoding="utf-8")
 
-    def fake_ensure(self, source):
-        deck = self.deck_path(source)
-        deck.parent.mkdir(parents=True, exist_ok=True)
-        deck.write_text('{"elements": []}', encoding="utf-8")
-        return deck, True
-
     def fake_build_document(self, source, **kwargs):
         ziel = pdf_path(Path(source), tmp_path)
         ziel.parent.mkdir(parents=True, exist_ok=True)
         ziel.write_bytes(b"%PDF-dummy")
         return ziel
 
-    monkeypatch.setattr(SlidesService, "ensure", fake_ensure)
-    monkeypatch.setattr(SlidesService, "is_current", lambda self, source: True)
     monkeypatch.setattr(BuildService, "build_document", fake_build_document)
     monkeypatch.setattr(BuildService, "pdf_is_current", lambda self, source, text=None: True)
     monkeypatch.setattr(deck_routes, "PRESENT_DIST", dist)
@@ -1415,7 +1407,15 @@ def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypa
         assert (target / "viewer/excalideck/assets/app.js").is_file()
         assert (target / eintrag["deck"]).is_file()
         assert "quelle" not in eintrag and not list(target.rglob("*.qmd"))
-        assert eintrag["pdf"].startswith("material/") and (target / eintrag["pdf"]).is_file()
+        # Schülerdeck aus bereinigter Quelle; eine Druckfassung mit Lösungen bleibt zurück.
+        assert "GEHEIM" not in (target / eintrag["deck"]).read_text(encoding="utf-8")
+        if loesung:
+            assert not eintrag.get("pdf") and not list((target / "material").rglob("*.pdf"))
+        else:
+            assert eintrag["pdf"].startswith("material/") and (target / eintrag["pdf"]).is_file()
+        # Ein zweiter Lauf baut nichts neu.
+        erneut = client.get("/api/plugins/online-material/preview?klasse=05").get_json()
+        assert not erneut["pdf_probleme"], erneut["pdf_probleme"]
     finally:
         app.extensions["material_runtime"].close()
 

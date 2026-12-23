@@ -96,7 +96,8 @@ def register(ctx) -> None:
     from material_core.folien_html import VIEWER_FILE, VIEWER_JS, folien_html
     from material_core.lernstand import pdf_path
     from material_ui.deck_routes import PRESENT_DIST
-    from material_core.publication_assets import has_private_blocks, public_html, publication_signature
+    from material_core.publication_assets import (check_linked_deck, has_private_blocks, public_deck,
+                                                  public_html, publication_signature)
     from material_core.public_solutions import has_solutions
     from material_ui.metadata import read_metadata
     from material_ui.plugins.online import delivery, publication
@@ -120,12 +121,19 @@ def register(ctx) -> None:
     def _output(path, kind, metadata):
         if kind != "excalideck":
             return (Path("build") / kind / path.relative_to(root).with_suffix(".html")).as_posix()
+        generated = ctx.runtime.services.slides.deck_path(path).relative_to(root).as_posix()
         if metadata.get("deck"):
             deck = service.documents.deck_link(path, path.read_text(encoding="utf-8"))
             if not deck:
                 raise InvalidInput(f"Verknüpftes Deck fehlt: {path.name}")
-            return deck
-        return ctx.runtime.services.slides.deck_path(path).relative_to(root).as_posix()
+            if deck != generated:
+                if (root / deck).is_file():
+                    try:
+                        check_linked_deck(path, root / deck)
+                    except (OSError, ValueError) as error:
+                        raise InvalidInput(str(error)) from error
+                return deck
+        return (Path("build/excalideck") / path.relative_to(root).with_suffix(".excalidraw")).as_posix()
 
     def _online_datei(metadata):
         value = metadata.get("online_datei")
@@ -317,21 +325,21 @@ def register(ctx) -> None:
                 if item.get("html"):
                     html = root / item["html"]
                     kind = item["html_art"]
-                    if kind == "excalideck":
-                        slides = ctx.runtime.services.slides
-                        if not (PRESENT_DIST / "index.html").is_file():
-                            raise InvalidInput("Present-App nicht gebaut — bitte inv deck-present-build ausführen.")
-                        if not html.is_file() or (html == slides.deck_path(source) and not slides.is_current(source)):
+                    if kind == "excalideck" and not (PRESENT_DIST / "index.html").is_file():
+                        raise InvalidInput("Present-App nicht gebaut — bitte inv deck-present-build ausführen.")
+                    # Verknüpfte Handdecks sind selbst die Quelle; alles Erzeugte braucht einen aktuellen Nachweis.
+                    if kind == "excalideck" and not item["html"].startswith("build/excalideck/"):
+                        if not html.is_file():
                             item["html"] = None
-                            pend(source, "Deck veraltet" if html.is_file() else "Deck fehlt", kind)
+                            pend(source, "Deck fehlt", kind)
                     else:
-                        stamp = html.with_suffix(".html.signature")
+                        stamp = html.with_name(html.name + ".signature")
                         script = html.with_name(VIEWER_FILE)
                         script_ok = kind != "folien" or (script.is_file() and script.read_bytes() == VIEWER_JS.encode())
                         if not (script_ok and html.is_file() and stamp.is_file() and
                                 stamp.read_text() == publication_signature(ctx.builds, source) + publication.file_hash(html)):
                             item["html"] = None
-                            label = "Folien" if kind == "folien" else "HTML"
+                            label = {"folien": "Folien", "excalideck": "Deck"}.get(kind, "HTML")
                             pend(source, label + (" veraltet" if html.is_file() else " fehlt"), kind)
                 if (item["pdf"] and publication.lizenz_frei(item["lizenz"])
                         and not current(source, item["pdf"])):
@@ -472,13 +480,12 @@ def register(ctx) -> None:
                 for kind in jobs:
                     if kind == "pdf":
                         ctx.builds.build_document(source)
-                    elif kind == "excalideck":
-                        ctx.runtime.services.slides.ensure(source)
                     else:
                         signature = publication_signature(ctx.builds, source)
-                        writer = {"folien": folien_html, "neutral": public_html}[kind]
-                        html = writer(root, source)
-                        atomic_write_text(html.with_suffix(".html.signature"), signature + publication.file_hash(html))
+                        writer = {"folien": folien_html, "neutral": public_html, "excalideck": public_deck}[kind]
+                        output = writer(root, source)
+                        atomic_write_text(output.with_name(output.name + ".signature"),
+                                          signature + publication.file_hash(output))
             except (OSError, ValueError) as error:
                 raise InvalidInput(f"Neubau fehlgeschlagen: {source.relative_to(root)}: {error}") from error
         data = _payload(klasse, auswahl)

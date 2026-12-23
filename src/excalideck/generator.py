@@ -844,6 +844,7 @@ def generate_deck(
     *,
     output_path: Path | None = None,
     force: bool = False,
+    public: bool = False,
 ) -> Path:
     """Aus einer Outline-Datei ein Excalidraw-Deck erzeugen.
 
@@ -854,7 +855,7 @@ def generate_deck(
     output = Path(output_path) if output_path else outline_path.with_suffix(".excalidraw")
     if output.exists() and not force:
         raise DeckExistsError(output)
-    outline = parse_outline(outline_path)
+    outline = parse_outline(outline_path, public=public)
     if not outline.slides:
         raise ValueError(f"Outline ohne Folien: {outline_path}")
     scene = _import_scene_builder()()

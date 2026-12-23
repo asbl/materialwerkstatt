@@ -1,10 +1,12 @@
 """Lösungen dürfen weder in Lesefassung noch Folien, QMD-Download oder Schülerdeck landen."""
 
+import json
+
 import pytest
 
 from material_core.folien_html import folien_html
 from material_core.public_solutions import has_solutions, strip_solutions
-from material_core.publication_assets import public_html, public_qmd
+from material_core.publication_assets import check_linked_deck, public_deck, public_html, public_qmd
 
 MARKIERT = """---
 title: Titel
@@ -100,6 +102,19 @@ def test_alle_oeffentlichen_ausgaben(tmp_path):
     _sauber(folien_html(tmp_path, quelle).read_text(encoding="utf-8"))
 
 
+def test_schuelerdeck_und_lehrkraftdeck(tmp_path):
+    pytest.importorskip("excaligen")
+    from excalideck.generator import generate_deck
+
+    quelle = tmp_path / "slide.qmd"
+    quelle.write_text("# Titel\n\n## Folie\n\nRechne die Aufgabe.\n\n[Rot GEHEIM]\n\n"
+                      "[Lösung: 1]\n\nGEHEIM2\n\n[/Lösung]\n", encoding="utf-8")
+    lehrkraft = generate_deck(quelle).read_text(encoding="utf-8")
+    assert "GEHEIM" in lehrkraft and "GEHEIM2" in lehrkraft
+    _sauber(public_deck(tmp_path, quelle).read_text(encoding="utf-8"))
+    assert (tmp_path / "slide.excalidraw").read_text(encoding="utf-8") == lehrkraft
+
+
 @pytest.mark.parametrize("text", [
     "[Lösung: 1]\n\nGEHEIM\n",
     "[Lösung: 1]\nGEHEIM\n[/Lösung] GEHEIM\n",
@@ -116,3 +131,17 @@ def test_unsicheres_wird_abgewiesen(text):
     with pytest.raises(ValueError):
         strip_solutions(text)
     assert has_solutions(text)
+
+
+def test_handdeck_nur_ohne_loesungen(tmp_path):
+    quelle, deck = tmp_path / "slide.qmd", tmp_path / "hand.excalidraw"
+    quelle.write_text("# Titel\n")
+    deck.write_text(json.dumps({"elements": [{"strokeColor": "#000000"}]}))
+    check_linked_deck(quelle, deck)
+    deck.write_text(json.dumps({"elements": [{"strokeColor": "#C62828"}]}))
+    with pytest.raises(ValueError, match="rote Einträge"):
+        check_linked_deck(quelle, deck)
+    deck.write_text(json.dumps({"elements": []}))
+    quelle.write_text("[Rot 5]\n")
+    with pytest.raises(ValueError, match="nicht bereinigen"):
+        check_linked_deck(quelle, deck)
