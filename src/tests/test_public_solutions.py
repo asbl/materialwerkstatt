@@ -2,6 +2,7 @@
 
 import pytest
 
+from material_core.folien_html import folien_html
 from material_core.public_solutions import has_solutions, strip_solutions
 from material_core.publication_assets import public_html, public_qmd
 
@@ -96,6 +97,7 @@ def test_alle_oeffentlichen_ausgaben(tmp_path):
     quelle.write_text(MARKIERT, encoding="utf-8")
     _sauber(public_qmd(quelle))
     _sauber(public_html(tmp_path, quelle).read_text(encoding="utf-8"))
+    _sauber(folien_html(tmp_path, quelle).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("text", [

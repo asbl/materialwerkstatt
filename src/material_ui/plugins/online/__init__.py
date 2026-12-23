@@ -99,6 +99,7 @@ def register(ctx) -> None:
         folien_html = None
     from material_core.lernstand import pdf_path
     from material_core.publication_assets import has_private_blocks, public_html, publication_signature
+    from material_core.public_solutions import has_solutions
     from material_ui.metadata import read_metadata
     from material_ui.plugins.online import delivery, publication
     from material_ui.units import is_exam_name, is_solution_file
@@ -237,7 +238,8 @@ def register(ctx) -> None:
                 fmt = metadata.get("format")
                 html_only = fmt == "html" or (isinstance(fmt, dict) and set(fmt) == {"html"})
                 skip_pdf = kind == "qmd" or (html_art and (
-                    html_only or has_private_blocks(path.read_text(encoding="utf-8"))))
+                    html_only or has_private_blocks(path.read_text(encoding="utf-8"))
+                    or has_solutions(path.read_text(encoding="utf-8"))))
                 sets, set_fehler = ([], [])
                 if auswahl is not None and online:
                     sets, set_fehler = auswahl.aus_frontmatter(metadata, f"{unit['path']}/{name}", Path(name).stem)
