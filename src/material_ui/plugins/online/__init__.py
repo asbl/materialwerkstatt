@@ -99,7 +99,7 @@ def register(ctx) -> None:
 
     from material_core.lernstand import pdf_path
     from material_ui.metadata import read_metadata
-    from material_ui.plugins.online import delivery, publication
+    from material_ui.plugins.online import delivery, diagnose, publication
     from material_ui.units import is_exam_name, is_solution_file
     from material_ui.worksheet_routes import solution_key
 

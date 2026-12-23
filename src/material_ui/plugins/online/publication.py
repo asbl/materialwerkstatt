@@ -465,7 +465,7 @@ def make_package(target, ohne_uebungen=False):
     """build/online/<klasse>/ als ZIP (Bytes) — für PUT /api/publish an Classroom.
 
     Nur reguläre Dateien, flache relative Pfade; das Server-Ende validiert erneut (Zip-Slip).
-    ohne_uebungen: Lernapps (apps/) weglassen und die Übungen aus dem Manifest nehmen.
+    ohne_uebungen: Lernapps (apps/) und Kompetenztests (tests/) weglassen und die Übungen aus dem Manifest nehmen.
     """
     target = Path(target)
     buffer = io.BytesIO()
