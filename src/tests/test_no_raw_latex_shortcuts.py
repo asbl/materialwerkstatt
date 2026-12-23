@@ -1,7 +1,7 @@
 """Verhindert neue rohe LaTeX/Typst-Konstrukte in Unterrichtsmaterial.
 
 Prueft, dass niemand (auch kein KI-Agent) statt eines Markdown-Shortcuts aus
-src/quarto/filters/exam.lua rohes LaTeX/Typst direkt in neues Material schreibt:
+src/support/filters/exam.lua rohes LaTeX/Typst direkt in neues Material schreibt:
 Rohbloecke ({=latex}/{=typst}), eigene \\newcommand/\\newenvironment, TikZ,
 \\input{...} und die Kurzbefehle, fuer die es einen Shortcut gibt (\\vspace,
 \\newpage, \\platz, \\workbox, \\tasknum, Box-Makros, Tabellen, \\importbild,
@@ -70,14 +70,14 @@ SHORTCUT_PATTERNS = {
 HINT = (
     "Rohes LaTeX/Typst statt Markdown-Shortcut gefunden. Kurzbefehle gehoeren auf "
     "Blockebene durch den Shortcut ersetzt (Marker brauchen eine eigene Zeile mit "
-    "Leerzeile davor und danach), alles andere in src/quarto/filters/exam.lua "
+    "Leerzeile davor und danach), alles andere in src/support/filters/exam.lua "
     "ergaenzt (siehe docs/klausur-syntax.md). Ersetzungen:\n"
     + "\n".join(
         f"  {name}: {replacement}"
         for name, (_pattern, replacement) in SHORTCUT_PATTERNS.items()
     )
-    + "\n  strukturell: {=latex}/{=typst}, \\newcommand/\\newenvironment, "
-    "\\begin{tikzpicture}, \\input{...} haben keinen Shortcut."
+    + "\n  Typst-Layouts: inv shortcuts-migrieren --pfad unterricht --probelauf"
+    "\n  Weitere Rohblöcke und Makros einzeln prüfen."
 )
 
 EXCLUDED_PATH_PARTS = (

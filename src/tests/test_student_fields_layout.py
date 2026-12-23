@@ -9,14 +9,14 @@ from material_core.builds import BuildService
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES = ROOT / "src/quarto/templates"
+TEMPLATES = ROOT / "src/support/templates"
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
 
 def prepare_project(tmp_path):
     for template in TEMPLATES.glob("*.typst"):
         shutil.copy(template, tmp_path)
-    shutil.copy(ROOT / "src/quarto/filters/exam.lua", tmp_path / "exam.lua")
+    shutil.copy(ROOT / "src/support/filters/exam.lua", tmp_path / "exam.lua")
     (tmp_path / "_quarto.yml").write_text(
         "project:\n  type: default\nfilters:\n  - exam.lua\n"
         "template-partials:\n  - student-fields.typst\n  - exam-functions.typst\n",
@@ -71,7 +71,7 @@ def test_real_worksheets_keep_pagination_with_fields_above_header(tmp_path, file
     originals = ROOT / "unterricht/mathematik/klasse-05/lernstandsdiagnose/klassenarbeit-2026"
     if not (originals / filename).is_file():
         pytest.skip("Privates Unterrichtsbeispiel fehlt")
-    for directory in ("src/quarto/template-releases", "src/quarto/_local/template-releases"):
+    for directory in ("src/support/template-releases", "src/support/_local/template-releases"):
         if (ROOT / directory).is_dir():
             shutil.copytree(ROOT / directory, tmp_path / directory)
     shutil.copytree(originals / "assets", tmp_path / "assets")

@@ -92,13 +92,14 @@ def _montage(bilder: list[Path], ausgabe: Path, spalten: int) -> bool:
         "seiten": "Nur diese Seiten, z. B. 2 oder 1,3-4 (Standard: alle)",
         "dpi": "Aufloesung der Seitenbilder (Standard 45; 70-90 fuer Detailblick)",
         "vergleich": "Vorige Vorschau als vorher-N.png behalten und Vorher/Nachher-Bogen erzeugen",
+        "neutral": "Öffentliche Variante ohne private Vorlagenmotive prüfen",
         "ohne_build": "Nicht bauen, nur das vorhandene PDF ansehen",
         "alles": "Neubau erzwingen, auch wenn die Quelle unveraendert ist",
         "template_update": "ask, keep oder latest (wie bei inv build)",
     },
 )
 def vorschau(ctx, source: str, seiten: str = "", dpi: int = 45, vergleich: bool = False, ohne_build: bool = False,
-             alles: bool = False, template_update: str = "ask") -> None:
+             alles: bool = False, template_update: str = "ask", neutral: bool = False) -> None:
     """Bauen, Seitenbilder + Kontaktbogen erzeugen, fast leere Seiten und Konventionen melden."""
     from material_core.conventions import scan
 
@@ -110,6 +111,13 @@ def vorschau(ctx, source: str, seiten: str = "", dpi: int = 45, vergleich: bool 
     pdf = _pdf_fuer(source_path)
     rel = source_path.relative_to(ROOT_DIR)
     ziel = VORSCHAU_DIR / rel.parent / rel.stem
+    if neutral:
+        from material_core.publication_assets import public_pdf, needs_neutral
+        if ohne_build and needs_neutral(ROOT_DIR, source_path.read_text(encoding="utf-8")):
+            pdf = ROOT_DIR / "build/neutral" / rel.with_suffix(".pdf")
+        else:
+            pdf = public_pdf(ROOT_DIR, source_path, pdf)
+        ziel = ziel / "neutral"
     ziel.mkdir(parents=True, exist_ok=True)
 
     anzahl = _seitenzahl(pdf)
@@ -171,9 +179,9 @@ class Abschnitt:
 
 def _katalogdateien() -> list[Path]:
     kandidaten = [
-        ROOT_DIR / "src" / "quarto" / "ARITHMETIK-MODELLE.md",
-        ROOT_DIR / "src" / "quarto" / "ALGORITHMEN-MODELLE.md",
-        ROOT_DIR / "src" / "quarto" / "SCHUELERDIALOGE.md",
+        ROOT_DIR / "src" / "support" / "ARITHMETIK-MODELLE.md",
+        ROOT_DIR / "src" / "support" / "ALGORITHMEN-MODELLE.md",
+        ROOT_DIR / "src" / "support" / "SCHUELERDIALOGE.md",
         _pt.CODE_DIR / "docs" / "klausur-syntax.md",
         _pt.CODE_DIR / "docs" / "rechenfolge-shortcut.md",
     ]

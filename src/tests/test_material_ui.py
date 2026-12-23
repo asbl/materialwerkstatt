@@ -112,7 +112,8 @@ def write_pdf(path: Path, text: str = "Test") -> Path:
 
 
 def staged_pdf(command) -> Path:
-    return Path(command[2]).parent / command[command.index("--output") + 1]
+    target = Path(command[-1])
+    return target if target.suffix == ".pdf" else target.with_suffix(".pdf")
 
 
 def write_kurs_index(course_dir: Path, title: str | None = None, chapters=()) -> Path:
@@ -1055,7 +1056,7 @@ def test_templates_endpoint_exposes_preview_metadata(material_root):
     # Design-Anzahl aus dem Katalog ableiten: lokale Designs (template-designs.local.json)
     # mischen sich dazu, daher nie eine feste Zahl hartkodieren.
     assert len([template for template in templates if template.get("design")]) == len(WORKSHEET_DESIGNS)
-    assert any(template["path"] == "src/quarto/templates/exam-template.typst" for template in templates)
+    assert any(template["path"] == "src/support/templates/exam-template.typst" for template in templates)
     assert all(template["tags"] and all(isinstance(tag, str) and tag for tag in template["tags"]) for template in templates)
     assert next(template for template in templates if template["label"] == "Förderplan")["tags"] == ["Förderplan"]
     assert all(template["tags"] == ["Excalidraw-Folien"] for template in response.get_json()["slideTemplates"])
@@ -1092,7 +1093,7 @@ def test_template_design_selection_previews_and_switches_format(material_root):
         assert all("LaTeX" not in label and "Typst" not in label for label in labels)
         for design in WORKSHEET_DESIGNS:
             page.locator("#templateType").select_option("Fördermaterial" if design["id"] == "foerdermaterial" else "Arbeitsblatt")
-            page.locator("#templateSelect").select_option(f"src/quarto/templates/worksheet-{design['id']}.typst")
+            page.locator("#templateSelect").select_option(f"src/support/templates/worksheet-{design['id']}.typst")
             # Motifs may contain nested SVGs; the worksheet itself has one canvas.
             assert page.locator("#templatePreview .template-layout-preview > svg").count() == 1
             assert page.locator("#templatePreview strong").inner_text() == design["label"]
@@ -1151,7 +1152,7 @@ def test_unified_template_selection_and_creation(material_root):
         # Der Dialog oeffnet sofort; Auswahlfelder erst nach dem Laden lesen.
         page.wait_for_selector("#templateType:not([disabled])")
         page.locator("#templateType").select_option("Excalidraw-Folien")
-        page.locator("#templateSelect").select_option("src/quarto/templates/slide-retro.typst")
+        page.locator("#templateSelect").select_option("src/support/templates/slide-retro.typst")
         page.locator("#applyTemplate").click()
         page.wait_for_function("window.materialEditor.getText().includes('deck-design: retro')")
         expect(page.locator("#slidesPlay")).to_be_visible()
@@ -1161,7 +1162,7 @@ def test_unified_template_selection_and_creation(material_root):
         page.locator("#changeTemplate").click()
         # Der Dialog oeffnet sofort; Auswahlfelder erst nach dem Laden lesen.
         page.wait_for_selector("#templateType:not([disabled])")
-        assert page.locator("#templateSelect").input_value() == "src/quarto/templates/slide-retro.typst"
+        assert page.locator("#templateSelect").input_value() == "src/support/templates/slide-retro.typst"
         page.locator("#removeTemplate").click()
         expect(page.locator("#slidesPlay")).to_be_hidden()
         assert "deck-design" not in read_metadata(editor_text(page))
@@ -1176,7 +1177,7 @@ def test_new_slide_template_uses_slide_filename_and_keeps_existing_sources(mater
     target.mkdir()
     client = material_app.create_app().test_client()
     filename = "slide-template.typst" if design == "standard" else f"slide-{design}.typst"
-    data = {"folder": "unterricht", "kind": "Excalidraw-Folien", "title": "Neue Folien", "template": f"src/quarto/templates/{filename}"}
+    data = {"folder": "unterricht", "kind": "Excalidraw-Folien", "title": "Neue Folien", "template": f"src/support/templates/{filename}"}
     response = client.post("/api/document/new", json=data)
     assert response.status_code == 200
     assert response.get_json()["path"] == "unterricht/slide.qmd"
@@ -1203,7 +1204,7 @@ def test_new_document_endpoint_creates_qmd_with_template_and_skeleton(material_r
             "title": "Brueche vergleichen",
             "kind": "Arbeitsblatt",
             "filename": "",
-            "template": "src/quarto/templates/latex-template.tex",
+            "template": "src/support/templates/latex-template.tex",
         },
     )
 
@@ -1218,7 +1219,7 @@ def test_new_document_endpoint_creates_qmd_with_template_and_skeleton(material_r
     source = material_root / data["path"]
     text = source.read_text(encoding="utf-8")
     assert 'title: "Brueche vergleichen"' in text
-    assert "template: ../../../../../../src/quarto/templates/latex-template.tex" in text
+    assert "template: ../../../../../../src/support/templates/latex-template.tex" in text
     assert "::: aufgabe" in text
     assert "<!-- material-ui -->" in text
     assert any(entry["path"] == data["path"] for entry in data["qmds"])
@@ -1308,7 +1309,7 @@ def test_new_slide_template_gets_number_prefix_for_numbered_material(material_ro
         "kind": "Excalidraw-Folien",
         "title": "Neue Folien",
         "filename": "01-einstieg",
-        "template": "src/quarto/templates/slide-template.typst",
+        "template": "src/support/templates/slide-template.typst",
     }
     response = client.post("/api/document/new", json=data)
     assert response.status_code == 200
@@ -1705,9 +1706,9 @@ def test_render_error_summary_and_detail_keep_full_log():
     output += "\nWARN vorher\nError: erste Meldung\nTypst: letzte Meldung\n"
 
     assert render_error_summary(output) == "Error: erste Meldung"
-    detail = render_detail("blatt.qmd", "failed", output, 1, ["quarto", "render", "blatt.qmd"])
+    detail = render_detail("blatt.qmd", "failed", output, 1, ["pandoc", "blatt.qmd"])
 
-    assert detail["command"] == "quarto render blatt.qmd"
+    assert detail["command"] == "pandoc blatt.qmd"
     assert detail["returncode"] == 1
     assert detail["log"].splitlines()[0] == "line 0"
     assert detail["log"].splitlines()[-1] == "Typst: letzte Meldung"
@@ -1743,7 +1744,7 @@ def test_render_log_can_be_reopened_after_failure_and_success(material_root):
             payload = {
                 "current": "unterricht/blatt.qmd", "running": False, "ok": success,
                 "message": "Render fertig." if success else "Bild fehlt", "pdf": None,
-                "detail": {"source": "unterricht/blatt.qmd", "command": "quarto render unterricht/blatt.qmd",
+                "detail": {"source": "unterricht/blatt.qmd", "command": "pandoc unterricht/blatt.qmd",
                            "status": "ok" if success else "failed", "returncode": 0 if success else 1,
                            "log": "Vollständige Render-Ausgabe"},
             }
@@ -1924,12 +1925,10 @@ def test_document_issues_reports_clean_document(material_root):
 
 
 def test_render_worker_records_success_and_relocates_artifacts(material_root, monkeypatch):
-    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = write_qmd(material_root / "unterricht" / "mathematik" / "klasse-05" / "blatt.qmd")
     calls = []
 
     def fake_run(command, **kwargs):
-        assert kwargs["env"]["MATERIAL_BUILD_MANAGED"] == "1"
         calls.append((command, kwargs["cwd"]))
         write_pdf(staged_pdf(command))
         return subprocess.CompletedProcess(command, 0, stdout="ok\n")
@@ -1941,9 +1940,7 @@ def test_render_worker_records_success_and_relocates_artifacts(material_root, mo
 
     payload = material_app.services().render.state_payload()
     assert calls[0] == ("tikz", source.parent)
-    assert calls[1][0][:2] == [material_app.QUARTO, "render"]
-    assert Path(calls[1][0][2]).parent == source.parent
-    assert Path(calls[1][0][2]).name.startswith("material-ui-render-")
+    assert calls[1][0][0] == "pandoc"
     assert payload["ok"] is True
     assert payload["message"] == "Render fertig."
     assert payload["pdf"] == "build/pdf/unterricht/mathematik/klasse-05/blatt.pdf"
@@ -1952,18 +1949,19 @@ def test_render_worker_records_success_and_relocates_artifacts(material_root, mo
 
 
 def test_repeated_render_replaces_build_artifacts(material_root, monkeypatch):
-    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
     source = write_qmd(material_root / "unterricht" / "blatt.qmd")
-    generation = 0
+    seen_stages = set()
 
     def fake_run(command, **kwargs):
-        nonlocal generation
-        generation += 1
+        target = staged_pdf(command)
+        seen_stages.add(target.parent.parent.name)
+        generation = len(seen_stages)
+        work = target.parent
         for suffix in (".tex", ".log"):
-            source.with_suffix(suffix).write_text(str(generation), encoding="utf-8")
-        write_pdf(staged_pdf(command), str(generation))
-        files_dir = source.parent / "blatt_files"
-        files_dir.mkdir()
+            (work / f"blatt{suffix}").write_text(str(generation), encoding="utf-8")
+        write_pdf(target, str(generation))
+        files_dir = work / "blatt_files"
+        files_dir.mkdir(exist_ok=True)
         (files_dir / f"generation-{generation}.txt").write_text(str(generation), encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, stdout="ok\n")
 

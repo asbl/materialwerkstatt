@@ -12,8 +12,8 @@ import pytest
 from material_core.builds import BuildService
 
 ROOT = Path(__file__).resolve().parents[2]
-FILTER = ROOT / 'src/quarto/filters/exam.lua'
-EXAMPLES = ROOT / 'src/quarto/filters/examples/schuelerdialoge/ab_beispiele.qmd'
+FILTER = ROOT / 'src/support/filters/exam.lua'
+EXAMPLES = ROOT / 'src/support/filters/examples/schuelerdialoge/ab_beispiele.qmd'
 pytestmark = pytest.mark.skipif(shutil.which('pandoc') is None, reason='Pandoc fehlt')
 
 

@@ -11,7 +11,7 @@ def test_presentation_action_distinguishes_worksheet_templates(tmp_path):
         ('slide', 'slide-retro.typst', True),
         ('notiz', 'exam-template.typst', False),
     ]:
-        write_qmd(tmp_path / 'unterricht' / f'{name}.qmd', f'---\ntitle: Test\nformat:\n  typst:\n    template: src/quarto/templates/{template}\n---\n\nText\n')
+        write_qmd(tmp_path / 'unterricht' / f'{name}.qmd', f'---\ntitle: Test\nformat:\n  typst:\n    template: src/support/templates/{template}\n---\n\nText\n')
     app = create_app(config=AppConfig(tmp_path))
     try:
         client = app.test_client()
@@ -28,7 +28,7 @@ def test_browser_document_controls_and_shared_search(tmp_path):
     if sync_playwright is None:
         pytest.skip('Playwright fehlt')
     for name, template in [('ab_test', 'worksheet-retro.typst'), ('slide', 'slide-retro.typst')]:
-        write_qmd(tmp_path / 'unterricht' / f'{name}.qmd', f'---\ntitle: {name}\ntags: [mathe]\nformat:\n  typst:\n    template: src/quarto/templates/{template}\n---\n\nText\n')
+        write_qmd(tmp_path / 'unterricht' / f'{name}.qmd', f'---\ntitle: {name}\ntags: [mathe]\nformat:\n  typst:\n    template: src/support/templates/{template}\n---\n\nText\n')
     app = create_app(config=AppConfig(tmp_path))
     try:
         assert app.test_client().post('/api/worksheet/start', json={'path': 'unterricht/ab_test.qmd'},

@@ -97,8 +97,6 @@ class RenderService:
         self.closed = False
 
     def command(self, source: Path) -> list[str]:
-        if os.environ.get("MATERIAL_RENDERER") == "quarto":
-            return [self.config.quarto, "render", self.config.relative(source)]
         return [os.environ.get("PANDOC", "pandoc"), self.config.relative(source)]
 
     def _activate(self, source: Path, identifier: str) -> None:
@@ -197,7 +195,6 @@ class RenderService:
 
             result = self.builds.build_document(
                 source,
-                quarto=self.config.quarto,
                 snapshot=snapshot,
                 before_publish=before_publish,
                 publish_lock=self.documents.lock,
@@ -209,7 +206,7 @@ class RenderService:
 
             deck = None
             slide_warning = None
-            if render_content(self.documents.read(source)["text"], source) == render_content(snapshot["text"], source) and template_slide_design(snapshot["text"])[0]:
+            if render_content(self.documents.read(source)["text"], source) == render_content(snapshot["text"], source) and template_slide_design(snapshot["text"], source)[0]:
                 try:
                     deck, _, slide_warning = self.slides.rebuild(source)
                 except (ValueError, DeckDependencyError) as error:
@@ -222,7 +219,7 @@ class RenderService:
                     slide_warning = f"PDF erstellt; zusätzliche Folien konnten nicht erzeugt werden: {error}"
             detail = render_detail(self.config.relative(source) or str(source), "ok", result.stdout, result.returncode, result.command)
             detail["source_revision"] = result.source_revision
-            detail["layout_issues"] = check_layout(result.pdf_path, deck, slides=template_slide_design(snapshot["text"])[0])
+            detail["layout_issues"] = check_layout(result.pdf_path, deck, slides=template_slide_design(snapshot["text"], source)[0])
             detail["warnings"].extend(item["detail"] for item in detail["layout_issues"])
             detail["warning_count"] = len(detail["warnings"])
             count = len(detail["layout_issues"])

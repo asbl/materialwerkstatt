@@ -159,7 +159,7 @@ assert.equal(elements.pdfRenderingOverlay.hidden, true);
 @pytest.fixture
 def deck_case(tmp_path, monkeypatch):
     source = tmp_path / "slide.qmd"
-    source.write_text(set_template("## Folie\n\n![](bild.svg)\n", "src/quarto/templates/slide-template.typst", "typst"))
+    source.write_text(set_template("## Folie\n\n![](bild.svg)\n", "src/support/templates/slide-template.typst", "typst"))
     asset = tmp_path / "bild.svg"
     asset.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
     other = tmp_path / "other.qmd"

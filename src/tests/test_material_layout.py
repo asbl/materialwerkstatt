@@ -59,7 +59,7 @@ def test_browser_shows_pdf_and_slide_layout_findings(tmp_path):
     from test_material_ui import LiveServer, free_port, sync_playwright
     if sync_playwright is None:
         pytest.skip('Playwright fehlt')
-    template = Path(__file__).resolve().parents[1] / 'quarto/templates/slide-template.typst'
+    template = Path(__file__).resolve().parents[1] / 'support/templates/slide-template.typst'
     source = tmp_path / 'slide.qmd'
     source.write_text(set_template('---\ntitle: Layouttest\n---\n\n## Einstieg\n\nText\n<!-- material-ui -->\n', str(template), 'typst'))
     config = AppConfig(tmp_path)

@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 
-FILTERS = Path(__file__).resolve().parents[1] / "quarto/filters"
+FILTERS = Path(__file__).resolve().parents[1] / "support/filters"
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
 SOURCE = """\

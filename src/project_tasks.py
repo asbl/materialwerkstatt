@@ -31,8 +31,6 @@ from material_core.filesystem import atomic_write_text, text_revision
 from material_core.metadata import is_material_draft, output_filename, read_metadata, set_fields, split_frontmatter
 from material_core.present_build import APP_PATH, PresentBuildError, build_present
 from material_core.print_empfehlung import apply_empfehlung
-from quarto_render_guard import managed_render_environment
-QUARTO = os.environ.get("QUARTO", "quarto")
 PDFLATEX = os.environ.get("PDFLATEX", "pdflatex")
 PDFTOCAIRO = os.environ.get("PDFTOCAIRO", "pdftocairo")
 MARKDOWNLINT = os.environ.get("MARKDOWNLINT", "npx --yes markdownlint-cli2")
@@ -78,10 +76,7 @@ def _build_hint(output: Path) -> str:
 
 
 def _run(command: list[str], *, cwd: Path = ROOT_DIR, **kwargs):
-    options = {"check": True, **kwargs}
-    if command[:2] in ([QUARTO, "render"], [QUARTO, "preview"]):
-        options["env"] = {**managed_render_environment(), **options.get("env", {})}
-    return run(command, cwd=cwd, **options)
+    return run(command, cwd=cwd, **{"check": True, **kwargs})
 
 
 def _configured_output_file(source_path: Path) -> Path:
@@ -782,7 +777,7 @@ def build(_ctx, source: str | None = None, alles: bool = False, template_update:
 
     def render(document):
         try:
-            return document, service.build_document(document, quarto=QUARTO)
+            return document, service.build_document(document)
         except BuildFailure as error:
             return document, error
 
@@ -845,7 +840,7 @@ def build_watch(_ctx, ruhe: float = 20.0, pause: float = 10.0, intervall: float 
     def build_one(source: Path) -> None:
         started = time.monotonic()
         try:
-            result = service.build_document(source, quarto=QUARTO)
+            result = service.build_document(source)
         except BuildFailure as error:
             raise ValueError(str(error)) from error
         with watch.manifest_lock(ROOT_DIR):
@@ -1112,7 +1107,7 @@ def foerder_online_cmd(
             service = BuildService(ROOT_DIR, _run)
             for quelle in quellen:
                 print(f"  Baue {quelle.relative_to(ROOT_DIR)}")
-                service.build_document(quelle, quarto=QUARTO)
+                service.build_document(quelle)
             plan = foerder_online.plane(ROOT_DIR, ziel_pfad, loesungen=loesungen, alles=alles)
 
     ergebnis = foerder_online.kopiere(plan, trocken=trocken)
@@ -1148,16 +1143,7 @@ def preview(_ctx, source: str = "unterricht/informatik/klasse-11/klausuren/klaus
     source_path = _source_path(source)
     if source_path is None or not source_path.exists():
         raise FileNotFoundError(source_path)
-    if os.environ.get("MATERIAL_RENDERER") != "quarto":
-        _preview_direct_pdf(source_path)
-        return
-    _build_tikz_svg_assets()
-    _relocate_build_artifacts([source_path])
-    existing = {path for path in _artifact_candidates(source_path) if path.exists()}
-    try:
-        _run([QUARTO, "preview", str(source_path.relative_to(ROOT_DIR))])
-    finally:
-        _relocate_build_artifacts([source_path], existing)
+    _preview_direct_pdf(source_path)
 
 
 def _preview_direct_pdf(source: Path) -> None:
@@ -1442,7 +1428,7 @@ def templates_pruefen(_ctx) -> None:
     problems = template_policy.check(CODE_DIR)
     if problems:
         raise SystemExit("Vorlagen-Richtlinie verletzt:\n  " + "\n  ".join(problems))
-    print("Eingebaute Vorlagen entsprechen src/quarto/builtin-templates.json.")
+    print("Eingebaute Vorlagen entsprechen src/support/builtin-templates.json.")
 
 
 @task(
@@ -1460,7 +1446,7 @@ def template_freigeben(_ctx, name: str, lizenz_bestaetigt: bool = False, probela
 
     try:
         if ROOT_DIR != CODE_DIR:
-            raise SystemExit("Vorlagen freigeben: private Vorlage zuerst nach src/quarto/_local/ im "
+            raise SystemExit("Vorlagen freigeben: private Vorlage zuerst nach src/support/_local/ im "
                              f"Programmverzeichnis {CODE_DIR} legen und mit MATERIAL_HOME={CODE_DIR} ausfuehren.")
         for line in template_policy.freigeben(ROOT_DIR, name, lizenz_bestaetigt=lizenz_bestaetigt, dry_run=probelauf):
             print(line)
@@ -2063,17 +2049,69 @@ def _shortcut_environment() -> dict[str, str]:
     }
 
 
+@task(name="shortcuts-migrieren", help={"probelauf": "Nur Fundstellen anzeigen, keine Builds oder Änderungen"})
+def shortcuts_migrieren(_ctx, pfad: str, probelauf: bool = False) -> None:
+    """Isolierte Typst-Layouts nur bei identischem PDF in Markdown umwandeln."""
+    from material_core.conventions import scan
+    from material_core.template_updates import review_before_build
+    from material_core.typst_shortcuts import convert, migrate, replacements
+
+    target = _source_path(pfad)
+    root = (ROOT_DIR / "unterricht").resolve()
+    if not target or not target.exists() or not target.resolve().is_relative_to(root):
+        raise SystemExit("Bitte eine Datei oder einen Ordner unter unterricht/ angeben.")
+    sources = sorted({path for path, _, finding in scan(target) if finding.code == "typst-shortcut"})
+    service = BuildService(ROOT_DIR, _run)
+    failures = 0
+    for source in sources:
+        if source.is_symlink() or not source.resolve().is_relative_to(root) or not _is_configured_qmd_source(source):
+            print(f"Übersprungen (keine reguläre Build-Quelle): {source}")
+            continue
+        try:
+            original = source.read_bytes().decode("utf-8")
+            changes = replacements(original)
+            if not changes:
+                continue
+            print(f"{source.relative_to(ROOT_DIR)}: {len(changes)} Fundstellen")
+            for change in changes:
+                line = original.count("\n", 0, change.start) + 1
+                print(f"  Zeile {line}: {change.label}")
+            if probelauf:
+                continue
+            review_before_build(ROOT_DIR, source, interactive=False)
+
+            def render(text, destination):
+                service.build_document(source, snapshot={"text": text}, comparison_pdf=destination)
+
+            differences = migrate(source, original, convert(original, changes), render, ROOT_DIR / "build" / "artefakte")
+            if differences:
+                print(f"  Unverändert: PDF-Abweichung auf Seite(n) {differences}")
+                failures += 1
+            else:
+                print("  Übernommen: Seitenzahl, Format, Text und Raster identisch.")
+        except (OSError, ValueError) as error:
+            failures += 1
+            print(f"  Nicht übernommen: {error}")
+    if failures:
+        raise SystemExit(f"{failures} Dokument(e) nicht übernommen.")
+    print(f"{len(sources)} Dokument(e) mit Typst-Shortcuts gefunden.")
+
+
 @task(name="check-shortcuts", help={
     "basislinie": "Basislinie auf den aktuellen Stand schreiben (nach bewusster Umstellung)",
 })
 def check_shortcuts(_ctx, basislinie: bool = False) -> None:
-    """Rohes LaTeX in den Inhalten melden, das ein Markdown-Shortcut ersetzt."""
+    """Typst-Kürzel vorschlagen und die LaTeX-/Typst-Basislinie prüfen."""
     if not (ROOT_DIR / "unterricht").is_dir():
         raise SystemExit(f"Kein Inhaltsordner: {ROOT_DIR} enthaelt kein unterricht/.")
     if basislinie:
         _run([_project_python(), str(SHORTCUT_TEST), "--update-baseline"],
              cwd=ROOT_DIR, env=_shortcut_environment())
         return
+    from material_core.conventions import scan
+    for path, line, finding in scan(ROOT_DIR / "unterricht"):
+        if finding.code == "typst-shortcut":
+            print(f"{path.relative_to(ROOT_DIR)}:{line}: {finding.title}")
     result = _run(
         [_project_python(), "-m", "pytest", str(SHORTCUT_TEST), "-q", "-c", os.devnull,
          f"--rootdir={ROOT_DIR}", "--import-mode=importlib", "-p", "no:cacheprovider",
@@ -2081,7 +2119,7 @@ def check_shortcuts(_ctx, basislinie: bool = False) -> None:
         cwd=ROOT_DIR, env=_shortcut_environment(), check=False,
     )
     if result.returncode:
-        raise SystemExit("Rohes LaTeX statt Shortcut gefunden (siehe Hinweis oben). "
+        raise SystemExit("Rohes LaTeX/Typst statt Shortcut gefunden (siehe Hinweis oben). "
                          "Nach bewusster Umstellung: inv check-shortcuts --basislinie")
 
 

@@ -39,6 +39,7 @@ export function createAppState() {
     activeFilter: "alle",
     shortcutFilter: "alle",
     facetFilters: {
+      usage: "", competence: "",
       subject: "",
       grade: "",
       kind: "",
@@ -146,6 +147,9 @@ export function collectElements() {
     newMenuPanel: document.getElementById("newMenuPanel"),
     filterChips: document.getElementById("filterChips"),
     subjectFilter: document.getElementById("subjectFilter"),
+    usageFilter: document.getElementById("usageFilter"),
+    competenceFilter: document.getElementById("competenceFilter"),
+    moreResults: document.getElementById("moreResults"),
     gradeFilter: document.getElementById("gradeFilter"),
     kindFilter: document.getElementById("kindFilter"),
     tagFilter: document.getElementById("tagFilter"),

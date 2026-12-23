@@ -62,15 +62,6 @@ TOOLS: list[dict] = [
         "packages": {m: ["git"] for m in MANAGERS},
     },
     {
-        "key": "quarto",
-        "level": "optional",
-        "binaries": [os.environ.get("QUARTO", "quarto")],
-        "purpose": "Vergleichsrendering mit MATERIAL_RENDERER=quarto",
-        "packages": {},
-        "aur": ["quarto-cli-bin"],
-        "hint": "https://quarto.org/docs/get-started/ (Arch: AUR quarto-cli-bin)",
-    },
-    {
         "key": "pandoc",
         "level": "bauen",
         "binaries": [os.environ.get("PANDOC", "pandoc")],

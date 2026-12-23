@@ -15,6 +15,14 @@ React-Komponente `@excalidraw/excalidraw`; der Build erfolgt mit Vite.
   `http://127.0.0.1:4180/` aus. Das Deck wird über „Öffnen“ oder Drag-and-Drop
   geladen; „Speichern“ lädt die bearbeitete Szene als Datei herunter.
 
+- Online (veröffentlicht, z. B. `material.it-teaching.de/present/`):
+  `index.html?deck=<Pfad>` lädt ein `.excalidraw`-Deck derselben Herkunft per `fetch`
+  (mit Cookies, damit geschützte Lehrkraft-Decks gehen). Fremde Herkünfte und andere
+  Endungen werden abgewiesen ([online-deck.js](src/online-deck.js)). Es gibt keine
+  Werkstatt-API, „Speichern“ lädt eine Datei herunter. Die Excalidraw-Schriften liegen im
+  Bundle unter `fonts/` (ohne die CJK-Schrift Xiaolai). Beim Präsentieren wird kein fremder
+  Server abgerufen. Vertrag: `docs/material-artefakte.md` in online-material.
+
 ## Bedienung
 
 Beim Erzeugen eines Decks werden LaTeX-Formeln (`$…$` inline, `$$…$$`

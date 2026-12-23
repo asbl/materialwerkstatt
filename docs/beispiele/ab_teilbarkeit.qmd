@@ -1,0 +1,44 @@
+---
+title: Teilen ohne Rest
+kind: Arbeitsblatt
+kompetenzen: [M5-Teilbarkeit]
+teilbarkeit: {version: 1, startwert: 10, anzahl: 6, bis: 60, stufe: 1}
+format:
+  typst:
+    template: worksheet-retro.typst
+---
+
+:::: {#kisten .variantenaufgabe}
+## Gleichmäßig verteilen
+
+Mira verteilt 36 Äpfel gleichmäßig auf vier Kisten. Bleibt ein Apfel übrig? Zeige deine Rechnung.
+
+[Schreiblinien 2]
+
+::: {.musterantwort}
+**Lösung** $36 : 4 = 9$. Jede Kiste enthält neun Äpfel. Es bleibt kein Apfel übrig.
+:::
+::::
+
+## Teiler erkennen
+
+Entscheide jeweils, ob die Division ohne Rest aufgeht. Schreibe zu jeder Frage eine passende Multiplikation, bei Bedarf mit Rest.
+
+::: {.hilfe variante="basis"}
+**Beispiel** Bei $23 : 5$ passt die 5 viermal in die 23. Wegen $23 = 4 \cdot 5 + 3$ bleiben drei übrig. Die Antwort lautet also nein.
+:::
+
+::: {#teiler .teilbarkeit}
+:::
+
+:::: {#vier .variantenaufgabe variante="erweiterung"}
+## Gilt das immer?
+
+Leo behauptet, dass jede durch 4 teilbare Zahl auch durch 2 teilbar ist. Begründe, ob er recht hat. Prüfe auch die Umkehrung.
+
+[Schreiblinien 3]
+
+::: {.musterantwort}
+**Lösung** Jede Vierergruppe lässt sich in zwei Zweiergruppen teilen. Umgekehrt geht das nicht immer. Zum Beispiel ist 6 durch 2 teilbar, aber durch 4 bleibt der Rest 2.
+:::
+::::

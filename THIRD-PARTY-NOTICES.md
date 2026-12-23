@@ -6,9 +6,9 @@ folgende Drittsoftware unter eigenen Lizenzen.
 ## Schriften (SIL Open Font License 1.1)
 
 Quelle: <https://github.com/google/fonts> (Commit und Pruefsummen in
-`src/quarto/fonts/manifest.json`). Je Familie liegt der Lizenztext als `OFL.txt` neben den
-Schriftdateien. Die statischen Instanzen unter `src/quarto/fonts/static/` entstehen mit
-`src/quarto/fonts/build_static.py` und tragen eigene Namen (`Material...`), wie es die OFL
+`src/support/fonts/manifest.json`). Je Familie liegt der Lizenztext als `OFL.txt` neben den
+Schriftdateien. Die statischen Instanzen unter `src/support/fonts/static/` entstehen mit
+`src/support/fonts/build_static.py` und tragen eigene Namen (`Material...`), wie es die OFL
 bei Reserved Font Names verlangt; die Lizenz liegt jeweils daneben.
 
 | Familie | Copyright |

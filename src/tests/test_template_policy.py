@@ -18,7 +18,7 @@ BUILTIN_TEMPLATE = "#let design-name = \"Offen\"\n"
 
 
 def make_root(tmp_path: Path) -> Path:
-    support = tmp_path / "src/quarto"
+    support = tmp_path / "src/support"
     (support / "templates").mkdir(parents=True)
     (support / "template-releases").mkdir()
     (support / PRIV / "templates").mkdir(parents=True)
@@ -46,7 +46,7 @@ def git(root: Path, *args: str) -> None:
 
 def test_templates_resolve_by_name_in_both_folders_and_builtin_wins(tmp_path):
     root = make_root(tmp_path)
-    support = root / "src/quarto"
+    support = root / "src/support"
     assert find_template("worksheet-offen.typst", support) == support / "templates/worksheet-offen.typst"
     assert find_template("worksheet-neu.typst", support) == support / PRIV / "templates/worksheet-neu.typst"
     assert find_template("gibt-es-nicht.typst", support) is None
@@ -62,8 +62,8 @@ def test_templates_resolve_by_name_in_both_folders_and_builtin_wins(tmp_path):
 def test_check_reports_everything_not_explicitly_released(tmp_path):
     root = make_root(tmp_path)
     assert template_policy.check(root) == []
-    (root / "src/quarto/templates/worksheet-heimlich.typst").write_text("x", encoding="utf-8")
-    (root / "src/quarto/template-releases/worksheet-heimlich").mkdir()
+    (root / "src/support/templates/worksheet-heimlich.typst").write_text("x", encoding="utf-8")
+    (root / "src/support/template-releases/worksheet-heimlich").mkdir()
     problems = template_policy.check(root)
     assert any("worksheet-heimlich.typst" in problem and "nicht freigegeben" in problem for problem in problems)
     assert any("Freigabe-Ordner" in problem for problem in problems)
@@ -71,8 +71,8 @@ def test_check_reports_everything_not_explicitly_released(tmp_path):
 
 def test_check_rejects_embedded_images_and_denylisted_names(tmp_path):
     root = make_root(tmp_path)
-    (root / "src/quarto" / PRIV / "brand-denylist.txt").write_text("# Sperrliste\nfremdmarke\n", encoding="utf-8")
-    (root / "src/quarto/templates/worksheet-offen.typst").write_text(
+    (root / "src/support" / PRIV / "brand-denylist.txt").write_text("# Sperrliste\nfremdmarke\n", encoding="utf-8")
+    (root / "src/support/templates/worksheet-offen.typst").write_text(
         "// Fremdmarke\n#image(bytes(\"" + "A" * 500 + "\"))\n", encoding="utf-8")
     problems = template_policy.check(root)
     assert any("gesperrter Begriff" in problem for problem in problems)
@@ -90,18 +90,18 @@ def test_release_requires_explicit_confirmation_and_moves_everything(tmp_path):
         template_policy.freigeben(root, "worksheet-neu", lizenz_bestaetigt=False)
     preview = template_policy.freigeben(root, "worksheet-neu", lizenz_bestaetigt=False, dry_run=True)
     assert any("neu-layout.typst" in line for line in preview)
-    assert not (root / "src/quarto/templates/worksheet-neu.typst").exists()
+    assert not (root / "src/support/templates/worksheet-neu.typst").exists()
 
     report = template_policy.freigeben(root, "worksheet-neu", lizenz_bestaetigt=True)
     assert any("builtin-templates.json" in line for line in report)
-    assert (root / "src/quarto/templates/worksheet-neu.typst").is_file()
-    assert (root / "src/quarto/templates/neu-layout.typst").is_file()
-    assert not (root / "src/quarto" / PRIV / "templates/worksheet-neu.typst").exists()
+    assert (root / "src/support/templates/worksheet-neu.typst").is_file()
+    assert (root / "src/support/templates/neu-layout.typst").is_file()
+    assert not (root / "src/support" / PRIV / "templates/worksheet-neu.typst").exists()
     manifest = template_policy.load_manifest(root)
     assert {"worksheet-neu.typst", "neu-layout.typst"} <= set(manifest["templates"])
     assert "worksheet-neu" in manifest["release-stems"] and "neu" in manifest["designs"]
     assert [d["id"] for d in json.loads((root / "src/material_core/template-designs.json").read_text())] == ["offen", "neu"]
-    assert json.loads((root / "src/quarto" / PRIV / "template-designs.json").read_text()) == []
+    assert json.loads((root / "src/support" / PRIV / "template-designs.json").read_text()) == []
     assert template_policy.check(root) == []
     # Die freigegebene Version bleibt ueber den privaten Bezug lesbar (Frontmatter muss nicht umgeschrieben werden).
     assert TemplateVersions(root).load(reference)["template"] == "worksheet-neu.typst"
@@ -109,7 +109,7 @@ def test_release_requires_explicit_confirmation_and_moves_everything(tmp_path):
 
 def test_release_is_refused_for_denylisted_or_unknown_templates(tmp_path):
     root = make_root(tmp_path)
-    (root / "src/quarto" / PRIV / "brand-denylist.txt").write_text("privates partial\n", encoding="utf-8")
+    (root / "src/support" / PRIV / "brand-denylist.txt").write_text("privates partial\n", encoding="utf-8")
     with pytest.raises(template_policy.PolicyError, match="abgelehnt"):
         template_policy.freigeben(root, "worksheet-neu", lizenz_bestaetigt=True)
     with pytest.raises(template_policy.PolicyError, match="Keine private Vorlage"):
@@ -120,18 +120,18 @@ def test_release_scans_frozen_layouts_and_refuses_existing_release_folders(tmp_p
     root = make_root(tmp_path)
     versions = TemplateVersions(root)
     versions.initial("worksheet-neu.typst")
-    store = root / "src/quarto" / PRIV / "template-releases"
+    store = root / "src/support" / PRIV / "template-releases"
     layouts = [path for path in (store / "layouts").rglob("*.typst") if path.name == "worksheet-neu.typst"]
     assert layouts, "Layout-Snapshot der Vorlage erwartet"
     layouts[0].write_text(layouts[0].read_text(encoding="utf-8") + "// Fremdmarke im alten Snapshot\n", encoding="utf-8")
-    (root / "src/quarto" / PRIV / "brand-denylist.txt").write_text("fremdmarke\n", encoding="utf-8")
+    (root / "src/support" / PRIV / "brand-denylist.txt").write_text("fremdmarke\n", encoding="utf-8")
     with pytest.raises(template_policy.PolicyError, match="gesperrter Begriff"):
         template_policy.freigeben(root, "worksheet-neu", lizenz_bestaetigt=True)
-    (root / "src/quarto" / PRIV / "brand-denylist.txt").unlink()
-    (root / "src/quarto/template-releases/worksheet-neu").mkdir(parents=True)
+    (root / "src/support" / PRIV / "brand-denylist.txt").unlink()
+    (root / "src/support/template-releases/worksheet-neu").mkdir(parents=True)
     with pytest.raises(template_policy.PolicyError, match="existiert bereits"):
         template_policy.freigeben(root, "worksheet-neu", lizenz_bestaetigt=True)
-    assert (root / "src/quarto" / PRIV / "templates/worksheet-neu.typst").is_file()
+    assert (root / "src/support" / PRIV / "templates/worksheet-neu.typst").is_file()
 
 
 def test_legacy_public_release_paths_resolve_to_the_private_store(tmp_path):
@@ -147,15 +147,15 @@ def test_legacy_public_release_paths_resolve_to_the_private_store(tmp_path):
 def test_tracked_files_outside_the_manifest_are_found_for_the_commit_hook(tmp_path):
     root = make_root(tmp_path)
     git(root, "init", "-q")
-    (root / "src/quarto/templates/worksheet-heimlich.typst").write_text("x", encoding="utf-8")
+    (root / "src/support/templates/worksheet-heimlich.typst").write_text("x", encoding="utf-8")
     git(root, "add", "-A", "--force")
-    assert template_policy.tracked_outside_manifest(root) == ["src/quarto/templates/worksheet-heimlich.typst"]
+    assert template_policy.tracked_outside_manifest(root) == ["src/support/templates/worksheet-heimlich.typst"]
     assert template_policy.main(["--root", str(root), "tracked"]) == 1
 
 
 def test_oss_check_flags_private_paths_secrets_and_unreleased_templates(tmp_path):
     root = make_root(tmp_path)
-    (root / "src/quarto" / PRIV / "oss-denylist.txt").write_text("meineschule\n", encoding="utf-8")
+    (root / "src/support" / PRIV / "oss-denylist.txt").write_text("meineschule\n", encoding="utf-8")
     git(root, "init", "-q")
     # Absichtlich unzulaessige Beispieldaten erst im Test zusammensetzen, damit
     # der Scanner seine eigenen Testquellen nicht als private Inhalte meldet.

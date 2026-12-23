@@ -164,12 +164,17 @@ def kopiere(plan: Plan, *, trocken: bool = False) -> dict[str, list[Path]]:
         if e.fehlt:
             ergebnis["fehlend"].append(e.pdf)
             continue
-        if e.ziel.exists() and filecmp.cmp(e.pdf, e.ziel, shallow=False):
+        pdf = e.pdf
+        root = next((p for p in e.qmd.resolve().parents if (p / "_quarto.yml").is_file()), None)
+        if root and e.qmd.is_file() and not trocken:
+            from material_core.publication_assets import public_pdf
+            pdf = public_pdf(root, e.qmd, pdf)
+        if e.ziel.exists() and filecmp.cmp(pdf, e.ziel, shallow=False):
             ergebnis["unveraendert"].append(e.ziel)
             continue
         if not trocken:
             e.ziel.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(e.pdf, e.ziel)
+            shutil.copy2(pdf, e.ziel)
         ergebnis["kopiert"].append(e.ziel)
     return ergebnis
 

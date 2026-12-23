@@ -145,7 +145,7 @@ def test_history_obeys_byte_limit(tmp_path):
 def test_failed_render_preserves_last_good_pdf(client, tmp_path, monkeypatch, failure):
     from material_ui.builds import BuildService
 
-    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
+    monkeypatch.delenv("MATERIAL_RENDERER", raising=False)
     source = tmp_path / "blatt.qmd"
     (tmp_path / "pdf").mkdir()
     previous = write_pdf(tmp_path / "pdf" / "blatt.pdf", "Letztes gutes PDF")
@@ -223,7 +223,7 @@ def test_document_index_survives_deleted_file(client, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("output", ["missing", "empty", "unchanged", "multiple_old"])
 def test_render_rejects_missing_stale_or_unmatched_pdf(client, tmp_path, monkeypatch, output):
-    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
+    monkeypatch.delenv("MATERIAL_RENDERER", raising=False)
     source = tmp_path / "blatt.qmd"
     pdf = source.with_suffix(".pdf")
     if output in {"unchanged", "multiple_old"}:
@@ -250,14 +250,15 @@ def test_render_rejects_missing_stale_or_unmatched_pdf(client, tmp_path, monkeyp
 @pytest.mark.parametrize("first_fails", [False, True])
 def test_render_changes_coalesce_into_latest_snapshot(client, tmp_path, monkeypatch, explicitly_queued, first_fails):
     service = material_app.services().render
-    monkeypatch.setenv("MATERIAL_RENDERER", "quarto")
+    monkeypatch.delenv("MATERIAL_RENDERER", raising=False)
     source = tmp_path / "blatt.qmd"
     submitted = []
     snapshots = []
     monkeypatch.setattr(service, "submit", lambda target, args: submitted.append((target, args)))
 
     def render(command, **kwargs):
-        snapshots.append(Path(command[2]).read_text())
+        if kwargs.get("input"):
+            snapshots.append(kwargs["input"])
         if len(snapshots) == 1:
             for text in ("Erste Änderung", "Zweite Änderung", "Letzte Änderung"):
                 assert client.post("/api/document", json={"path": "blatt.qmd", "text": text}).status_code == 200
@@ -280,7 +281,8 @@ def test_render_changes_coalesce_into_latest_snapshot(client, tmp_path, monkeypa
         assert (tmp_path / completed["pdf"]).is_file()
     target, args = submitted.pop(0)
     target(*args)
-    assert snapshots == ["Text\n", "Letzte Änderung"]
+    assert len(snapshots) == 2
+    assert "Letzte Änderung" in snapshots[-1]
     assert service.state_payload()["ok"] is True
     assert service.state_payload()["next_job_id"] is None
     assert submitted == []

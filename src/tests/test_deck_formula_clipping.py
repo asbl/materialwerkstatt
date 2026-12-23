@@ -90,7 +90,7 @@ def _frame_count(deck_path: Path) -> int:
 @pytest.fixture(scope="module")
 def generated_deck(tmp_path_factory) -> Path:
     if not shutil.which("pandoc") or not shutil.which("typst"):
-        pytest.skip("Quarto/Typst fehlen")
+        pytest.skip("Pandoc/Typst fehlen")
     if not SLIDE_QMD.is_file():
         pytest.skip("Potenz-Folie fehlt im Repo")
     root = tmp_path_factory.mktemp("potenz-deck")

@@ -83,7 +83,7 @@ def system_busy(max_load_per_cpu: float) -> bool:
 
 
 def lower_priority() -> None:
-    """CPU- und I/O-Priorität senken (vererbt sich an Quarto/LaTeX/Typst-Kindprozesse)."""
+    """CPU- und I/O-Priorität senken (vererbt sich an LaTeX/Typst-Kindprozesse)."""
     try:
         os.nice(19)
     except (OSError, AttributeError):

@@ -11,7 +11,7 @@ import pytest
 from material_core.builds import BuildService
 
 ROOT = Path(__file__).resolve().parents[2]
-FONTS = ROOT / "src/quarto/fonts"
+FONTS = ROOT / "src/support/fonts"
 
 
 def test_bundled_faces_have_licenses_checksums_and_german_glyphs():

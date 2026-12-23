@@ -9,8 +9,8 @@ export function register(ctx) {
       section.innerHTML = `
         <header class="om-header">
           <h2>Online-Material</h2>
-          <p class="om-purpose">Stellt vergangene Unterrichtsstunden mit ihren Arbeitsblättern auf
-            material.it-teaching.de — dorthin, wo deine Klassen nachschauen.</p>
+          <p class="om-purpose">Überträgt Arbeitsblätter und Übungen als Klassenpaket an Classroom.
+            Welche Version Lernende sehen, bestimmt die zugeordnete Ansicht.</p>
           <label class="om-filter">Klasse <input data-om="klasse" type="text" placeholder="alle" size="4"></label>
         </header>
         <p class="om-status" data-om="status" role="status"></p>
@@ -30,7 +30,7 @@ export function register(ctx) {
             Fassung hochgeladen (online_datei im QMD), sonst gar nicht.</p>
           <p><strong>Veröffentlichung:</strong> „Veröffentlichung prüfen“ bereitet die Dateien vor und
             vergleicht sie mit dem Online-Stand. Hochladen braucht ein Ziel in der .env:
-            OM_PUBLISH_URL + OM_PUBLISH_KEY (HTTPS) oder OM_PUBLISH_TARGET (rsync).</p>
+            Für Classroom die Materialdomain (OM_PUBLISH_URL) und den Materialschlüssel (OM_PUBLISH_KEY) eintragen. OM_PUBLISH_TARGET ist nur für separate rsync-Ziele vorgesehen.</p>
           <p><strong>Lösungen:</strong> gefunden wie in der Arbeitsblatt-Ansicht (zugeordnet, <code>loesung:</code>
             im Arbeitsblatt oder gleichnamige …-loesung). „Lösungen bis hier freigeben“ gibt sie für die
             gewählte Stunde und alle älteren frei, je Klasse. Notizen und Klausuren gehen nie online.</p>
@@ -240,15 +240,17 @@ export function register(ctx) {
           <h3 class="om-sub">Veröffentlichung für Klasse ${label}</h3>
           <p class="om-hint">${note}</p>
           ${groups || '<p class="om-hint">Keine Änderungen an Materialien, Lösungen, Übungen oder Förderangeboten.</p>'}
-          ${data.uebungen_zurueckgehalten ? `<p class="om-warn">${data.uebungen_zurueckgehalten} Übungen bleiben aus dem Paket: Der Server kann Lernapps noch nicht ausliefern.</p>` : ''}
           ${data.ziel ? `<button type="button" class="om-confirm" data-om-confirm>Klasse ${label} jetzt veröffentlichen</button>` : ''}
         </section>`;
         const confirm = review.querySelector('[data-om-confirm]');
         if (confirm) confirm.onclick = () => run(async () => {
           confirm.disabled = true;
-          await call('publish', { klasse: data.klasse, revision: data.revision, dry_run: false });
+          const result = await call('publish', { klasse: data.klasse, revision: data.revision, dry_run: false });
           review.replaceChildren();
-          status.textContent = `Klasse ${data.klasse.replace(/^klasse-/, '')} veröffentlicht.`;
+          const label = data.klasse.replace(/^klasse-/, '');
+          status.textContent = result.release_id
+            ? `Klasse ${label} an Classroom übertragen. Release ${result.release_id.slice(0, 12)}.`
+            : `Klasse ${label} veröffentlicht.`;
         });
       }
 

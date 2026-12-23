@@ -1,10 +1,10 @@
 """QR-Codes ohne Netz und ohne Fremdbibliothek, als SVG für Arbeitsblätter.
 
-Python-Fassung von core/qr.js aus mathe-lernapps (CC0; Verfahren nach ISO/IEC 18004, Aufbau angelehnt
+Python-Fassung von core/qr.js der Mathe-Engine (mathe-apps-container engines/grundschule; CC0; Verfahren nach ISO/IEC 18004, Aufbau angelehnt
 an Project Nayuki „QR Code generator“, MIT): Byte-Modus, Versionen 1–40, Fehlerkorrektur L/M/Q/H, Maske
 nach Strafpunkten. Beide Fassungen erzeugen Modul für Modul dasselbe Bild (Test gegen die JS-Fassung).
 
-    python -m material_ui.plugins.uebungen.qr "https://…/?uebung=Nr.+5" assets/qr/nr-5.svg
+    python -m material_ui.plugins.uebungen.qr "https://…/" assets/qr/nr-5.svg
 """
 
 from __future__ import annotations

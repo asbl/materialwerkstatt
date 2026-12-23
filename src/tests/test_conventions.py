@@ -157,7 +157,7 @@ def test_file_name_rules():
     assert [f.code for f in check_file_name("unterricht/x/potenzen_hinweise.md")] == ["hinweisdatei"]
     assert check_file_name("unterricht/x/hinweise.md") == []
     assert [f.code for f in check_file_name("unterricht/x/ab_x.typ")] == ["typ-artefakt"]
-    assert check_file_name("src/quarto/templates/worksheet.typst") == []
+    assert check_file_name("src/support/templates/worksheet.typst") == []
 
 
 def test_editor_diagnostics_cap_repeated_findings_and_never_block():

@@ -85,7 +85,7 @@ def document_issues(builds, source: Path, text: str, *, preflight_only=False) ->
             match = re.search(r"(?m)^\s*template\s*:\s*[^\r\n]+", text)
             add("error", "Template nicht gefunden", f"Der Template-Pfad zeigt auf keine Datei: {template}", match.start() if match else 0)
     if not preflight_only and valid_metadata:
-        enabled, _ = template_slide_design(text)
+        enabled, _ = template_slide_design(text, source)
         rel = source.relative_to(builds.root)
         deck = builds.root / OUTPUT_ROOT / OUTPUT_ARTIFACT_DIR / rel.with_suffix('.excalidraw') if enabled else None
         issues.extend(check_layout(pdf_path, deck, slides=enabled))

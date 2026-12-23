@@ -9,8 +9,8 @@ from material_core.builds import BuildService
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FILTER = ROOT / "src/quarto/filters/exam.lua"
-TEMPLATES = ROOT / "src/quarto/templates"
+FILTER = ROOT / "src/support/filters/exam.lua"
+TEMPLATES = ROOT / "src/support/templates"
 
 
 def render_filter(source, target):

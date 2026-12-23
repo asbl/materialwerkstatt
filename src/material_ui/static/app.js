@@ -263,7 +263,7 @@ const {
   ]), elements: stateView(elements, [
     "documentResults", "documentSearch", "filterChips", "gradeFilter", "kindFilter",
     "pdfFilter", "searchOverlay", "sortFilter", "subjectFilter", "tagFilter",
-    "tagFilterOptions", "fulltextStatus"
+    "tagFilterOptions", "fulltextStatus", "usageFilter", "competenceFilter", "moreResults"
   ]), api, escapeHtml, normalizeSearch, selectDocument, assignWorksheet: entry => assignWorksheet(entry), uiIcon });
 
 const { loadTabs, restoreTabs, registerTab, removeTab, renameTab, closeTab, bindTabs } = createTabsController({
@@ -905,7 +905,15 @@ function bindEvents() {
     url.hash = "";
     window.open(url.href, "_blank", "noopener");
   });
-  document.getElementById("printPdf").addEventListener("click", printCurrentPdf);
+  document.getElementById("printPdf").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await printCurrentPdf();
+    } finally {
+      button.disabled = false;
+    }
+  });
   elements.slidesPlay.addEventListener("click", playSlides);
   elements.autoRender.addEventListener("change", () => {
     state.autoRender = elements.autoRender.checked;
@@ -1329,7 +1337,7 @@ async function druckEmpfehlung(path, pdf) {
 }
 
 // Druckt das aktuelle PDF. Ein Plugin-Druckweg (print-handlers.js) darf den Druck übernehmen;
-// sonst öffnet ein unsichtbarer Frame den Druckdialog des Browsers.
+// sonst öffnet die PDF-Vorschau den Druckdialog des Browsers.
 async function printCurrentPdf() {
   const source = elements.pdfPreview.getAttribute("src");
   if (!source) {
@@ -1351,11 +1359,16 @@ async function printCurrentPdf() {
         path: detail.path, pdf: detail.pdf, url: url.href, empfehlung,
         browserPrint: () => { browserPrintUsed = true; return browserPrintPdf(url, empfehlung); },
       });
+      if (handled?.cancelled) return;
       if (handled !== false) {
         // Plugin-Druckweg ohne Browserdialog: Der Start wird trotzdem als
         // material:print-started gemeldet (browserPrintPdf meldet ihn sonst selbst,
         // damit feuert er bei browserPrint()-Nutzung nicht doppelt).
         if (!browserPrintUsed) {
+          if (handled?.printer) {
+            Object.assign(detail, { printer: handled.printer, copies: handled.copies, source: handled.source });
+          }
+          detail.at = Date.now();
           document.dispatchEvent(new CustomEvent("material:print-started", { detail }));
         }
         return;
@@ -1370,30 +1383,18 @@ async function printCurrentPdf() {
 // Meldet den Start als `material:print-started`, damit Plugins (z. B. ein Druckverlauf)
 // mitlesen können, ohne dass der Kern sie kennt.
 async function browserPrintPdf(url, empfehlung = null) {
-  let objectUrl = "";
   try {
-    const response = await fetch(url.href, { credentials: "same-origin" });
-    if (!response.ok) throw new Error(`PDF nicht ladbar (${response.status})`);
-    objectUrl = URL.createObjectURL(await response.blob());
-    const frame = document.createElement("iframe");
-    frame.className = "visually-hidden";
-    frame.setAttribute("aria-hidden", "true");
-    frame.src = objectUrl;
-    await new Promise((resolve, reject) => {
-      frame.onload = resolve;
-      frame.onerror = () => reject(new Error("PDF konnte nicht geladen werden"));
-      document.body.append(frame);
-    });
-    const cleanup = () => { frame.remove(); URL.revokeObjectURL(objectUrl); };
-    frame.contentWindow.addEventListener("afterprint", cleanup, { once: true });
-    setTimeout(cleanup, 10 * 60 * 1000);
+    const frame = elements.pdfPreview;
+    if (frame.src.split("#")[0] !== url.href) {
+      setStatus("Die PDF-Vorschau hat sich geändert. Bitte erneut drucken.", "ready");
+      return;
+    }
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
     document.dispatchEvent(new CustomEvent("material:print-started", {
       detail: { path: state.qmdPath || "", pdf: url.searchParams.get("path") || "", at: Date.now(), empfehlung },
     }));
-    frame.contentWindow.focus();
-    frame.contentWindow.print();
   } catch (error) {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
     setStatus(`Drucken fehlgeschlagen: ${error.message}`, "error");
     window.open(url.href, "_blank", "noopener");
   }

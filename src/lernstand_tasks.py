@@ -31,10 +31,10 @@ def check(_ctx, einheit):
 def export_cmd(_ctx, einheit, build=False, loesungen=False):
     """Veröffentlichungspaket mit PDF, Katalog, Vorschau und ZIP erzeugen."""
     from material_ui.plugins.lernstand import export as publication
-    from project_tasks import BuildService, _run, QUARTO
+    from project_tasks import BuildService, _run
     service = BuildService(ROOT, _run)
     target = publication.export(folder(einheit), ROOT,
-        build=(lambda source: publication.ensure_pdf(source, service, QUARTO)) if build else None,
+        build=(lambda source: publication.ensure_pdf(source, service)) if build else None,
         solutions=loesungen)
     print(target)
     return target
@@ -45,10 +45,10 @@ def upload(_ctx, einheit, ziel='', build=False, loesungen=False, trocken=False):
     """Paket per rsync in ein konfiguriertes Webverzeichnis übertragen."""
     from material_ui.plugins.lernstand.upload import upload as publish
     from material_ui.plugins.lernstand import export as publication
-    from project_tasks import BuildService, _run, QUARTO
+    from project_tasks import BuildService, _run
     service = BuildService(ROOT, _run)
     return publish(folder(einheit), ROOT, destination=ziel,
-        build=(lambda source: publication.ensure_pdf(source, service, QUARTO)) if build else None,
+        build=(lambda source: publication.ensure_pdf(source, service)) if build else None,
         solutions=loesungen, dry_run=trocken)
 
 

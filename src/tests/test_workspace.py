@@ -12,8 +12,8 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv(workspace.ENV, raising=False)
     code = (tmp_path / "programm").resolve()
-    for name, text in {"_quarto.yml": "project: {}\n", "src/quarto/filters/exam.lua": "-- a\n",
-                       "src/quarto/_local/templates/privat.typst": "privat\n",
+    for name, text in {"_quarto.yml": "project: {}\n", "src/support/filters/exam.lua": "-- a\n",
+                       "src/support/_local/templates/privat.typst": "privat\n",
                        "src/material_core/template-designs.json": "[]",
                        "src/material_ui/app.py": "code\n", "pyproject.toml": ""}.items():
         (code / name).parent.mkdir(parents=True, exist_ok=True)
@@ -37,10 +37,10 @@ def test_speichern_spiegelt_nur_werkzeugdateien(setup):
     code, home = setup
     workspace.save(str(home), create=True, code_root=code)
     assert workspace.selected(code) == home
-    assert (home / "src/quarto/filters/exam.lua").is_file()
+    assert (home / "src/support/filters/exam.lua").is_file()
     assert (home / "_quarto.yml").is_file() and (home / "tasks.py").is_file()
     assert not (home / "src/material_ui").exists()
-    assert not (home / "src/quarto/_local").exists()
+    assert not (home / "src/support/_local").exists()
     assert str(code) not in (home / "tasks.py").read_text()
     workspace.save("", code_root=code)
     assert workspace.selected(code) == code
@@ -49,25 +49,25 @@ def test_speichern_spiegelt_nur_werkzeugdateien(setup):
 def test_abgleich_aktualisiert_entfernt_und_schont_eigenes(setup):
     code, home = setup
     workspace.save(str(home), create=True, code_root=code)
-    own = home / "src/quarto/_local/templates/meins.typst"
+    own = home / "src/support/_local/templates/meins.typst"
     own.parent.mkdir(parents=True)
     own.write_text("meins")
-    note = home / "src/quarto/filters/notiz.txt"
+    note = home / "src/support/filters/notiz.txt"
     note.write_text("eigene Datei")
-    (code / "src/quarto/filters/exam.lua").write_text("-- neu\n")
+    (code / "src/support/filters/exam.lua").write_text("-- neu\n")
     (code / "src/material_core/template-designs.json").unlink()
     changed = workspace.prepare(home, code)
-    assert (home / "src/quarto/filters/exam.lua").read_text() == "-- neu\n"
+    assert (home / "src/support/filters/exam.lua").read_text() == "-- neu\n"
     assert not (home / "src/material_core/template-designs.json").exists()
     assert own.read_text() == "meins" and note.exists()
-    assert "src/quarto/filters/exam.lua" in changed
+    assert "src/support/filters/exam.lua" in changed
     assert workspace.prepare(home, code) == []
-    assert "src/quarto/filters/notiz.txt" not in json.loads((home / workspace.MANIFEST).read_text())
+    assert "src/support/filters/notiz.txt" not in json.loads((home / workspace.MANIFEST).read_text())
 
 
 def test_wheel_uebernimmt_arbeitsbereich_und_erhaelt_zusaetzliche_vorlagen(setup, tmp_path, monkeypatch):
     code, home = setup
-    extra = "src/quarto/templates/alt.typ"
+    extra = "src/support/templates/alt.typ"
     (code / extra).parent.mkdir()
     (code / extra).write_text("alte Vorlage")
     workspace.prepare(home, code)
@@ -76,19 +76,19 @@ def test_wheel_uebernimmt_arbeitsbereich_und_erhaelt_zusaetzliche_vorlagen(setup
     bundle = installed / "site-packages/material_core/_workspace"
     monkeypatch.setattr(workspace, "CODE_ROOT", installed)
     monkeypatch.setattr(workspace, "WORKSPACE_BUNDLE", bundle)
-    source = "src/quarto/filters/exam.lua"
+    source = "src/support/filters/exam.lua"
     (bundle / source).parent.mkdir(parents=True)
     (bundle / source).write_text("-- Wheel")
     (bundle / "_quarto.yml").write_text("project: {type: default}\n")
-    (bundle / "src/quarto/templates").mkdir()
-    (bundle / "src/quarto/templates/neu.typ").write_text("neue Vorlage")
+    (bundle / "src/support/templates").mkdir()
+    (bundle / "src/support/templates/neu.typ").write_text("neue Vorlage")
 
     assert workspace.installed()
     workspace.prepare(home)
     assert (home / source).read_text() == "-- Wheel"
     assert (home / "_quarto.yml").read_text() == "project: {type: default}\n"
     assert (home / extra).read_text() == "alte Vorlage"
-    assert (home / "src/quarto/templates/neu.typ").read_text() == "neue Vorlage"
+    assert (home / "src/support/templates/neu.typ").read_text() == "neue Vorlage"
     assert workspace.prepare(home) == []
 
 
@@ -127,7 +127,7 @@ def test_api(setup, tmp_path, monkeypatch):
     assert client.put("/api/settings/workspace", json={"path": ""}).status_code == 403
     saved = client.put("/api/settings/workspace", json={"path": str(home), "create": True}, headers=headers)
     assert saved.get_json()["state"] == "restart"
-    assert (home / "src/quarto/filters/exam.lua").is_file()
+    assert (home / "src/support/filters/exam.lua").is_file()
 
 
 def test_paketinstallation_nutzt_dokumentenordner(setup, monkeypatch, tmp_path):

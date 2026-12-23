@@ -8,7 +8,7 @@ Routen (alle unter /api/plugins/online-material/):
   POST loesungen {klasse, bis}    Lösungen aller Stunden bis einschließlich `bis` freigeben (null: keine)
 
 Veröffentlichungsregel und Manifest-Format: publication.py bzw. Plan-Doku
-materialwerkstatt/docs/online-material-eigener-server-plan.md Abschnitt 3.
+docs/gemeinsam-veroeffentlichen.md.
 """
 
 from __future__ import annotations
@@ -73,8 +73,20 @@ class PublicationPlan:
 
         source = {key: value for key, value in self.manifest.items() if key != "generated"}
         pdfs = {item["pdf"] for day in source["stunden"] for item in day["material"]}
+        from material_core.publication_assets import asset_rules
+        source["public_render"] = {"version": 1, "assets": asset_rules()}
         source["pdfs"] = {name: file_hash(root / name) for name in pdfs}
         source["apps"] = {name: file_hash(path) for name, path in self.apps.items()}
+        test_yaml = {}
+        for day in source["stunden"]:
+            for item in day["material"]:
+                if not item.get("diagnose"):
+                    continue
+                quelle = root / (day.get("einheit") or "") / item["name"]
+                aufgaben = quelle.with_suffix(".test.yaml")
+                if aufgaben.is_file():
+                    test_yaml[aufgaben.relative_to(root).as_posix()] = file_hash(aufgaben)
+        source["test_yaml"] = test_yaml
         return hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
 
 
@@ -223,7 +235,7 @@ def register(ctx) -> None:
                     "loesung": _loesung(folder, path, metadata, titel, links) if online else None,
                     "uebungen": sets,
                     # Selbstdiagnosebogen: Nummern für die Eingabe der eigenen Einschätzung auf der Einstiegsseite
-                    "diagnose": (publication.diagnose_eintraege(path.read_text(encoding="utf-8"))
+                    "diagnose": (diagnose.eintraege(path.read_text(encoding="utf-8"))
                                  if online and publication.ist_selbstdiagnose(name, metadata) else []),
                     # Fördermaterial (`rolle: foerder`) steht auf der Einstiegsseite in einem eigenen Bereich.
                     "rolle": publication.rolle(metadata),
@@ -438,11 +450,7 @@ def register(ctx) -> None:
             raise InvalidInput("Kein Paket vorhanden. Zuerst die Veröffentlichung prüfen.")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         previous, expected = delivery.published_manifest(target, src.name)
-        count = sum(len(st.get("uebungen") or []) for st in manifest["stunden"])
-        without_apps = bool(count and not delivery.apps_supported(target, src.name))
-        if without_apps:
-            for stunde in manifest["stunden"]:
-                stunde["uebungen"] = []
+        # Classroom übernimmt Apps im Release. Es gibt keinen öffentlichen Probe-Pfad.
         transport, _, _ = target
         try:
             changes = publication.manifest_changes(previous, manifest)
@@ -453,9 +461,8 @@ def register(ctx) -> None:
             "klasse": src.name,
             "ziel": transport,
             "stand": "veroeffentlicht" if previous else ("leer" if transport else "kein_ziel"),
-            "revision": delivery.revision(src, target, expected, without_apps, release_date),
+            "revision": delivery.revision(src, target, expected, False, release_date),
             "aenderungen": changes,
-            "uebungen_zurueckgehalten": count if without_apps else 0,
         }, expected
 
     def _check_source(src, klasse):
@@ -508,6 +515,6 @@ def register(ctx) -> None:
             _check_source(src, klasse)
             if dry_run:
                 return review
-            return delivery.upload(src, target, bool(review["uebungen_zurueckgehalten"]), expected)
+            return delivery.upload(src, target, False, expected)
 
     ctx.register_routes(bp)

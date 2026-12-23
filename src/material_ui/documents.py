@@ -30,7 +30,7 @@ WORKSHEET_DESIGNS = [design for design in DESIGNS if not design.get("slides_only
 
 TEMPLATE_DEFINITIONS = [
     {
-        "path": "src/quarto/templates/worksheet-informatik.typst",
+        "path": "src/support/templates/worksheet-informatik.typst",
         "label": "Informatik",
         "kind": "Arbeitsblatt",
         "tags": ["Arbeitsblatt", "Informatik"],
@@ -39,7 +39,7 @@ TEMPLATE_DEFINITIONS = [
         "preview": "A4 · klare Überschriften · Lernkästen · Antwortflächen",
     },
     {
-        "path": "src/quarto/templates/latex-template.tex",
+        "path": "src/support/templates/latex-template.tex",
         "label": "Arbeitsblatt",
         "kind": "Arbeitsblatt",
         "tags": ["Arbeitsblatt"],
@@ -48,7 +48,7 @@ TEMPLATE_DEFINITIONS = [
         "preview": "Titel oben, kurze Aufgabenabschnitte, viel Platz für Material und eingebundene Bilder.",
     },
     {
-        "path": "src/quarto/templates/slides-template.tex",
+        "path": "src/support/templates/slides-template.tex",
         "label": "Folien",
         "kind": "Praesentation",
         "tags": ["Präsentation"],
@@ -57,7 +57,7 @@ TEMPLATE_DEFINITIONS = [
         "preview": "Titelfolie, große Frame-Überschriften, farbige Strukturpunkte und Fußzeile.",
     },
     {
-        "path": "src/quarto/templates/exam-template.typst",
+        "path": "src/support/templates/exam-template.typst",
         "label": "Klausur",
         "tags": ["Klausur"],
         "kind": "Klausur",
@@ -66,7 +66,7 @@ TEMPLATE_DEFINITIONS = [
         "preview": "Deckblatt, Bewertungsfelder, Aufgaben mit Punkten und Name-Feld auf Folgeseiten.",
     },
     {
-        "path": "src/quarto/templates/math-test-template.typst",
+        "path": "src/support/templates/math-test-template.typst",
         "label": "Mathe-Test",
         "tags": ["Klausur"],
         "kind": "Klausur",
@@ -75,7 +75,7 @@ TEMPLATE_DEFINITIONS = [
         "preview": "Name/Datum-Kopf, kurze Aufgaben, Antwortlinien und kariertes Rechengitter.",
     },
     {
-        "path": "src/quarto/templates/nachpruefung-template.typst",
+        "path": "src/support/templates/nachpruefung-template.typst",
         "label": "Nachprüfung",
         "tags": ["Nachprüfung"],
         "kind": "Nachprüfung",
@@ -84,7 +84,7 @@ TEMPLATE_DEFINITIONS = [
         "preview": "Prüfungsdeckblatt, Aufgaben mit klarer Gewichtung und wiederkehrendem Namensfeld.",
     },
     {
-        "path": "src/quarto/templates/foerderplan-template.typst",
+        "path": "src/support/templates/foerderplan-template.typst",
         "label": "Förderplan",
         "tags": ["Förderplan"],
         "kind": "Fördermaterial",
@@ -112,7 +112,7 @@ def _private_definitions() -> list[dict]:
 TEMPLATE_DEFINITIONS.extend(_private_definitions())
 
 TEMPLATE_DEFINITIONS.append({
-    "path": "src/quarto/templates/checkup-alice.typst",
+    "path": "src/support/templates/checkup-alice.typst",
     "label": "Alice im Wunderland Check-up",
     "kind": "Arbeitsblatt",
     "tags": ["Arbeitsblatt", "Check-up"],
@@ -123,7 +123,7 @@ TEMPLATE_DEFINITIONS.append({
 
 TEMPLATE_DEFINITIONS.extend(
     {
-        "path": f"src/quarto/templates/worksheet-{design['id']}.typst",
+        "path": f"src/support/templates/worksheet-{design['id']}.typst",
         "label": design["label"],
         "kind": "Fördermaterial" if design["id"] == "foerdermaterial" else "Arbeitsblatt",
         "tags": ["Fördermaterial" if design["id"] == "foerdermaterial" else "Arbeitsblatt"],
@@ -139,7 +139,7 @@ TEMPLATE_DEFINITIONS.extend(
 # Mini layouts share a compact structure and print two copies on A4.
 TEMPLATE_DEFINITIONS.extend(
     {
-        "path": f"src/quarto/templates/{filename}",
+        "path": f"src/support/templates/{filename}",
         "label": label,
         "kind": "Mini-AB",
         "tags": ["Mini-AB"],
@@ -587,8 +587,8 @@ class DocumentService:
         for item in TEMPLATE_DEFINITIONS:
             entry = dict(item)
             template_path = self.config.root / entry["path"]
-            if not template_path.exists() and entry["path"].startswith("src/quarto/templates/"):
-                template_path = find_template(entry["path"], self.config.root / "src/quarto") or template_path
+            if not template_path.exists() and entry["path"].startswith("src/support/templates/"):
+                template_path = find_template(entry["path"], self.config.root / "src/support") or template_path
             entry["exists"] = str(template_path.exists()).lower()
             entries.append(versions.catalog_entry(entry))
         return entries
@@ -629,7 +629,7 @@ class DocumentService:
         template_path = str(data.get("template") or "").strip()
         template_entry = self.template_by_path(template_path) if template_path else None
         if not template_path and kind == "Mini-AB":
-            template_entry = self.template_by_path("src/quarto/templates/worksheet-mini.typst")
+            template_entry = self.template_by_path("src/support/templates/worksheet-mini.typst")
         if not template_path and kind == "Excalidraw-Folien":
             template_entry = slide_templates()[0]
         if template_path and not template_entry:

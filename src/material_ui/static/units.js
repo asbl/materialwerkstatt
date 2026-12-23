@@ -1,3 +1,4 @@
+import { offlineButton } from './unit-offline.js';
 import { renderUnitPlanning, editPlanningMarker, clearUnitPlanningCache, refreshPlanningMarkers, preloadUnitPlanning } from './unit-planning.js';
 import { openAssignPicker, openMovePicker, bindUnitDrag } from './unit-assign.js';
 import { startPointerDrag } from './pointer-drag.js';
@@ -6,7 +7,7 @@ import { escapeHtml as esc, materialIcon, pairMaterialEntries, materialDisplay, 
 export { mergeUnitData, unitMatchesTags } from "./unit-data.js";
 import { createUnitEditor } from "./unit-editor.js";
 import { createUnitDates } from './unit-dates.js';
-import { materialUseButton } from './unit-material-use.js';
+import { materialUseButton, unitPlannedDate } from './unit-material-use.js';
 import { createUnitNewForm } from './unit-new-form.js';
 import { collectExams, openExamArchive, renderExamArchive } from './unit-exam-archive.js';
 import { createUnitThemeDelete } from './unit-theme-delete.js';
@@ -35,6 +36,9 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     const host = document.createElement('span');
     container.append(host); actionSlots.set(host, unit);
     for (const action of unitActions.values()) mountUnitAction(action, unit, host);
+    if (unit.materialEntries?.some(item => item.worksheet || item.presentation)) {
+      container.append(offlineButton(unit, api, () => saving.has(unit.path) || drafts.has(unit.path) || quickDates.has(unit.path)));
+    }
     container.append(doneButton(unit));
   }
   function registerAction(action) {
@@ -559,17 +563,19 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
     for (const { entry, solutions, notes } of rows) {
       const row = document.createElement('li');
       row.className = 'unit-material-row';
+      let useButton = null;
       if (entry.missing) {
         const label = document.createElement('span');
         label.textContent = `Material fehlt · ${entry.title}`;
         row.append(label);
       } else {
         row.append(link(entry));
-        if (!entry.draft) row.append(materialUseButton({
+        if (!entry.draft) useButton = materialUseButton({
           unit, entry, groups, api, load, labelDate, typeIcon,
+          plannedDate: unitPlannedDate(unit),
           isBlocked: () => saving.has(unit.path) || drafts.has(unit.path) || quickDates.has(unit.path),
           setBusy: busy => { if (busy) saving.add(unit.path); else saving.delete(unit.path); },
-        }));
+        });
       }
       if (hasDoneToggle(entry)) {
         const label = document.createElement('label');
@@ -621,6 +627,7 @@ export function registerUnitsView({ views, api, selectDocument, createWorksheet,
         }
       }
       if (hasDoneToggle(entry) && entry.worksheet && !notes.length && openWorksheetNote) extras.append(noteButton(entry));
+      if (useButton) extras.append(useButton);
       if (extras.childElementCount) row.append(extras);
       (entry.onlinePractice ? practiceList : list).append(row);
     }

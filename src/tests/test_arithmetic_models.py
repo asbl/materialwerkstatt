@@ -9,7 +9,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FILTER = ROOT / "src/quarto/filters/exam.lua"
+FILTER = ROOT / "src/support/filters/exam.lua"
 SVG = {"svg": "http://www.w3.org/2000/svg"}
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc fehlt")
 
@@ -211,6 +211,27 @@ def test_multiplication_grid_preserves_given_cells_without_revealing_answers(tmp
         ("135", "45"), ("135", "95"), ("50", "145"), ("245", "145"),
     ]
     assert len(drawing.findall(".//svg:path", SVG)) == 8
+
+
+def test_multiplication_grid_sums_add_empty_fields_right_below_and_in_the_corner(tmp_path):
+    result = render("[Modell malkreuz | felder=20,?,30,?,180,?,80,? | summen=ja]", "typst", tmp_path)
+    assert result.returncode == 0, result.stderr
+    drawing = ET.parse(next(tmp_path.glob("*.svg"))).getroot()
+    assert (drawing.attrib["width"], drawing.attrib["height"]) == ("372", "214")
+    rects = drawing.findall(".//svg:rect", SVG)
+    assert len(rects) == 5
+    assert {rect.attrib["fill"] for rect in rects} == {"#e8ebee"}
+    right = [rect for rect in rects if float(rect.attrib["x"]) >= 308 and float(rect.attrib["y"]) < 173]
+    below = [rect for rect in rects if float(rect.attrib["y"]) >= 173 and float(rect.attrib["x"]) < 308]
+    corner = [rect for rect in rects if float(rect.attrib["x"]) >= 308 and float(rect.attrib["y"]) >= 173]
+    assert (len(right), len(below), len(corner)) == (2, 2, 1)
+    assert [label.text for label in drawing.findall(".//svg:text", SVG)] == ["×", "20", "30", "180", "80"]
+
+
+def test_multiplication_grid_sums_only_accept_ja(tmp_path):
+    result = render("[Modell malkreuz | summen=nein]", "typst", tmp_path)
+    assert result.returncode != 0
+    assert "summen kennt nur den Wert ja" in result.stderr
 
 
 def test_multiplication_grid_allows_single_factor_decomposition(tmp_path):

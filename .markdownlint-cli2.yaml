@@ -9,7 +9,7 @@ config:
   aufgabe-punkte: true
 
 customRules:
-  - "./src/quarto/lint/aufgabe-punkte.cjs"
+  - "./src/support/lint/aufgabe-punkte.cjs"
 
 globs:
   - "**/*.md"

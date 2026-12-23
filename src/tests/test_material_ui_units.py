@@ -419,6 +419,45 @@ def test_material_use_records_status_and_keeps_the_same_entry(unit_app):
         browser.close()
 
 
+def test_inheriting_material_keeps_status_and_notiz(units):
+    service, folder = units
+    unit = service.overview()['units'][0]
+    data = {'titel': 'Bibi & Tina', 'thema': 'Arithmetik / Multiplikation',
+            'kurzbeschreibung': 'Malkreuz und schriftliche Multiplikation üben.',
+            'einsatz': [{'datum': '2026-11-06', 'lerngruppe': '5a', 'notiz': 'Einstieg'},
+                        {'datum': '2026-11-13', 'material': 'ab_bibi.qmd', 'lerngruppe': '5a',
+                         'status': 'verwendet', 'notiz': 'Nachbereitung'}]}
+    saved = service.save(unit['path'], data, unit['revision'])
+    result = service.append_dates({'path': saved['path'], 'revision': saved['revision'],
+        'material': 'ab_bibi.qmd',
+        'remove': [{'datum': '2026-11-13', 'lerngruppe': '5a', 'material': 'ab_bibi.qmd'}],
+        'mergeIntoUnit': True, 'inheritDate': '2026-11-06'})
+    assert result['data']['einsatz'] == [
+        {'datum': '2026-11-06', 'lerngruppe': '5a', 'notiz': 'Einstieg · Nachbereitung',
+         'status': 'verwendet'}]
+
+
+def test_inherit_creates_planned_date_when_unit_has_no_own_date(units):
+    service, folder = units
+    unit = service.overview()['units'][0]
+    data = {'titel': 'Bibi & Tina', 'thema': 'Arithmetik / Multiplikation',
+            'kurzbeschreibung': 'Malkreuz und schriftliche Multiplikation üben.',
+            'einsatz': [{'datum': '2026-11-13', 'material': 'ab_bibi.qmd', 'lerngruppe': '5a',
+                         'notiz': 'Nur am Material'}]}
+    saved = service.save(unit['path'], data, unit['revision'])
+    result = service.append_dates({'path': saved['path'], 'revision': saved['revision'],
+        'material': 'ab_bibi.qmd',
+        'remove': [{'datum': '2026-11-13', 'lerngruppe': '5a', 'material': 'ab_bibi.qmd'}],
+        'mergeIntoUnit': True, 'inheritDate': '2026-11-13'})
+    assert result['data']['einsatz'] == [
+        {'datum': '2026-11-13', 'lerngruppe': '5a', 'notiz': 'Nur am Material'}]
+    with pytest.raises(InvalidInput):
+        service.append_dates({'path': saved['path'], 'revision': result['revision'],
+            'material': 'ab_bibi.qmd',
+            'remove': [{'datum': '2026-11-13', 'lerngruppe': '5a', 'material': 'ab_bibi.qmd'}],
+            'mergeIntoUnit': True})
+
+
 def test_material_can_be_marked_unused_without_date(unit_app):
     app, service, parent = unit_app
     folder = parent / '01_einstieg'

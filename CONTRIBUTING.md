@@ -13,7 +13,7 @@ inv setup --entwicklung && inv doctor
 MATERIAL_PRIVATE_DIR=_nicht_vorhanden inv test   # Tests ohne private Vorlagen
 ```
 
-Die App und die Tests muessen ohne `unterricht/`, `wissen/` und `src/quarto/_local/`
+Die App und die Tests muessen ohne `unterricht/`, `wissen/` und `src/support/_local/`
 vollstaendig laufen.
 
 ## Regeln

@@ -5,10 +5,10 @@ from material_core import content_tests
 
 
 def test_findet_kurs_und_vorlagentests(tmp_path):
-    for name in ("unterricht/kurse/a/tests", "unterricht/kurse/b/tests", "src/quarto/_local/tests", "unterricht/kurse/c"):
+    for name in ("unterricht/kurse/a/tests", "unterricht/kurse/b/tests", "src/support/_local/tests", "unterricht/kurse/c"):
         (tmp_path / name).mkdir(parents=True)
     found = [path.relative_to(tmp_path).as_posix() for path in content_tests.directories(tmp_path)]
-    assert found == ["unterricht/kurse/a/tests", "unterricht/kurse/b/tests", "src/quarto/_local/tests"]
+    assert found == ["unterricht/kurse/a/tests", "unterricht/kurse/b/tests", "src/support/_local/tests"]
     assert content_tests.directories(tmp_path, "b") == [tmp_path / "unterricht/kurse/b/tests"]
 
 

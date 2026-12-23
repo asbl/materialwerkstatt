@@ -2,14 +2,14 @@
 
 Markdown ist die Autorensprache. Pandoc bereitet die `.qmd`-Quellen auf und setzt sie
 nach LaTeX beziehungsweise Typst, daraus entsteht das PDF;
-`src/quarto/filters/exam.lua` uebersetzt semantische Markdown-Divs wie `aufgabe`, `teil`
-und `kasten` in LaTeX-Kommandos aus `src/quarto/templates/exam-header.tex`. Die
-LaTeX-Grundstruktur liegt in `src/quarto/templates/latex-template.tex`.
+`src/support/filters/exam.lua` uebersetzt semantische Markdown-Divs wie `aufgabe`, `teil`
+und `kasten` in LaTeX-Kommandos aus `src/support/templates/exam-header.tex`. Die
+LaTeX-Grundstruktur liegt in `src/support/templates/latex-template.tex`.
 
 Neues Material schreibt rohes LaTeX/Typst (`{=latex}`/`{=typst}`-Rohbloecke,
 eigene `\newcommand`/`\newenvironment`, `\begin{tikzpicture}`, `\input{...}`)
 grundsaetzlich nicht direkt, sondern nutzt vorhandene Shortcuts oder erweitert
-`src/quarto/filters/exam.lua` um einen neuen. `src/tests/test_no_raw_latex_shortcuts.py`
+`src/support/filters/exam.lua` um einen neuen. `src/tests/test_no_raw_latex_shortcuts.py`
 prueft das automatisiert gegen eine Basislinie bestehender Ausnahmen (die
 Basislinie liegt wegen der privaten Pfade in `unterricht/.raw-latex-baseline.json`,
 nicht in diesem Repo); ein KI-Agent, der auf diese Warnung stoesst, soll einen
@@ -55,13 +55,79 @@ inv check-shortcuts --basislinie  # nach bewusster Umstellung nachziehen
 Der Git-pre-commit aus `inv konventionen-hook` ruft dieselbe Prüfung auf, sobald ein
 Commit `.qmd`-Dateien enthält.
 
+### Typst-Layouts migrieren
+
+`inv check-shortcuts` meldet zusätzlich zur LaTeX-/Typst-Basislinie isolierte Typst-Blöcke,
+für die es Markdown-Kürzel gibt. Die Regel `typst-shortcut` erscheint auch in
+den Prüfhinweisen der Material-UI und ist kein Commit-Verbot.
+
+```sh
+inv shortcuts-migrieren --pfad unterricht/mathematik --probelauf
+inv shortcuts-migrieren --pfad unterricht/mathematik/ab_beispiel.qmd
+```
+
+Der Probelauf listet Fundstellen ohne Rendern auf. Ohne `--probelauf` rendert der
+Task Original und Vorschlag je Dokument getrennt und schreibt die Quelle nur bei
+identischer Seitenzahl, Seitengröße, Textfolge und pixelgleichem Raster (144 dpi).
+Bestehende PDFs werden nicht ersetzt. Fehler, offene Vorlagenentscheidungen und
+Abweichungen lassen die betreffende Quelle unverändert und führen zu einem
+Fehlerstatus. Die Vorlagenentscheidung ggf. zuerst mit `inv build` treffen.
+
+Erkannt werden alleinstehende `#pagebreak()`-Blöcke, `#columns` mit zwei Spalten
+und einem expliziten Umbruch, zweizellige `#grid`-Blöcke mit festen oder relativen
+Breiten, zentrierte Blöcke mit Breite und `#merk` mit einfachem Titel. Die Inhalte
+zwischen den Typst-Blöcken müssen Markdown sein. Freie Typst-Programme und
+unvollständige Konstruktionen werden nicht auf Verdacht umgeschrieben.
+
+### Fachliche Layouts
+
+In Typst-Dokumenten umschließt `.loesungstitel` eine Lösungsüberschrift,
+`.kontext` einen Kontextabschnitt (Vorlage mit `kontext`-Makro) und
+`.bildausschnitt hoehe="35mm"` einen zentrierten, beschnittenen Bildbereich.
+`.kurzloesungen` dreht zwei `.spalte`-Blöcke am Seitenende um 180 Grad.
+Mit `$x^{\exponentenfeld}$` entsteht ein graues Feld für den Exponenten.
+`$\num{0,25}x$` setzt ein Dezimalkomma ohne zusätzlichen Abstand.
+
+`.wertetabelle kopfbreite="19mm" breite="12mm"` enthält eine einfache
+Markdown-Tabelle. `.vielfachentabelle zeilenhoehe="6.7mm"` erwartet vier
+Spalten und verwendet die Vorlagenfarbe `rule-gray`. Keine verbundenen Zellen,
+Zwischenüberschriften oder Tabellenbeschriftungen verwenden.
+
+In `.struktogramm` wird jeder Absatz zu einer Anweisung. In `.solange` ist
+der erste Absatz der Schleifenkopf, danach folgen die Anweisungen. In `.wenn`
+folgen auf die Bedingung die beiden Blöcke `.ja` und `.nein`. Diese dürfen
+leer sein (Strich) oder weitere Schleifen und Verzweigungen enthalten.
+
+```markdown
+::::: {.struktogramm}
+:::: {.wenn}
+Ist die Liste leer?
+
+::: {.ja}
+Beenden
+:::
+
+::: {.nein}
+Erstes Element lesen
+:::
+::::
+:::::
+```
+
+Bei LaTeX mit Fördervorlage setzt `.foerdertabelle` eine Markdown-Tabelle
+mit farbiger Kopfzeile und flexibler letzter Spalte. `.selbstcheck` enthält
+genau die beiden Blöcke `.fragen` und `.ergebnisse`. Ein leerer Block
+`.satzwechsel schriftgroesse="normal"` stellt die Standardschriftgröße wieder her.
+
 ### Aufgabengitter
 
 Der Block `aufgabenraster` verteilt Listeneinträge zeilenweise auf gleich breite
 Spalten. Jede Zelle kann Markdown, Formeln und Antwortfelder enthalten.
 `spalten` hat den Standardwert 2. `spaltenabstand` und `zeilenabstand` stehen
 standardmäßig auf 2 mm, `seitenabstand` auf 0 pt. Der Filter unterstützt Typst,
-LaTeX und HTML.
+LaTeX und HTML. Bei LaTeX mit dem Paket `tabularx` wählt `layout="tabularx"`
+flexible X-Spalten über die gesamte Zeilenbreite. Hier gelten die horizontalen
+Abstände der Tabelle statt `spaltenabstand` und `seitenabstand`.
 
 ```markdown
 ::: {.aufgabenraster spalten="3" spaltenabstand="2mm" zeilenabstand="2.5mm"}
@@ -70,6 +136,21 @@ LaTeX und HTML.
 - $6 \cdot 7 =$ [Antwortlinie 1.2cm]
 :::
 ```
+
+Für Typst kann `breiten` statt `spalten` eine Liste positiver Breiten in `mm`,
+`cm`, `pt` oder `fr` angeben. `ausrichtung="mitte"` zentriert die Zellen vertikal.
+
+```markdown
+::: {.aufgabenraster breiten="1fr,34mm" spaltenabstand="3mm" ausrichtung="mitte"}
+- Lies die Nullstellen ab.
+- [Koordinatensystem | x=-3..3 | y=-1..5 | funktionen=x^2]
+:::
+```
+
+Bei `.spalten` legt `abstand="9mm"` den Typst-Spaltenabstand fest. `.asset-center`
+akzeptiert `breite="42mm"` für einen zentrierten Block. `.merke titel="Potenz"`
+verwendet das `merk`-Makro einer entsprechend ausgestatteten Typst-Vorlage.
+Eingefrorene Filter älterer Vorlagen können neue Optionen noch nicht kennen.
 
 `namenszeile: false` im YAML-Kopf blendet die Namenszeile auf den
 Folgeseiten der LaTeX-Klausurvorlage aus.
@@ -120,9 +201,9 @@ Layout-Raster werden als `::: {.columns}`-Divs mit
 ### Zeichnungs-Katalog
 
 Wiederkehrende Zeichnungen liegen als Typst-Assets unter
-`src/quarto/templates/zeichnungen/<name>.typst` und werden über
+`src/support/templates/zeichnungen/<name>.typst` und werden über
 `typst-zeichnungen: <name>` in den Preamble geladen. Die Aufrufe stehen als
-Marker im Inhalt; `src/quarto/filters/zeichnungen.lua` übersetzt sie:
+Marker im Inhalt; `src/support/filters/zeichnungen.lua` übersetzt sie:
 
 ```markdown
 [Zeichnung kopf | A]
@@ -326,7 +407,7 @@ Für verständnisorientierte Arithmetik-Aufgaben gibt es außerdem
 `[Modell punktefeld | zeilen=4 | spalten=6]` und
 `[Modell flaeche | oben=20,6 | links=10,4]`.
 Diese Shortcuts funktionieren mit Typst und LaTeX und stehen in der Material-UI
-bereit. Beispiele und Optionen: [Arithmetik-Modelle](../src/quarto/ARITHMETIK-MODELLE.md).
+bereit. Beispiele und Optionen: [Arithmetik-Modelle](../src/support/ARITHMETIK-MODELLE.md).
 
 ### Hautfarbe von Dialogfiguren
 

@@ -161,6 +161,7 @@
 .unit-marker-dialog h2 { margin-top: 0; }
 .unit-marker-dialog:has(.unit-material-use-actions) { width: min(28rem, calc(100vw - 2rem)); }
 .unit-material-use-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.unit-material-use-hint { margin: 0 0 .5rem; color: var(--muted); font-size: .85rem; }
 .unit-marker-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
 .unit-reuse-field { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: .65rem 0; }
@@ -404,6 +405,7 @@
 .units-view .unit-material-extras .unit-solution-link,
 .units-view .unit-material-extras .unit-note-link { padding: 3px 6px; }
 .units-view .unit-material-extras .unit-material-notes { min-height: 0; padding: 3px 6px; margin: 0; }
+.units-view .unit-material-extras .unit-material-use { padding: 3px 6px; font-size: .72rem; }
 .units-view .unit-material-extras .icon { width: 13px; height: 13px; }
 .units-view .unit-material-row > .unit-toggle { margin: 0; font-size: .8rem; color: var(--muted); }
 .units-view .unit-material-use { margin: 0; padding: 3px 6px; font-size: .75rem; }
@@ -520,3 +522,13 @@
 .units-view .unit-plan-day[open] > summary::before { transform: translateY(-3px) rotate(45deg); }
 .units-view .unit-plan-day > summary time { flex: 0 0 auto; white-space: nowrap; }
 .units-view .unit-plan-day > summary small { float: none; flex: 1 1 auto; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.unit-offline { width: min(34rem, 92vw); }
+.unit-offline fieldset { margin-block: 1rem; border: 1px solid var(--border); }
+.unit-offline fieldset label { display: flex; gap: .6rem; align-items: center; }
+.unit-offline input[type=checkbox] { width: auto; }
+.unit-marker-dialog textarea { resize: vertical; font: inherit; max-width: 100%; }
+
+.unit-marker-dialog .unit-review-flag, .unit-card .unit-review-flag { display: flex; align-items: center; gap: .5rem; }
+.unit-marker-dialog .unit-review-flag input, .unit-card .unit-review-flag input { width: auto; }
+.unit-marker-dialog [data-use-index] { white-space: normal; text-align: left; height: auto; }

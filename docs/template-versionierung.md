@@ -70,11 +70,11 @@ Ein Verweis auf eine weiter bearbeitete gemeinsame Datei ist keine Versionierung
 Dokumentspezifische Layoutüberschreibungen bleiben Teil der jeweiligen QMD-Datei.
 
 Öffentliche Pakete können beispielsweise unter
-`src/quarto/templates/releases/retro/v1/` liegen; bearbeitbare Entwürfe liegen
+`src/support/templates/releases/retro/v1/` liegen; bearbeitbare Entwürfe liegen
 außerhalb von `releases/`. Vorlagen sind standardmäßig **privat**: Freigaben nicht
 ausdrücklich eingebauter Vorlagen liegen im ignorierten Speicher
-`src/quarto/_local/template-releases/`, eingebaute in `src/quarto/template-releases/`
-(Liste: `src/quarto/builtin-templates.json`, Aufnahme nur über `inv template-freigeben`).
+`src/support/_local/template-releases/`, eingebaute in `src/support/template-releases/`
+(Liste: `src/support/builtin-templates.json`, Aufnahme nur über `inv template-freigeben`).
 Frühere Frontmatter-Bezüge auf den eingebauten Pfad werden bei privaten Vorlagen automatisch
 auf den privaten Speicher aufgelöst; Freigabedateien werden dabei nicht verändert.
 Release-Pakete sind Quellen und gehören nicht in den regenerierbaren `build/`-Ordner.

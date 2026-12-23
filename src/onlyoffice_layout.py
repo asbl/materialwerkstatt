@@ -13,7 +13,7 @@ from material_core import workspace
 
 
 ROOT = workspace.root()
-TEMPLATE = ROOT / "src/quarto/templates/import-layout.tex"
+TEMPLATE = ROOT / "src/support/templates/import-layout.tex"
 
 
 def number(value: float) -> str:

@@ -191,7 +191,7 @@ class SlidesService:
         ensure_renderable(source)
         if self.queue is None:
             raise RuntimeError('Folien-Auftragsverwaltung fehlt.')
-        if not template_slide_design(source.read_text(encoding='utf-8'))[0]:
+        if not template_slide_design(source.read_text(encoding='utf-8'), source)[0]:
             raise ValueError('Bitte zuerst ein Template mit Foliendesign wählen.')
 
         def work():
@@ -227,7 +227,7 @@ class SlidesService:
 
     def signature(self, source: Path) -> str:
         text = source.read_text(encoding='utf-8')
-        enabled, design = template_slide_design(text)
+        enabled, design = template_slide_design(text, source)
         if not enabled:
             raise ValueError('Bitte zuerst ein Template mit Foliendesign wählen.')
         design = resolved_slide_design(text, source, self.config.root)

@@ -44,7 +44,7 @@ def design_by_id(value: str | None) -> dict | None:
 def slide_templates() -> list[dict]:
     return [
         {
-            "path": "src/quarto/templates/slide-template.typst", "label": "Standard", "kind": "Excalidraw-Folien",
+            "path": "src/support/templates/slide-template.typst", "label": "Standard", "kind": "Excalidraw-Folien",
             "tags": ["Excalidraw-Folien"],
             "engine": "Typst", "target": "slides", "design": None,
             "description": "Weiße Folien mit handschriftlichen Überschriften und viel Zeichenfläche.",
@@ -52,7 +52,7 @@ def slide_templates() -> list[dict]:
         },
         *[
             {
-                "path": f"src/quarto/templates/slide-{design['id']}.typst", "label": design["label"],
+                "path": f"src/support/templates/slide-{design['id']}.typst", "label": design["label"],
                 "kind": "Excalidraw-Folien", "engine": "Typst", "target": "slides",
                 "tags": ["Excalidraw-Folien"],
                 "design": design, "description": design["description"],
@@ -63,7 +63,15 @@ def slide_templates() -> list[dict]:
     ]
 
 
-def template_slide_design(text: str) -> tuple[bool, dict | None]:
+def presentation_template(name: str, source: Path | None = None) -> bool:
+    from material_core.conventions import is_slide_path
+
+    if name:
+        return name.startswith("slide-") or name == "slides-template.tex"
+    return source is not None and is_slide_path(source)
+
+
+def template_slide_design(text: str, source: Path | None = None) -> tuple[bool, dict | None]:
     """The PDF template is authoritative, including when deck-design is stale."""
     from material_core.metadata import template_value
 
@@ -75,7 +83,7 @@ def template_slide_design(text: str) -> tuple[bool, dict | None]:
             not design.get("slides_only") and name == f"worksheet-{design['id']}.typst"
         ):
             return True, design
-    return False, None
+    return presentation_template(name, source), None
 
 
 def sync_template_design(text: str) -> str:
@@ -91,7 +99,7 @@ def resolved_slide_design(text: str, source: Path, root: Path | None = None) -> 
     from material_core.metadata import read_metadata, template_value
     from material_core.template_versions import TemplateVersions
 
-    enabled, design = template_slide_design(text)
+    enabled, design = template_slide_design(text, source)
     reference = read_metadata(text).get("template-release")
     if not enabled:
         return design_by_id(read_metadata(text).get("deck-design"))

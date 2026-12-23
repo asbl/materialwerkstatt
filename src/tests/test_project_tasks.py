@@ -84,7 +84,7 @@ def test_tex_sources_finden_nur_eigenstaendige_dokumente(tmp_path, monkeypatch):
     monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
     brief = _write(tmp_path / "unterricht/organisation/elternbriefe/2526/brief.tex", "\\input{../templates/elternbrief-template.tex}\n")
     _write(tmp_path / "unterricht/organisation/elternbriefe/templates/elternbrief-template.tex", "\\documentclass{letter}\n")
-    _write(tmp_path / "src/quarto/templates/latex-template.tex", "\\documentclass{article}\n")
+    _write(tmp_path / "src/support/templates/latex-template.tex", "\\documentclass{article}\n")
     _write(tmp_path / "unterricht/assets/zeichnung.tex", "\\documentclass[tikz]{standalone}\n")
     _write(tmp_path / "unterricht/foerder-header.tex", "\\newcommand{\\foo}{1}\n")
     _write(tmp_path / ".cache/brief.tex", "\\documentclass{letter}\n")
@@ -132,7 +132,7 @@ class _FakeBuildService(project_tasks.BuildService):
     def __init__(self, root, runner):
         super().__init__(root, runner)
 
-    def build_document(self, document, quarto=None):
+    def build_document(self, document):
         _FakeBuildService.aufrufe.append(document)
         pdf = project_tasks._pdf_dir(document) / f"{document.stem}.pdf"
         pdf.parent.mkdir(parents=True, exist_ok=True)
@@ -296,7 +296,7 @@ def test_check_output_layout_rejects_typst_artifact_without_matching_qmd(tmp_pat
     import pytest
 
     monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
-    _write(tmp_path / "src/quarto/templates/versehentlich.typ")
+    _write(tmp_path / "src/support/templates/versehentlich.typ")
 
     with pytest.raises(SystemExit, match="versehentlich.typ"):
         project_tasks.check_output_layout.body(None)
@@ -304,7 +304,7 @@ def test_check_output_layout_rejects_typst_artifact_without_matching_qmd(tmp_pat
 
 def test_check_output_layout_accepts_typst_sources_and_build_artifacts(tmp_path, monkeypatch):
     monkeypatch.setattr(project_tasks, "ROOT_DIR", tmp_path)
-    _write(tmp_path / "src/quarto/templates/vorlage.typst")
+    _write(tmp_path / "src/support/templates/vorlage.typst")
     _write(tmp_path / "unterricht/mathematik/build/blatt.typ")
     _write(tmp_path / "build/vorschau.typ")
 
@@ -598,13 +598,12 @@ def test_build_rebuilds_after_external_template_change(tmp_path, monkeypatch):
     assert len(_FakeBuildService.aufrufe) == 2
 
 
-def test_render_runner_preserves_frozen_filter_environment(monkeypatch):
+def test_render_runner_preserves_given_environment(monkeypatch):
     captured = {}
     monkeypatch.setattr(project_tasks, 'run', lambda command, **options: captured.update(options))
-    project_tasks._run([project_tasks.QUARTO, 'render', 'ab.qmd'],
+    project_tasks._run(['pandoc', 'ab.qmd'],
                        env={'MATERIAL_TEMPLATE_FILTER_DIR': '/frozen/filters'})
     assert captured['env']['MATERIAL_TEMPLATE_FILTER_DIR'] == '/frozen/filters'
-    assert captured['env']['MATERIAL_BUILD_MANAGED'] == '1'
 
 
 def test_foerder_online_build_uses_managed_build_service(tmp_path, monkeypatch):
@@ -620,7 +619,7 @@ def test_foerder_online_build_uses_managed_build_service(tmp_path, monkeypatch):
     class ManagedBuild:
         def __init__(self, root, runner):
             assert root == tmp_path
-        def build_document(self, document, *, quarto):
+        def build_document(self, document):
             built.append(document)
     monkeypatch.setattr(project_tasks, 'BuildService', ManagedBuild)
     monkeypatch.setattr(project_tasks, '_run', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('Direkter Render-Aufruf')))

@@ -17,14 +17,14 @@ def test_template_controls_slide_design(tmp_path, design):
     from excalideck.outline import parse_outline
 
     text = set_template('---\ntitle: Test\ndeck-design: retro\n---\n\n## Einstieg\n\nEine Idee\n',
-                        f'src/quarto/templates/slide-{design["id"]}.typst', 'typst')
+                        f'src/support/templates/slide-{design["id"]}.typst', 'typst')
     assert read_metadata(text)['deck-design'] == design['id']
     assert template_slide_design(text) == (True, design)
     # Direct header edits cannot leave the deck on the wrong design.
     source = tmp_path / 'slide.qmd'
     source.write_text(text.replace(f'deck-design: {design["id"]}', 'deck-design: foerdermaterial'))
     assert parse_outline(source).design_id == design['id']
-    plain = set_template(text, 'src/quarto/templates/exam-template.typst', 'typst')
+    plain = set_template(text, 'src/support/templates/exam-template.typst', 'typst')
     assert template_slide_design(plain) == (False, None)
     assert 'deck-design' not in read_metadata(plain)
 
@@ -47,9 +47,9 @@ def test_slides_require_template_even_when_old_deck_exists(material_root):
 def test_render_rebuilds_matching_slides_and_preserves_backup(material_root, monkeypatch, extension):
     import material_ui.slides as slides_module
 
-    monkeypatch.setenv('MATERIAL_RENDERER', 'quarto')
+    monkeypatch.delenv('MATERIAL_RENDERER', raising=False)
     source = material_root / f'folie.{extension}'
-    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/quarto/templates/worksheet-retro.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/support/templates/worksheet-retro.typst', 'typst'))
     runtime = material_app.current_runtime()
     renderer = runtime.services.render
     deck = runtime.services.slides.deck_path(source)
@@ -80,7 +80,7 @@ def test_failed_slide_render_restores_existing_deck(material_root, monkeypatch):
     import material_ui.slides as slides_module
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n', 'src/support/templates/slide-template.typst', 'typst'))
     service = material_app.services().slides
     deck = service.deck_path(source)
     deck.parent.mkdir(parents=True, exist_ok=True)
@@ -101,11 +101,11 @@ def test_pdf_survives_optional_worksheet_deck_failure(material_root, monkeypatch
     from excalideck.generator import DeckDependencyError
     from excalideck.outline import parse_outline
 
-    monkeypatch.setenv('MATERIAL_RENDERER', 'quarto')
+    monkeypatch.delenv('MATERIAL_RENDERER', raising=False)
     source = material_root / 'blatt.qmd'
     source.write_text(set_template(
         '## Aufgaben\n\n:::: {.columns}\n::: {.column}\n## Ziffernkarten\n\nText\n:::\n::::\n',
-        f'src/quarto/templates/{template}', 'typst'))
+        f'src/support/templates/{template}', 'typst'))
     runtime = material_app.current_runtime()
     renderer = runtime.services.render
 
@@ -137,7 +137,7 @@ def test_pdf_survives_optional_worksheet_deck_failure(material_root, monkeypatch
 def test_render_plain_pdf_does_not_create_slides(material_root, monkeypatch):
     import material_ui.slides as slides_module
 
-    monkeypatch.setenv('MATERIAL_RENDERER', 'quarto')
+    monkeypatch.delenv('MATERIAL_RENDERER', raising=False)
     source = material_root / 'blatt.qmd'
     source.write_text('---\nformat: pdf\ndeck-design: retro\n---\n\n## Einstieg\n')
     renderer = material_app.services().render
@@ -161,7 +161,7 @@ def test_ensure_updates_design_and_keeps_unchanged_annotated_deck(material_root)
     from material_ui.slides import annotations_path
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/quarto/templates/slide-retro.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/support/templates/slide-retro.typst', 'typst'))
     service = material_app.services().slides
     deck, generated = service.ensure(source)
     assert generated
@@ -171,7 +171,7 @@ def test_ensure_updates_design_and_keeps_unchanged_annotated_deck(material_root)
     sidecar.write_text('{"elements": [{"id": "alter-strich"}], "files": {}}')
     assert service.ensure(source) == (deck, False)
     assert deck.read_bytes() == old
-    source.write_text(set_template(source.read_text(), 'src/quarto/templates/slide-foerdermaterial.typst', 'typst'))
+    source.write_text(set_template(source.read_text(), 'src/support/templates/slide-foerdermaterial.typst', 'typst'))
     assert service.ensure(source) == (deck, True)
     assert deck.read_bytes() != old
     backup = next(deck.parent.glob(deck.name + '.bak-*'))
@@ -186,7 +186,7 @@ def test_rebuild_publishes_only_after_generation_and_restores_annotations_on_fai
     import material_ui.slides as module
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n', 'src/support/templates/slide-template.typst', 'typst'))
     service = material_app.services().slides
     deck, _ = service.ensure(source)
     original = deck.read_bytes()
@@ -222,7 +222,7 @@ def test_browser_reports_outdated_api_instead_of_hiding_slides_silently(material
     if sync_playwright is None:
         pytest.skip('Playwright ist nicht installiert')
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n', 'src/quarto/templates/slide-foerdermaterial.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n', 'src/support/templates/slide-foerdermaterial.typst', 'typst'))
     with LiveServer(material_app.create_app(), free_port()) as url, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         page = browser.new_page()
@@ -249,7 +249,7 @@ def test_rebuilt_deck_carries_bound_annotations_onto_matching_slides(material_ro
     from material_ui.slides import annotations_path
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/support/templates/slide-template.typst', 'typst'))
     slides = material_app.services().slides
     deck, _ = slides.ensure(source)
     path = deck.relative_to(material_root).as_posix()
@@ -281,7 +281,7 @@ def test_slide_rebuild_transfers_saved_annotations_to_matching_frames(material_r
     from material_ui.slides import annotations_path
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/support/templates/slide-template.typst', 'typst'))
     slides = material_app.services().slides
     deck, _ = slides.ensure(source)
     old_scene = json.loads(deck.read_text(encoding='utf-8'))
@@ -324,7 +324,7 @@ def test_rebuilt_deck_carries_annotations_and_rejects_renamed_slides(material_ro
     from material_ui.slides import annotations_path
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Alte Folie\n\nText\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Alte Folie\n\nText\n', 'src/support/templates/slide-template.typst', 'typst'))
     slides = material_app.services().slides
     deck, _ = slides.ensure(source)
     path = deck.relative_to(material_root).as_posix()
@@ -375,7 +375,7 @@ def test_ensure_rebuilds_when_embedded_image_changes(material_root, nested):
     image = '![](bild.svg)\n'
     if nested:
         image = '::: {.columns}\n::: {.column}\n[Infobox]\n\n' + image + '\n[/Infobox]\n:::\n::: {.column}\nText\n:::\n:::\n'
-    source.write_text(set_template('## Bild\n\n' + image, 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Bild\n\n' + image, 'src/support/templates/slide-template.typst', 'typst'))
     slides = material_app.services().slides
     deck, _ = slides.ensure(source)
     original = deck.read_bytes()
@@ -395,7 +395,7 @@ def test_slide_rebuild_keeps_annotations_when_they_cannot_be_rewritten(material_
     import material_ui.slides as module
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n\nFrage\n', 'src/support/templates/slide-template.typst', 'typst'))
     slides = material_app.services().slides
     deck, _ = slides.ensure(source)
     old_frame = next(element['id'] for element in json.loads(deck.read_text(encoding='utf-8'))['elements']
@@ -435,7 +435,7 @@ def test_slide_rebuild_keeps_only_recent_backups(material_root, monkeypatch):
     import material_ui.slides as module
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n', 'src/support/templates/slide-template.typst', 'typst'))
     slides = material_app.services().slides
     deck, _ = slides.ensure(source)
     runs = []
@@ -456,7 +456,7 @@ def test_slide_rebuild_keeps_only_recent_backups(material_root, monkeypatch):
 
 def test_slides_endpoint_reports_full_queue_as_conflict(material_root):
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg\n', 'src/support/templates/slide-template.typst', 'typst'))
     app = material_app.create_app()
     app.testing = True
     runtime = app.extensions['material_runtime']
@@ -475,7 +475,7 @@ def test_slide_author_id_stays_out_of_the_heading(material_root):
     from excalideck.outline import parse_outline
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg {#einstieg}\n\nFrage\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg {#einstieg}\n\nFrage\n', 'src/support/templates/slide-template.typst', 'typst'))
     slide = parse_outline(source).slides[0]
     # Die Kennung gehoert zur Folie, nicht in die Ueberschrift.
     assert slide.title == 'Einstieg'
@@ -487,7 +487,7 @@ def test_slide_rebuild_keeps_annotations_when_the_heading_is_renamed(material_ro
     from material_ui.slides import annotations_path
 
     source = material_root / 'slide.qmd'
-    source.write_text(set_template('## Einstieg {#einstieg}\n\nFrage\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Einstieg {#einstieg}\n\nFrage\n', 'src/support/templates/slide-template.typst', 'typst'))
     slides = material_app.services().slides
     deck, _ = slides.ensure(source)
     old_frame = next(element['id'] for element in json.loads(deck.read_text(encoding='utf-8'))['elements']
@@ -515,7 +515,7 @@ def test_slide_rebuild_follows_slides_when_the_order_changes(material_root):
 
     source = material_root / 'slide.qmd'
     body = '## Erste {#erste}\n\nA\n\n## Zweite {#zweite}\n\nB\n'
-    source.write_text(set_template(body, 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template(body, 'src/support/templates/slide-template.typst', 'typst'))
     slides = material_app.services().slides
     deck, _ = slides.ensure(source)
     erste = next(element['id'] for element in json.loads(deck.read_text(encoding='utf-8'))['elements']
@@ -591,3 +591,26 @@ def test_deck_lock_entries_do_not_accumulate(tmp_path):
     gc.collect()
     # Der Eintrag gehoert zum laufenden Zugriff, nicht fuer immer zum Pfad.
     assert deck.resolve() not in module._LOCKS
+
+
+@pytest.mark.parametrize(("filename", "template"), [
+    ("01 slide.qmd", ""),
+    ("vortrag.qmd", "slide-unregistered.typst"),
+])
+def test_presentation_without_registered_design_opens_standard_deck(material_root, filename, template):
+    from excalideck.outline import parse_outline
+
+    source = material_root / filename
+    text = f"---\ntitle: Test\ntemplate: {template}\ndeck-design: unknown\n---\n\n## Einstieg\n\nHallo\n"
+    source.write_text(text)
+    client = material_app.create_app().test_client()
+    doc = client.get("/api/document", query_string={"path": filename}).get_json()
+    assert doc["isPresentation"] and doc["hasSlides"]
+    preview = client.post("/api/document/metadata", json={"path": filename, "text": text}).get_json()
+    assert preview["isPresentation"] and preview["hasSlides"]
+    assert parse_outline(source).design_id is None
+    service = SlidesService(material_app.current_runtime().config)
+    assert service.ensure(source)[0].is_file()
+    assert service.is_current(source)
+    assert source.read_text() == text
+    assert template_slide_design("---\ntemplate: exam-template.typst\n---\n", source) == (False, None)

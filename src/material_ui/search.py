@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from collections import OrderedDict
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from material_core.metadata import read_metadata
 from material_core.pdf_sources import manifest_pfad, page_texts, read_manifest
 from material_core.search_text import normalize_query, source_span
 from material_ui.assets import parse_tags, tag_path_matches
@@ -21,6 +23,38 @@ MAX_PROVIDERS = 16
 PDF_SOURCE = "original-pdf"
 PDF_SOURCE_NAME = "Original-PDFs"
 SOURCE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+
+def competence_ids(values):
+    if not isinstance(values, list):
+        return []
+    ids = [item.get("id") if isinstance(item, dict) else item for item in values]
+    return sorted({v.strip() for v in ids if isinstance(v, str) and v.strip()})
+
+
+def teaching_context(units):
+    context = {}
+    for unit in units:
+        data = unit["data"]
+        skills = competence_ids(data.get("kompetenzen"))
+        for entry in unit.get("materialEntries", []):
+            name = entry["path"]
+            path = os.path.normpath(os.path.join(unit["path"], name))
+            info = context.setdefault(path, {"statuses": set(), "skills": set(), "used": ""})
+            info["skills"].update(skills)
+            if name in data.get("nicht_verwendet", []):
+                info["statuses"].add("nicht verwendet")
+            for use in data.get("einsatz", []):
+                if use.get("material") != name:
+                    continue
+                if use.get("ueberarbeiten"):
+                    info["statuses"].add("überarbeiten")
+                if not use.get("status"):
+                    continue
+                info["statuses"].add(use["status"])
+                if use["status"] == "verwendet":
+                    info["used"] = max(info["used"], str(use["datum"]))
+    return context
 
 
 def query_terms(query: str) -> list[str]:
@@ -177,6 +211,10 @@ class SearchService:
         stamp = fingerprint(path)
         text = self.documents.catalog.read_text(path)
         entry, pdfs, decks = self.documents.source_details(path, text=text, expected_fingerprint=stamp)
+        try:
+            entry["skills"] = competence_ids(read_metadata(text).get("kompetenzen"))
+        except ValueError:
+            entry["skills"] = []
         entry["pdf_candidates"] = [str(candidate.relative_to(self.config.root)) for candidate in pdfs]
         return entry, [(0, text)], [str(candidate.relative_to(self.config.root)) for candidate in decks]
 
@@ -281,11 +319,14 @@ class SearchService:
 
     def search(self, query: str, subject: str = "", grade: str = "", kind: str = "", tags: str = "",
                pdf: str = "", area: str = "", solution: bool = False, sort: str = "relevance",
+               usage="", competence="", context=None, offset=0, limit=MAX_RESULTS,
                _provider_errors: list | None = None) -> list[dict[str, Any]]:
         terms = query_terms(query)
         required_tags = parse_tags(tags)
-        if not terms and not (subject or grade or kind or required_tags or pdf or area or solution):
+        if not terms and not (subject or grade or kind or required_tags or pdf or area or solution or usage or competence):
             raise InvalidInput("Bitte einen Suchbegriff oder einen Filter angeben.")
+        if usage not in {"", "verwendet", "geplant", "nicht verwendet", "ohne Angabe", "überarbeiten"} or offset < 0:
+            raise InvalidInput("Unbekannter Einsatzfilter oder ungültige Startposition.")
         if pdf not in {"", "with-pdf", "without-pdf"} or sort not in {"relevance", "title", "recent"}:
             raise InvalidInput("Unbekannter Suchfilter oder Sortierung.")
         results = []
@@ -298,7 +339,7 @@ class SearchService:
                 owner = owners.get(path)
                 if owner:
                     source = self.index.metadata("document", owner)
-                    entry.update({key: source.get(key, "") for key in ("subject", "grade", "area", "tags", "solution")})
+                    entry.update({key: source.get(key, "") for key in ("subject", "grade", "area", "tags", "solution", "skills")})
                     entry["source_path"] = source.get("path")
                 if not self.matches_facets(entry, filters, required_tags):
                     continue
@@ -309,15 +350,26 @@ class SearchService:
                     continue
                 if (pdf == "with-pdf" and not entry["pdf"]) or (pdf == "without-pdf" and entry["pdf"]):
                     continue
+                details = {}
+                if context is not None:
+                    info = context.get(entry.get("source_path") or name, {})
+                    statuses = sorted(info.get("statuses") or {"ohne Angabe"})
+                    direct = entry.get("skills") or []
+                    inherited = sorted(info.get("skills", []))
+                    if usage and usage not in statuses:
+                        continue
+                    if competence and competence.casefold() not in {v.casefold() for v in direct + inherited}:
+                        continue
+                    details = dict(usage=statuses, lastUsed=info.get("used"), skills=direct, unitSkills=inherited)
                 line, snippet = self.first_match(body, terms) if terms else (None, "")
                 score = sum(normalized.count(term) for term in terms)
-                results.append(self.result(entry, path, score, snippet, line))
+                results.append(self.result(entry, path, score, snippet, line) | details)
         # Treffer registrierter Such-Quellen (Plugins) vor dem Sortieren und Limit einhaengen.
-        provider_results, errors = self._run_providers(query, filters)
+        provider_results, errors = self._run_providers(query, filters) if context is None else ([], [])
         if _provider_errors is not None:
             _provider_errors.extend(errors)
         results.extend(provider_results)
-        return self.sort_results(results, sort, terms)[:MAX_RESULTS]
+        return self.sort_results(results, sort, terms)[offset:offset + limit]
 
     @staticmethod
     def sort_results(results, sort, terms):

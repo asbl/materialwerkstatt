@@ -8,6 +8,8 @@ Eine Übung wird dort angegeben, wo sie fachlich hingehört: im Frontmatter des 
         stufe: 1                  # Stufe, die dieser Modus kennt
         pflicht: true             # optional; Standard: freiwillig
         titel: Punktefeld         # optional; Standard: Modus und Stufe aus dem Manifest
+        titel_alt: Zerlegen üben  # optionaler Titel für die fachliche Ansicht
+        thema_alt: Multiplikation # optionales Thema statt des App-Themas
         profil: F                 # optional: F, S oder Fuchs (Standard S)
         runde: 8                  # optional: Aufgaben je Runde (3–30)
       - c8_punktefeld/ergaenzen/1 # Kurzform app/modus/stufe
@@ -35,16 +37,13 @@ INFORMATIK_ENV = "MATERIAL_INFORMATIK_LERNAPPS_DIR"
 
 
 def lernapps_dir(env=None) -> Path | None:
-    """Ermittelt den Container mit den App-Manifesten und dem lokalen Build."""
+    """Ermittelt den Container über MATERIAL_LERNAPPS_DIR — ohne Blick auf Nachbarordner."""
     env = os.environ if env is None else env
-    nachbarn = Path(__file__).resolve().parents[4].parent
-    candidates = [
-        nachbarn / "mathe-apps-container",
-        nachbarn / "mathe-apps-refactored" / "mathe-apps-container",
-    ]
-    if env.get(ENV):
-        candidates.insert(0, Path(env[ENV]).expanduser())
-    return next((path for path in candidates if _hat_apps(path)), None)
+    value = env.get(ENV)
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    return path if _hat_apps(path) else None
 
 
 def _hat_apps(path: Path) -> bool:
@@ -52,13 +51,13 @@ def _hat_apps(path: Path) -> bool:
 
 
 def lernapps_dirs(env=None) -> tuple[Path, ...]:
-    """Mathe und Informatik gemeinsam laden, auch wenn nur eine Sammlung installiert ist."""
+    """Mathe und Informatik aus ihren Umgebungsvariablen laden, ohne Nachbarordner."""
     env = os.environ if env is None else env
-    nachbarn = Path(__file__).resolve().parents[4].parent
-    kandidaten = [nachbarn / "informatik-apps", nachbarn / "informatik" / "informatik-apps"]
-    if env.get(INFORMATIK_ENV):
-        kandidaten.insert(0, Path(env[INFORMATIK_ENV]).expanduser())
-    informatik = next((path for path in kandidaten if _hat_apps(path)), None)
+    informatik = None
+    value = env.get(INFORMATIK_ENV)
+    if value:
+        path = Path(value).expanduser()
+        informatik = path if _hat_apps(path) else None
     return tuple(dict.fromkeys(path.resolve() for path in (lernapps_dir(env), informatik) if path is not None))
 
 
@@ -94,12 +93,21 @@ def load_katalog(base: Path | None) -> dict:
     out = {}
     if base is None:
         return out
+    om_apps = os.environ.get('OM_MATHE_APPS')
+    quellen = Path(om_apps).expanduser() if om_apps else None
     for manifest_path in [m for d in app_dirs(base) for m in sorted(d.glob("*/manifest.json"))]:
         try:
             m = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         name = manifest_path.parent.name
+        if base.name == 'mathe-apps-container' and quellen is not None:
+            quelle = quellen / manifest_path.parents[2].name / 'apps' / name / 'manifest.json'
+            if quelle.is_file():
+                fach = json.loads(quelle.read_text(encoding='utf-8'))
+                if (fach.get('id'), fach.get('file')) != (m.get('id'), m.get('file')):
+                    raise ValueError(f'Abweichende App-Kennung in {quelle}')
+                m.update({key: fach[key] for key in ('title', 'topic', 'subject', 'topic_id', 'subtopic') if key in fach})
         if name in out:
             continue      # erster Bereich gewinnt (der Build bricht bei doppelten Namen ohnehin ab)
         stufen = {lv["id"]: str(lv.get("title", lv["id"])) for lv in m.get("levels", []) if isinstance(lv, dict) and "id" in lv}
@@ -111,6 +119,8 @@ def load_katalog(base: Path | None) -> dict:
         datei = str(m.get("file") or name + ".html")
         dateipfad = base / "dist" / datei
         out[name] = {"name": name, "id": m.get("id"), "datei": datei, "titel": str(m.get("title", name)),
+                     **{key: m[key] for key in ("subject", "topic_id", "subtopic") if m.get(key)},
+                     "thema": str(m.get("topic") or "").strip(),
                      "modi": modi, "stufen": stufen, "gebaut": dateipfad.is_file(), "dateipfad": str(dateipfad)}
     return out
 
@@ -162,8 +172,20 @@ def normalize(spec, katalog, quelle, prefix=""):
         runde = None
     if not app["gebaut"]:
         return None, f"{quelle}: {app['datei']} ist noch nicht gebaut (im Container: python3 tools/sammlung.py bauen {app['name']})"
-    titel = str(spec.get("titel") or "").strip() or f"{app['modi'][modus]['titel']} – {app['stufen'].get(stufe, 'Stufe ' + str(stufe))}"
+    variante = f"{app['modi'][modus]['titel']} – {app['stufen'].get(stufe, 'Stufe ' + str(stufe))}"
+    titel = str(spec.get("titel") or "").strip() or variante
+    katalogdaten = {"app_titel": f"{app['titel']} · {variante}"}
+    katalogdaten.update({key: app[key] for key in ("subject", "topic_id", "subtopic") if app.get(key)})
+    if app.get("thema"):
+        katalogdaten["app_thema"] = app["thema"]
+    for feld in ("titel_alt", "thema_alt"):
+        wert = spec.get(feld)
+        if wert is not None and not isinstance(wert, str):
+            return None, f"{quelle}: {feld} muss Text sein"
+        if wert and wert.strip():
+            katalogdaten[feld] = wert.strip()
     return {
+        **katalogdaten,
         "id": str(spec.get("id") or "").strip() or _slug(prefix, app["name"], modus, stufe),
         "titel": titel, "app": app["name"], "datei": app["datei"], "modus": modus, "stufe": stufe,
         "profil": profil, "runde": runde, "pflicht": spec.get("pflicht") is True, "dateipfad": app["dateipfad"],
@@ -203,6 +225,7 @@ def aus_einheit(folder, katalog, pflicht=()):
         vorgabe = item.get("vorgabe") if isinstance(item.get("vorgabe"), dict) else {}
         modi = vorgabe.get("modi") or []
         spec = {"id": item.get("id"), "titel": item.get("titel"), "app": item.get("app"),
+                "titel_alt": item.get("titel_alt"), "thema_alt": item.get("thema_alt"),
                 "modus": modi[0] if len(modi) == 1 else None, "stufe": vorgabe.get("stufe"),
                 "profil": vorgabe.get("profil"), "runde": vorgabe.get("runde"), "pflicht": item.get("id") in set(pflicht)}
         s, err = normalize(spec, katalog, f"{SET_FILE}: {item.get('id')}")

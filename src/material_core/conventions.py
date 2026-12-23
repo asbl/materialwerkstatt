@@ -12,7 +12,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from material_core.metadata import split_frontmatter
+from material_core.frontmatter import split_frontmatter
+from material_core.typst_shortcuts import replacements
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,11 @@ def check_conventions(path: Path | str, text: str) -> list[Finding]:
     prose = _without_math(masked)
     slide, worksheet = is_slide_path(name), is_worksheet_path(name)
     solution = "loesung" in name.name.lower() or "lösung" in name.name.lower()
+    if name.suffix == ".qmd":
+        for change in replacements(text):
+            add("typst-shortcut", "info", f"Typst durch {change.label} ersetzbar",
+                "Mit inv shortcuts-migrieren --pfad <Datei> vor dem Übernehmen beide PDFs vergleichen.",
+                change.start, len('```{=typst}'))
 
     parts = split_frontmatter(text)
     if parts:

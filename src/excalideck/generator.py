@@ -54,7 +54,7 @@ IMAGE_MAX_WIDTH = 800.0
 # 400 statt 480: Mit Textgroesse 36 bleibt pro Folie sonst keine Zeile fuer
 # Frage plus drei Antworten (Budget: 900 - Rand - Folientitel - Bild).
 IMAGE_MAX_HEIGHT = 400.0
-# Muss zu RED in src/quarto/filters/exam.lua passen ([Rot …]-Kuerzel).
+# Muss zu RED in src/support/filters/exam.lua passen ([Rot …]-Kuerzel).
 MARKER_RED = "#c62828"
 # Muss zu CHAR_WIDTH_FACTOR in Excaligen passen: Textbreite ≈ Zeichenzahl
 # mal Schriftgroesse mal diesem Faktor. Grundlage des Spalten-Umbruchs.

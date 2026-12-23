@@ -8,7 +8,7 @@ from werkzeug.exceptions import NotFound
 from material_ui.assets import AssetService
 from material_ui.document_types import capabilities, ensure_renderable
 from material_ui.documents import ensure_editable, ensure_qmd
-from material_core.designs import template_slide_design
+from material_core.designs import presentation_template, template_slide_design
 from material_core.template_roots import find_template
 from material_core.render_inputs import render_content
 from material_ui.index_payload import qmds_payload
@@ -33,23 +33,29 @@ def register_document_routes(app, runtime, max_upload_bytes: int):
         except ValueError as error:
             raise InvalidInput(str(error)) from error
 
-    def has_slides(text):
+    def has_slides(text, source):
         try:
-            return template_slide_design(text)[0]
+            return template_slide_design(text, source)[0]
         except ValueError:
             return False
 
-    def is_presentation(text):
+    def is_presentation(text, source=None):
         try:
             template = Path(template_value(text).replace("\\", "/")).name
-            return template.startswith("slide-") or template == "slides-template.tex"
+            return presentation_template(template, source)
         except ValueError:
             return False
 
     @app.get("/api/search")
     def search():
+        from material_ui.search import MAX_RESULTS, teaching_context
+        usage = request.args.get("usage", "")
+        competence = request.args.get("competence", "").strip()
+        context = teaching_context(runtime.services.units.overview()["units"]) if usage or competence else None
         results, source_errors = runtime.services.search.search_with_sources(
             request.args.get("q") or "",
+            usage=usage, competence=competence, context=context,
+            offset=request.args.get("offset", 0, type=int), limit=MAX_RESULTS + 1,
             subject=request.args.get("subject") or "",
             grade=request.args.get("grade") or "",
             kind=request.args.get("kind") or "",
@@ -60,7 +66,8 @@ def register_document_routes(app, runtime, max_upload_bytes: int):
             sort=request.args.get("sort") or "relevance",
         )
         return jsonify({
-            "results": results,
+            "results": results[:MAX_RESULTS],
+            "hasMore": len(results) > MAX_RESULTS,
             "sources": [{"id": source_id, "name": name} for source_id, name in runtime.services.search.provider_sources()],
             "sourceErrors": source_errors,
         })
@@ -163,13 +170,48 @@ def register_document_routes(app, runtime, max_upload_bytes: int):
         text = set_template(required_text(data), template, engine)
         text = versions.bind(text, draft["base"])
         text = set_fields(text, {"template-preview-draft": draft_ref})
-        preview_source = source.with_name(f"template-preview-{uuid.uuid4().hex}.qmd")
-        try:
-            preview_source.write_text(text, encoding="utf-8")
-            result = builds.build_document(preview_source)
-            return jsonify({"pdf": config.relative(result.pdf_path)})
-        finally:
-            preview_source.unlink(missing_ok=True)
+        from material_core.layout import compare_pdf_layout
+        import tempfile
+        directory = config.safe_path("build/vergleich")
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            before, after = Path(tmp) / "aktuell.pdf", Path(tmp) / "entwurf.pdf"
+            version_call(builds.build_document, source, snapshot={"text": required_text(data)}, comparison_pdf=before)
+            version_call(builds.build_document, source, snapshot={"text": text}, comparison_pdf=after)
+            report = version_call(compare_pdf_layout, before, after)
+            changed = [p["page"] for p in report["pages"] if not p["raster_equal"] or not p["text_equal"]
+                       or p["size_pt"][0] != p["size_pt"][1]]
+            counts = report["page_count"]
+            changed.extend(range(min(counts) + 1, max(counts) + 1))
+            output = directory / uuid.uuid4().hex
+            Path(tmp).rename(output)
+        return jsonify(pdf=config.relative(output / after.name), reference=config.relative(output / before.name),
+                       changed=changed, counts=counts)
+
+    @app.get("/api/template-drafts/page")
+    def preview_page():
+        import pymupdf
+        path = config.safe_path(required_arg("path"))
+        number = request.args.get("page", type=int)
+        if (not path.is_relative_to(config.root / "build/vergleich") or path.name not in {"aktuell.pdf", "entwurf.pdf"}
+                or not path.is_file() or not number):
+            raise NotFound()
+        with pymupdf.open(path) as pdf:
+            if not 1 <= number <= len(pdf):
+                raise NotFound()
+            page = pdf[number - 1]
+            scale = min(2, 1400 / max(page.rect.width, page.rect.height))
+            return app.response_class(page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png"),
+                                      mimetype="image/png")
+
+    @app.post("/api/variants")
+    def worksheet_variants():
+        from material_core.variants import previews
+        data = request.get_json(force=True)
+        source = config.safe_visible_path(required_value(data.get("path")))
+        ensure_qmd(source)
+        paths = version_call(previews, builds, source, required_text(data), config.safe_path("build/varianten"))
+        return jsonify(files=[config.relative(path) for path in paths])
 
     @app.get("/api/document")
     def document():
@@ -194,10 +236,10 @@ def register_document_routes(app, runtime, max_upload_bytes: int):
                 **current,
                 "output": output,
                 "capabilities": caps,
-                "hasSlides": caps["present"] and has_slides(current["text"]),
-                "isPresentation": caps["present"] and is_presentation(current["text"]),
+                "hasSlides": caps["present"] and has_slides(current["text"], source),
+                "isPresentation": caps["present"] and is_presentation(current["text"], source),
                 "pdfCurrent": builds.pdf_is_current(source, current["text"]) if caps["render"] else None,
-                "slidesCurrent": runtime.services.slides.is_current(source) if caps["present"] and has_slides(current["text"]) else None,
+                "slidesCurrent": runtime.services.slides.is_current(source) if caps["present"] and has_slides(current["text"], source) else None,
                 "deck": document_service.deck_link(source, current["text"]) if caps["present"] else "",
                 "pdf": config.relative(pdf_path),
                 "sourceMtime": source.stat().st_mtime,
@@ -270,7 +312,7 @@ def register_document_routes(app, runtime, max_upload_bytes: int):
                 if reference:
                     text = version_call(versions.bind, text, reference)
                 else:
-                    builtin = find_template(data["template"], config.root / "src/quarto")
+                    builtin = find_template(data["template"], config.root / "src/support")
                     if builtin is not None:
                         text = versions.bind(text, versions.latest(versions.initial(str(builtin))))
                 if data.get("path") and read_metadata(text).get("template-release"):
@@ -292,7 +334,9 @@ def register_document_routes(app, runtime, max_upload_bytes: int):
             metadata = read_metadata(text)
         except ValueError as error:
             raise InvalidInput(str(error)) from error
-        return jsonify({"text": text, "template": template, "metadata": metadata, "isPresentation": is_presentation(text), "hasSlides": template_slide_design(text)[0]})
+        source = config.safe_path(data["path"]) if data.get("path") else None
+        return jsonify({"text": text, "template": template, "metadata": metadata,
+                        "isPresentation": is_presentation(text, source), "hasSlides": has_slides(text, source)})
 
     @app.get("/api/document/new-preview")
     def new_document_preview():
@@ -354,11 +398,11 @@ def register_document_routes(app, runtime, max_upload_bytes: int):
             try:
                 changed = render_content(before, source) != render_content(text, source)
                 pdf_current = builds.pdf_is_current(source, text)
-                needs_render = changed or pdf_current is not True or (has_slides(text) and not runtime.services.slides.is_current(source))
+                needs_render = changed or pdf_current is not True or (has_slides(text, source) and not runtime.services.slides.is_current(source))
             except (ValueError, OSError):
                 changed, needs_render = True, True
         document_service.invalidate_qmd_cache(source)
-        return jsonify({"ok": True, **result, "capabilities": caps, "hasSlides": caps["present"] and has_slides(text), "isPresentation": caps["present"] and is_presentation(text),
+        return jsonify({"ok": True, **result, "capabilities": caps, "hasSlides": caps["present"] and has_slides(text, source), "isPresentation": caps["present"] and is_presentation(text, source),
                         "renderChanged": changed, "renderNeeded": needs_render})
 
     @app.post("/api/import")

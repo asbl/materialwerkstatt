@@ -1,6 +1,6 @@
 """Lader fuer private Erweiterungen (nicht versionierte Designs, Kastenmotive, Assets).
 
-Liegt `design_modules/design_hooks.py` im privaten Ordner (`src/quarto/_local/`, siehe
+Liegt `design_modules/design_hooks.py` im privaten Ordner (`src/support/_local/`, siehe
 `material_core.template_roots`), wird es geladen und seine Funktionen stehen ueber `hook()` bereit.
 Fehlt die Datei, liefert `hook()` den Vorgabewert: der oeffentliche Bestand ist ohne private
 Designs vollstaendig lauffaehig.

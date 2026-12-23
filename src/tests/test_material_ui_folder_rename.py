@@ -111,7 +111,7 @@ def saved_slides(app, root, extension='qmd', current=True):
     from material_ui.slides import annotations_path
 
     source = root / f'unterricht/alt/unterordner/slide.{extension}'
-    source.write_text(set_template('## Bild\n\n![](bild.svg)\n', 'src/quarto/templates/slide-template.typst', 'typst'))
+    source.write_text(set_template('## Bild\n\n![](bild.svg)\n', 'src/support/templates/slide-template.typst', 'typst'))
     (source.parent / 'bild.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
     slides = app.extensions['material_runtime'].services.slides
     deck = slides.deck_path(source)

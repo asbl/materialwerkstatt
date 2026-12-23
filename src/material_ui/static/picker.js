@@ -101,6 +101,7 @@ export function createPickerController({ search, searchProviders = null, fulltex
     return {
       subject: elements.subjectFilter,
       grade: elements.gradeFilter,
+      usage: elements.usageFilter, competence: elements.competenceFilter,
       kind: elements.kindFilter,
       tag: elements.tagFilter,
       pdf: elements.pdfFilter,
@@ -114,8 +115,9 @@ export function createPickerController({ search, searchProviders = null, fulltex
 
   function bindFacetChange(listener) {
     for (const [key, element] of Object.entries(facetElements())) {
-      element.addEventListener("change", () => {
-        state.facetFilters[key] = element.value;
+      if (!element) continue;
+      element.addEventListener(key === "competence" ? "input" : "change", () => {
+        state.facetFilters[key] = element.value.trim();
         listener();
       });
     }
@@ -168,7 +170,10 @@ export function createPickerController({ search, searchProviders = null, fulltex
     command.run();
   }
 
+  let visible = 80;
+  const teachingFilter = () => state.facetFilters.usage || state.facetFilters.competence;
   function renderDocumentResults(resetActive) {
+    if (elements.moreResults) elements.moreResults.hidden = true;
     const commandText = commandQuery();
     elements.searchOverlay?.classList.toggle("command-mode", commandText !== null);
     if (commandText !== null) {
@@ -186,10 +191,18 @@ export function createPickerController({ search, searchProviders = null, fulltex
       const entry = { ...previous?.entry, ...hit };
       candidates.set(hit.path, { entry, score: scoreDocument(entry, terms, true) + Math.min(9, hit.score || 0) + 1 });
     }
-    state.filteredQmds = [...candidates.values()]
+    const matches = [...candidates.values()]
       .filter(({ entry, score }) => score > -1 && filterMatches(entry) && (!chip || chip.match(entry)))
-      .sort(compareDocumentMatches)
-      .slice(0, 80)
+      .sort((a, b) => compareDocumentMatches(a, b) || a.entry.path.localeCompare(b.entry.path));
+    if (elements.moreResults) {
+      elements.moreResults.hidden = matches.length <= visible && !fulltext.more;
+      elements.moreResults.onclick = () => {
+        visible += 80;
+        if (fulltext.more) scheduleFulltextSearch(true);
+        else renderDocumentResults(false);
+      };
+    }
+    state.filteredQmds = matches.slice(0, visible)
       .map(({ entry }) => entry);
     // Keep source, solution and generated deck adjacent; the strongest hit
     // determines the group's position without changing explicit sort orders.
@@ -247,7 +260,9 @@ export function createPickerController({ search, searchProviders = null, fulltex
     const sourceBadge = sourceName ? `<span class="document-fulltext-badge">${escapeHtml(sourceName)}</span>` : "";
     const option = `<button type="button" id="document-option-${index}" class="document-option${index === state.activeResult ? " active" : ""}" data-path="${escapeHtml(entry.path)}" data-line="${entry.line || ""}" data-result="${index}" role="option" aria-selected="${index === state.activeResult}">
     <span class="document-title">${uiIcon(materialIcon(entry))}${kindBadgeHtml(entry)}${escapeHtml(entry.title || entry.stem)}${badge}${sourceBadge}</span>
-    <span class="document-meta">${escapeHtml(tags)}</span>
+    <span class="document-meta">${escapeHtml([tags, entry.usage?.join(", "), entry.lastUsed && "zuletzt " + entry.lastUsed,
+      entry.skills?.length && "Material: " + entry.skills.join(", "),
+      entry.unitSkills?.length && "Einheit: " + entry.unitSkills.join(", ")].filter(Boolean).join(" · "))}</span>
     <span class="document-path-hint" title="${escapeHtml(entry.path)}">${escapeHtml(entry.path.split("/").slice(-2).join(" / "))}</span>
     ${snippet}
   </button>`;
@@ -283,6 +298,7 @@ export function createPickerController({ search, searchProviders = null, fulltex
   }
 
   function filterMatches(entry) {
+    if (teachingFilter() && !entry.usage) return false;
     const facets = state.facetFilters;
     if (facets.subject && entry.subject !== facets.subject) return false;
     if (facets.grade && entry.grade !== facets.grade) return false;
@@ -383,11 +399,12 @@ export function createPickerController({ search, searchProviders = null, fulltex
     elements.fulltextStatus.hidden = !message;
   }
 
-  function scheduleFulltextSearch() {
-    clearFulltextSearch();
+  function scheduleFulltextSearch(append = false) {
+    if (!append) clearFulltextSearch();
+    else if (elements.moreResults) elements.moreResults.disabled = true;
     const query = documentSearchQuery();
     renderDocumentResults(false);
-    if (query.trim().length < FULLTEXT_MIN_CHARS || commandQuery() !== null) return;
+    if ((!teachingFilter() && query.trim().length < FULLTEXT_MIN_CHARS) || commandQuery() !== null) return;
     const key = searchKey();
     const load = fulltext.load;
     fulltext.timer = setTimeout(async () => {
@@ -397,7 +414,8 @@ export function createPickerController({ search, searchProviders = null, fulltex
       showSearchStatus("Volltextsuche läuft …");
       try {
         const params = new URLSearchParams({ q: query });
-        for (const field of ["subject", "grade", "kind", "pdf", "sort"]) {
+        if (append) params.set("offset", fulltext.offset);
+        for (const field of ["subject", "grade", "kind", "pdf", "sort", "usage", "competence"]) {
           if (state.facetFilters[field]) params.set(field, state.facetFilters[field]);
         }
         if (state.facetFilters.tag) params.set("tags", state.facetFilters.tag);
@@ -409,11 +427,13 @@ export function createPickerController({ search, searchProviders = null, fulltex
         if (chip.startsWith("kind:") && !params.has("kind")) params.set("kind", chip.slice(5));
         const data = await api(`/api/search?${params}`, { signal: controller.signal, timeout: 60000 });
         if (load !== fulltext.load || key !== searchKey()) return;
-        fulltext.results = data.results || [];
-        fulltext.sources = data.sources || [];
+        fulltext.results = [...(append ? fulltext.results : []), ...(data.results || [])];
+        fulltext.offset += (data.results || []).length;
+        fulltext.more = Boolean(data.hasMore);
+        if (!append) fulltext.sources = data.sources || [];
         const unavailable = (data.sourceErrors || []).map(error => error.name);
         showSearchStatus(unavailable.length ? `Suchquellen ausgefallen (${unavailable.join(", ")}).` : "");
-        if (searchProviders) {
+        if (searchProviders && !append && !teachingFilter()) {
           // Lokale Plugin-Quellen (ctx.search.registerProvider) hinten anhaengen.
           const local = searchProviders.run(query, Object.fromEntries(params.entries()));
           fulltext.results = [...fulltext.results, ...local.results];
@@ -422,10 +442,13 @@ export function createPickerController({ search, searchProviders = null, fulltex
         fulltext.key = key;
       } catch {
         if (load !== fulltext.load || key !== searchKey()) return;
-        fulltext.results = [];
+        if (!append) fulltext.results = [];
         showSearchStatus("Volltextsuche konnte nicht abgeschlossen werden.");
       } finally {
-        if (searchController === controller) searchController = null;
+        if (searchController === controller) {
+          searchController = null;
+          if (elements.moreResults) elements.moreResults.disabled = false;
+        }
       }
       renderDocumentResults(false);
     }, FULLTEXT_DEBOUNCE_MS);
@@ -437,6 +460,10 @@ export function createPickerController({ search, searchProviders = null, fulltex
     searchController = null;
     fulltext.timer = null;
     fulltext.load += 1;
+    fulltext.offset = 0;
+    fulltext.more = false;
+    visible = 80;
+    if (elements.moreResults) elements.moreResults.disabled = false;
     fulltext.results = [];
     fulltext.key = null;
     showSearchStatus();
