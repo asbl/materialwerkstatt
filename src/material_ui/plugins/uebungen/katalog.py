@@ -10,7 +10,7 @@ Eine Übung wird dort angegeben, wo sie fachlich hingehört: im Frontmatter des 
         titel: Punktefeld         # optional; Standard: Modus und Stufe aus dem Manifest
         titel_alt: Zerlegen üben  # optionaler Titel für die fachliche Ansicht
         thema_alt: Multiplikation # optionales Thema statt des App-Themas
-        profil: F                 # optional: F, S oder Fuchs (Standard S)
+        profil: F                 # optional: F, S oder Fuchs (Standard: das leichteste Profil, das der Modus anbietet)
         runde: 8                  # optional: Aufgaben je Runde (3–30)
       - c8_punktefeld/ergaenzen/1 # Kurzform app/modus/stufe
 
@@ -30,6 +30,7 @@ from urllib.parse import urlencode
 from ruamel.yaml import YAML
 
 PROFILE = {"f": "F", "s": "S", "standard": "S", "fuchs": "Fuchs"}
+PROFIL_FOLGE = ("F", "S", "Fuchs")      # vom leichtesten zum schwersten
 SET_FILE = "online_uebungen.yaml"
 SLUG = re.compile(r"[^a-z0-9]+")
 ENV = "MATERIAL_LERNAPPS_DIR"
@@ -88,8 +89,15 @@ def kern_dir(base: Path) -> Path:
     return base / "core"
 
 
+def _profile(mode) -> list[str]:
+    """Lernprofile, in denen die App den Modus zeigt (wie engine.modesFor der Lernapps): `profiles` schränkt ein,
+    Übungen mit Zeit gibt es im F-Profil nicht. Ohne Angabe (z. B. Informatik) sind alle möglich."""
+    erlaubt = mode.get("profiles") or PROFIL_FOLGE
+    return [p for p in PROFIL_FOLGE if p in erlaubt and not (p == "F" and mode.get("timed"))]
+
+
 def load_katalog(base: Path | None) -> dict:
-    """App-Ordner -> {name, id, datei, titel, modi: {id: {titel, stufen}}, stufen: {id: titel}, gebaut}."""
+    """App-Ordner -> {name, id, datei, titel, modi: {id: {titel, stufen, profile}}, stufen: {id: titel}, gebaut}."""
     out = {}
     if base is None:
         return out
@@ -115,7 +123,8 @@ def load_katalog(base: Path | None) -> dict:
         for mode in m.get("modes", []):
             if not isinstance(mode, dict) or "id" not in mode or mode.get("free"):
                 continue      # freie Spiele haben keine Runde und melden nichts
-            modi[mode["id"]] = {"titel": str(mode.get("title", mode["id"])), "stufen": list(mode.get("levels") or stufen)}
+            modi[mode["id"]] = {"titel": str(mode.get("title", mode["id"])), "stufen": list(mode.get("levels") or stufen),
+                                "profile": _profile(mode)}
         datei = str(m.get("file") or name + ".html")
         dateipfad = base / "dist" / datei
         out[name] = {"name": name, "id": m.get("id"), "datei": datei, "titel": str(m.get("title", name)),
@@ -164,6 +173,14 @@ def normalize(spec, katalog, quelle, prefix=""):
         profil = PROFILE.get(str(spec["profil"]).strip().lower())
         if profil is None:
             return None, f"{quelle}: Profil {spec['profil']!r} unbekannt (F, S oder Fuchs)"
+    # In einem unpassenden Profil blendet die App den Modus aus, der Link führte also nicht zur Übung.
+    profile = app["modi"][modus]["profile"]
+    if not profile:
+        return None, f"{quelle}: {app['name']}/{modus} ist in keinem Lernprofil verfügbar"
+    if profil is None:
+        profil = profile[0]
+    elif profil not in profile:
+        return None, f"{quelle}: {app['name']}/{modus} gibt es nicht im Profil {profil} (möglich: {', '.join(profile)})"
     runde = spec.get("runde")
     if runde not in (None, ""):
         if not (isinstance(runde, int) and 3 <= runde <= 30):
@@ -238,7 +255,8 @@ def aus_einheit(folder, katalog, pflicht=()):
 
 def url(s, klasse, datum):
     """Adresse auf dem Server. Die App liegt im Klassenordner, Modus und Stufe sind fest (lock),
-    ohne Profilwahl (embed). Standard ist der Anfängermodus: Profil F (kleine Schritte, kurze Runden),
+    ohne Profilwahl (embed). Standard ist der Anfängermodus: Profil F (kleine Schritte, kurze Runden;
+    bei Modi ohne F das leichteste mögliche, siehe normalize),
     ein vorgerechnetes Beispiel vor der ersten Aufgabe (beispiel=1) und keine automatische
     Sprachausgabe im Klassenzimmer (leise=1); `profil:` im Frontmatter überschreibt das Profil.
     set/stunde ordnen die Meldungen im Dashboard zu. Der Code kommt nie hier hinein."""
