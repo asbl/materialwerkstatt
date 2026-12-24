@@ -63,7 +63,7 @@ class SQLQuestion(H5PContentType):
         if isinstance(h5p_content, dict):
             db_settings = h5p_content.get("databaseSettings", {})
             if isinstance(db_settings, dict):
-                database = str(db_settings.get("selectDatabase") or db_settings.get("select_db") or "")
+                database = str(db_settings.get("selectDatabase") or "")
         return cls(
             identifier=getattr(block, "identifier"),
             title=getattr(block, "title"),
@@ -79,7 +79,7 @@ class SQLQuestion(H5PContentType):
             starter_code=getattr(block, "starter_code", ""),
             solution_code=getattr(block, "solution_code", ""),
             grading_method=getattr(block, "grading_method", "please_choose"),
-            database=getattr(block, "database", database),
+            database=getattr(block, "database", "") or database,
             show_console=getattr(block, "show_console", True),
             course_dir=getattr(block, "course_dir", None),
             course_slug=getattr(block, "course_slug", ""),

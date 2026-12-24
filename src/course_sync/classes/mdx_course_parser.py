@@ -263,6 +263,8 @@ class MdxCourseParser:
             question.packages = packages
         if "gradingMethod" in attrs or "grading-method" in attrs:
             question.grading_method = grading_method
+        if "database" in attrs:
+            question.database = str(attrs["database"]).strip()
         if "showConsole" in attrs:
             question.show_console = show_console
         if "allowAddingFiles" in attrs:
