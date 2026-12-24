@@ -552,6 +552,36 @@ pythonRunner: skulpt
             {"enableDueDate": True, "duedate": "2026-08-23T23:59:00"},
         )
 
+    def test_chapter_due_date_reaches_every_question_type_and_its_hash(self) -> None:
+        index = self.course_dir / "index.mdx"
+        chapter = self.course_dir / "chapters" / "start.mdx"
+        chapter.parent.mkdir(exist_ok=True)
+        for tag, solution in (("SQLQuestion", "sql"), ("JavaQuestion", "java"), ("AutomataQuestion", "json"), ("PythonQuestion", "python")):
+            with self.subTest(tag):
+                chapter.write_text(f'<{tag} identifier="a1" title="A" gradingMethod="bySolution" />\n', encoding="utf-8")
+                hashes = []
+                for date in ("", "11.01.2027 23:59", "12.01.2027 23:59"):
+                    index.write_text(f'<Chapter src="./chapters/start.mdx"{f" dueDate={chr(34)}{date}{chr(34)}" if date else ""} />\n',
+                                     encoding="utf-8")
+                    question = parse_course(self.course_dir)[1][0]
+                    group = build_h5p_content(question)["gradingSettings"].get("dueDateGroup", {})
+                    self.assertEqual(bool(group.get("enableDueDate")), bool(date))
+                    hashes.append(compute_question_hash(question))
+                self.assertEqual(group["duedate"], "2027-01-12T23:59:00")
+                self.assertEqual(len(set(hashes)), 3, "Moodle muss jede geänderte Frist als Änderung erkennen.")
+
+    def test_chapter_due_date_reaches_questions_inside_a_set(self) -> None:
+        from course_sync.classes.h5p_package_builder import H5PPackageBuilder
+
+        content = {"questions": [
+            {"library": "H5P.SQLQuestion 6.0", "params": {"gradingSettings": {"solution": "SELECT 1"}}},
+            {"library": "H5P.MultiChoice 1.16", "params": {"question": "?"}},
+        ]}
+        H5PPackageBuilder._apply_due_date(content, "11.01.2027")
+        first, second = (question["params"] for question in content["questions"])
+        self.assertEqual(first["gradingSettings"]["dueDateGroup"], {"enableDueDate": True, "duedate": "2027-01-11T23:59:00"})
+        self.assertEqual(second, {"question": "?"})
+
     def test_build_h5p_content_contains_editor_and_tests(self) -> None:
         _, questions, _ = parse_course(self.course_dir)
         question = questions[0]

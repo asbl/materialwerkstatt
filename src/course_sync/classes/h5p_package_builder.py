@@ -104,13 +104,22 @@ class H5PPackageBuilder:
         """Apply a chapter deadline to every assignment-capable H5P payload."""
         if not due_date:
             return
-        grading_settings = content.get("gradingSettings")
-        if not isinstance(grading_settings, dict):
-            return
-        grading_settings["dueDateGroup"] = {
-            "enableDueDate": True,
-            "duedate": normalize_h5p_due_date(due_date),
-        }
+        group = {"enableDueDate": True, "duedate": normalize_h5p_due_date(due_date)}
+
+        def apply(params: object) -> None:
+            if isinstance(params, list):
+                for item in params:
+                    apply(item)
+            elif isinstance(params, dict):
+                grading_settings = params.get("gradingSettings")
+                if isinstance(grading_settings, dict):
+                    grading_settings["dueDateGroup"] = dict(group)
+                # Sammlungen wie H5P.QuestionSet enthalten ihre Aufgaben als {"library": …, "params": …}.
+                for value in params.values():
+                    if isinstance(value, (dict, list)) and value is not grading_settings:
+                        apply(value)
+
+        apply(content)
 
     def _build_state_path(self, question: PythonQuestionBlock) -> Path:
         if question.course_dir is None:
