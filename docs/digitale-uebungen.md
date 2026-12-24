@@ -137,7 +137,8 @@ aufgaben:
 
 - Zuerst die Fassungen der Gruppen A und B, dann weitere. Für regelmäßiges Training mindestens 6 je Aufgabe.
 - `id` nie umbenennen und nicht für eine andere Fertigkeit wiederverwenden.
-- `ueben` bleibt vorerst in der Quelle; der fertige Test zeigt den Link noch nicht an.
+- `ueben` zeigt Classroom nach einem Fehler als „Das übst du hier“. Nötig ist ein `classroom_core`, dessen Testformat
+  `ueben` kennt; ältere Server lehnen das Paket ab. Die App muss im App-Katalog von Classroom stehen.
 - „Schreibe 0,75 als Bruch“ braucht `art: term`, sonst gilt auch 0,75 als richtig.
 - Aufgabentypen und Feldarten: `docs/kompetenztest.md` in `classroom_core`. `inv paketcheck` prüft jede Variante.
 

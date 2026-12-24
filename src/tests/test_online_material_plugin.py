@@ -1090,13 +1090,13 @@ def test_kopfuebung_kommt_aus_dem_arbeitsblatt_ins_paket(tmp_path):
     assert pfade == ["tests/thema-einheit-ab-mini-kopfuebung.json"]
     assert json.loads((ziel / pfade[0]).read_text()) == {
         "schema": "classroom.test/1", "titel": "Kopfübung", "kompetenzen": [
-            {"id": "plus", "titel": "Addieren", "aufgaben": [
+            {"id": "plus", "titel": "Addieren", "ueben": {"app": "a", "modus": "b", "stufe": 1}, "aufgaben": [
                 {"typ": "eingabe", "text": "1 + 1", "felder": [{"loesung": 2}]}]},
             {"id": "minus", "titel": "Subtrahieren", "aufgaben": [
                 {"typ": "eingabe", "text": "3 - 1", "felder": [{"loesung": 2}]}]}]}
     uebung, = manifest["stunden"][0]["uebungen"]
-    assert (uebung["set"], uebung["gruppe"], uebung["thema_alt"]) == (
-        "test-thema-einheit-ab-mini-kopfuebung", "Blatt", "Zahlen")
+    assert (uebung["set"], uebung["gruppe"], uebung["thema_alt"], uebung["art"]) == (
+        "test-thema-einheit-ab-mini-kopfuebung", "Blatt", "Zahlen", "Kopfübung")
     assert uebung["sha256"] == publication.file_hash(ziel / pfade[0])
 
     for alt, neu, meldung in (("id: minus", "id: plus", "doppelt"), ("id: plus", "id: Plus!", "`id`"),

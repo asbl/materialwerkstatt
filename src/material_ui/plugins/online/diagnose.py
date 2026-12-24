@@ -116,7 +116,7 @@ def kompetenztest(quelle: dict, items: list[dict], datei: str) -> dict:
     return {"schema": "classroom.test/1", "titel": quelle["titel"], "kompetenzen": kompetenzen}
 
 
-def _eintragen(stunde, bogen, ziel, name, test, thema) -> str:
+def _eintragen(stunde, bogen, ziel, name, test, thema, art=None) -> str:
     """Testdatei schreiben und als Übung der Stunde eintragen. Rückgabe: Pfad relativ zum Paket."""
     inhalt = (json.dumps(test, ensure_ascii=False, indent=1) + "\n").encode()
     datei = ziel / "tests" / f"{name}.json"
@@ -126,7 +126,7 @@ def _eintragen(stunde, bogen, ziel, name, test, thema) -> str:
         "set": f"test-{name}", "titel": test["titel"], "titel_alt": test["titel"],
         "url": f"/{ziel.name}/tests/{name}.json", "pflicht": False,
         "gruppe": bogen.get("titel") or bogen["name"], "sha256": hashlib.sha256(inhalt).hexdigest(),
-        **({"thema_alt": str(thema)} if thema else {})})
+        **({"thema_alt": str(thema)} if thema else {}), **({"art": art} if art else {})})
     return datei.relative_to(ziel).as_posix()
 
 
@@ -167,7 +167,8 @@ def ins_paket(root, ziel, manifest) -> list[str]:
                 raise ValueError(f"{aufgaben.name}: `titel` und `aufgaben` erwartet.")
             if not stunde.get("uebungen"):
                 stunde["uebungen"] = []
-            geschrieben.append(_eintragen(stunde, bogen, ziel, name, test, daten.get("thema")))
+            geschrieben.append(_eintragen(stunde, bogen, ziel, name, test, daten.get("thema"),
+                                          None if items else "Kopfübung"))
             for it in items:
                 it["test"] = kennung
     return geschrieben

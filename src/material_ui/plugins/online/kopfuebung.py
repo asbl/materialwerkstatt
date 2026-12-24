@@ -12,12 +12,13 @@ import re
 KENNUNG = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 
 
-def _ueben(wert, ort: str) -> None:
-    """Übungslink `{app, modus, stufe}`. Er bleibt vorerst in der Quelle, das Testformat kennt ihn noch nicht."""
+def _ueben(wert, ort: str) -> dict:
+    """Übungslink `{app, modus, stufe}`; Classroom löst ihn mit seinem App-Katalog auf."""
     if (not isinstance(wert, dict) or wert.keys() != {"app", "modus", "stufe"}
             or not all(isinstance(wert[k], str) and wert[k] for k in ("app", "modus"))
             or type(wert["stufe"]) is not int):
         raise ValueError(f"{ort}: `ueben` braucht app, modus und stufe.")
+    return dict(wert)
 
 
 def ist_kopfuebung(quelle) -> bool:
@@ -46,7 +47,6 @@ def kompetenztest(quelle: dict, datei: str) -> dict:
         gesehen.add(kennung)
         if not isinstance(titel, str) or not titel.strip():
             raise ValueError(f"{ort}: `titel` fehlt.")
-        if "ueben" in aufgabe:
-            _ueben(aufgabe.pop("ueben"), ort)
-        kompetenzen.append({"id": kennung, "titel": titel, "aufgaben": [aufgabe]})
+        ueben = {"ueben": _ueben(aufgabe.pop("ueben"), ort)} if "ueben" in aufgabe else {}
+        kompetenzen.append({"id": kennung, "titel": titel, **ueben, "aufgaben": [aufgabe]})
     return {"schema": "classroom.test/1", "titel": quelle["titel"], "kompetenzen": kompetenzen}
