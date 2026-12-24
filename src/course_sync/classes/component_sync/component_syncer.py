@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import textwrap
 from typing import Callable
 
+from course_sync.classes.due_dates import normalize_h5p_due_date
 from course_sync.classes.models import PythonQuestionBlock
 from course_sync.classes.python_runner_policy import ensure_miniworlds_packages, packages_for_h5p_content
 from course_sync.classes.content_types import PythonQuestion as PythonQuestionContentType
@@ -69,7 +71,11 @@ class ComponentSyncer:
         return self._build_default_python_question_content(question)
 
     def compute_question_hash(self, question: PythonQuestionBlock) -> str:
-        return activity_to_content_type(question).compute_hash()
+        digest = activity_to_content_type(question).compute_hash()
+        if not question.due_date or question.main_library == self._python_question_machine_name:
+            return digest  # PythonQuestion rechnet die Frist selbst ein
+        # Die Frist steht im Paket. Ohne sie im Hash bliebe in Moodle nach einer Änderung das alte Datum stehen.
+        return hashlib.sha256(f"{digest}|{normalize_h5p_due_date(question.due_date)}".encode()).hexdigest()
 
     def build_h5p_content(self, question: PythonQuestionBlock) -> dict:
         return activity_to_content_type(question).build_content_json()
