@@ -1071,7 +1071,47 @@ def test_kompetenztest_kommt_aus_dem_bogen_ins_paket(tmp_path):
         diagnose.ins_paket(tmp_path, ziel, manifest)
 
 
-def test_revision_beruecksichtigt_test_yaml(tmp_path):
+def test_kopfuebung_kommt_aus_dem_arbeitsblatt_ins_paket(tmp_path):
+    ordner = tmp_path / "unterricht/thema/einheit"
+    ordner.mkdir(parents=True)
+    (ordner / "ab_mini_kopfuebung.qmd").write_text("# Kopfübung\n", encoding="utf-8")
+    aufgaben = ordner / "ab_mini_kopfuebung.test.yaml"
+    gut = ("titel: Kopfübung\nthema: Zahlen\naufgaben:\n"
+           "  - {id: plus, titel: Addieren, ueben: {app: a, modus: b, stufe: 1}, typ: eingabe, text: 1 + 1, "
+           "felder: [{loesung: 2}]}\n  - {id: minus, titel: Subtrahieren, typ: eingabe, text: 3 - 1, felder: [{loesung: 2}]}\n")
+    aufgaben.write_text(gut, encoding="utf-8")
+    ziel = tmp_path / "klasse-05"
+    ziel.mkdir()
+    manifest = {"stunden": [{"einheit": "unterricht/thema/einheit", "material": [
+        {"name": "ab_mini_kopfuebung.qmd", "titel": "Blatt"},
+        {"name": "ab_mini_kopfuebung.qmd", "titel": "Blatt", "kind": "loesung"}]}]}
+    for _ in range(2):
+        pfade = diagnose.ins_paket(tmp_path, ziel, manifest)
+    assert pfade == ["tests/thema-einheit-ab-mini-kopfuebung.json"]
+    assert json.loads((ziel / pfade[0]).read_text()) == {
+        "schema": "classroom.test/1", "titel": "Kopfübung", "kompetenzen": [
+            {"id": "plus", "titel": "Addieren", "aufgaben": [
+                {"typ": "eingabe", "text": "1 + 1", "felder": [{"loesung": 2}]}]},
+            {"id": "minus", "titel": "Subtrahieren", "aufgaben": [
+                {"typ": "eingabe", "text": "3 - 1", "felder": [{"loesung": 2}]}]}]}
+    uebung, = manifest["stunden"][0]["uebungen"]
+    assert (uebung["set"], uebung["gruppe"], uebung["thema_alt"]) == (
+        "test-thema-einheit-ab-mini-kopfuebung", "Blatt", "Zahlen")
+    assert uebung["sha256"] == publication.file_hash(ziel / pfade[0])
+
+    for alt, neu, meldung in (("id: minus", "id: plus", "doppelt"), ("id: plus", "id: Plus!", "`id`"),
+                              ("titel: Addieren, ", "", "`titel` fehlt"), ("stufe: 1", "stufe: x", "`ueben`"),
+                              ("thema:", "tema:", "Unbekannte Angaben: tema"), ("aufgaben:", "nummern:", "`aufgaben`")):
+        aufgaben.write_text(gut.replace(alt, neu, 1), encoding="utf-8")
+        with pytest.raises(ValueError, match=meldung):
+            diagnose.ins_paket(tmp_path, ziel, manifest)
+    aufgaben.unlink()                     # ohne Quelle verschwindet die Übung wieder
+    assert diagnose.ins_paket(tmp_path, ziel, manifest) == []
+    assert manifest["stunden"][0]["uebungen"] == []
+
+
+@pytest.mark.parametrize("bogen", [{}, {"diagnose": [{"nr": "1", "text": "Zahlen"}]}])
+def test_revision_beruecksichtigt_test_yaml(tmp_path, bogen):
     quelle = tmp_path / "unterricht/thema/selbstdiagnose.qmd"
     quelle.parent.mkdir(parents=True)
     quelle.write_text("## 1 Zahlen", encoding="utf-8")
@@ -1080,7 +1120,7 @@ def test_revision_beruecksichtigt_test_yaml(tmp_path):
     pdf.write_bytes(b"pdf")
     manifest = {"stunden": [{"einheit": "unterricht/thema", "material": [
         {"name": "selbstdiagnose.qmd", "pdf": "build/pdf/selbstdiagnose.pdf",
-         "diagnose": [{"nr": "1", "text": "Zahlen"}]}]}]}
+         **bogen}]}]}
     plan = PublicationPlan(TODAY, [], [], manifest, {}, {}, {})
     vorher = plan.revision(tmp_path)
     aufgaben = quelle.with_suffix(".test.yaml")

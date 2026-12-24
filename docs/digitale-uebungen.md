@@ -117,6 +117,30 @@ leichter Einstieg: für jede App gibt es meist eine Stufe 1 mit kleinen Zahlen.
 Konkrete Rückmeldung beim ersten Fehler: `check()` einer App kann `tip` zurückgeben (ein kurzer Satz,
 der den erkannten Fehler benennt); die Eule sagt ihn statt „Schau noch einmal genau hin“.
 
+## Kopfübungen
+
+Liegt neben einem Arbeitsblatt `ab_mini_kopfuebung.qmd` die Datei `ab_mini_kopfuebung.test.yaml`, entsteht daraus
+beim Paketbau ein Kompetenztest in derselben Stunde. Jede Aufgabe erscheint einzeln und wird sofort ausgewertet.
+
+```yaml
+titel: "Kopfübung: Ganzzahlige Exponenten"
+thema: Potenzen                 # optional
+aufgaben:
+  - id: potenz-negativ          # Fertigkeit, auf allen Blättern gleich, höchstens 32 Zeichen
+    titel: Negative Exponenten  # Überschrift, verrät die Lösung nicht
+    ueben: {app: c11_potenzrechnung, modus: negativ, stufe: 1}   # optional: Übung nach einem Fehler
+    typ: eingabe
+    text: Berechne.
+    felder: [{vor: "{{a}} =", loesung: "{{e}}"}]
+    varianten: [{a: "2^{-3}", e: "1/8"}, {a: "3^{-2}", e: "1/9"}]
+```
+
+- Zuerst die Fassungen der Gruppen A und B, dann weitere. Für regelmäßiges Training mindestens 6 je Aufgabe.
+- `id` nie umbenennen und nicht für eine andere Fertigkeit wiederverwenden.
+- `ueben` bleibt vorerst in der Quelle; der fertige Test zeigt den Link noch nicht an.
+- „Schreibe 0,75 als Bruch“ braucht `art: term`, sonst gilt auch 0,75 als richtig.
+- Aufgabentypen und Feldarten: `docs/kompetenztest.md` in `classroom_core`. `inv paketcheck` prüft jede Variante.
+
 ## Selbstdiagnose online eintragen
 
 - Ein Selbstdiagnosebogen (Dateiname mit `selbstdiagnose`, ohne Lösung, oder `diagnose: true` im

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ruamel.yaml import YAML
 
+from . import kopfuebung
 from .klartext import klartext
 
 _ZEILE = re.compile(r"^\|\s*(\d{1,3})\s*\|(.+)\|\s*$", re.M)
@@ -115,43 +116,58 @@ def kompetenztest(quelle: dict, items: list[dict], datei: str) -> dict:
     return {"schema": "classroom.test/1", "titel": quelle["titel"], "kompetenzen": kompetenzen}
 
 
-def ins_paket(root, ziel, manifest) -> list[str]:
-    """Bögen im gebauten Klassenpaket aus der Quelle erneuern und ihre Tests ergänzen (in place).
+def _eintragen(stunde, bogen, ziel, name, test, thema) -> str:
+    """Testdatei schreiben und als Übung der Stunde eintragen. Rückgabe: Pfad relativ zum Paket."""
+    inhalt = (json.dumps(test, ensure_ascii=False, indent=1) + "\n").encode()
+    datei = ziel / "tests" / f"{name}.json"
+    datei.parent.mkdir(exist_ok=True)
+    datei.write_bytes(inhalt)
+    stunde["uebungen"].append({
+        "set": f"test-{name}", "titel": test["titel"], "titel_alt": test["titel"],
+        "url": f"/{ziel.name}/tests/{name}.json", "pflicht": False,
+        "gruppe": bogen.get("titel") or bogen["name"], "sha256": hashlib.sha256(inhalt).hexdigest(),
+        **({"thema_alt": str(thema)} if thema else {})})
+    return datei.relative_to(ziel).as_posix()
 
-    Tipps und Blattziele des Bestands bleiben. Ohne lesbare Quelle bleibt der Eintrag unverändert.
-    Rückgabe: geschriebene Pfade relativ zum Paket."""
+
+def ins_paket(root, ziel, manifest) -> list[str]:
+    """Tests zu Selbstdiagnosebögen und Kopfübungen ins gebaute Klassenpaket schreiben (in place).
+
+    Bögen werden dabei aus der Quelle erneuert, Tipps und Blattziele des Bestands bleiben. Ohne lesbare
+    Quelle bleibt der Eintrag unverändert. Rückgabe: geschriebene Pfade relativ zum Paket."""
     root, ziel = Path(root), Path(ziel)
     geschrieben = []
     for stunde in manifest["stunden"]:
         for bogen in stunde["material"]:
             quelle = root / (stunde.get("einheit") or "") / bogen["name"]
-            if not bogen.get("diagnose") or not stunde.get("einheit") or not quelle.is_file():
+            if bogen.get("kind") == "loesung" or not stunde.get("einheit") or not quelle.is_file():
                 continue
-            items = eintraege(quelle.read_text(encoding="utf-8"))
-            if not items:
-                continue
-            bestand = {str(it["nr"]): it for it in bogen["diagnose"]}
-            for it in items:
-                it.update({k: v for k, v in bestand.get(it["nr"], {}).items() if k in ("tipp", "ziel")})
-            bogen["diagnose"] = items
+            items = []
+            if bogen.get("diagnose"):
+                items = eintraege(quelle.read_text(encoding="utf-8"))
+                if not items:
+                    continue
+                bestand = {str(it["nr"]): it for it in bogen["diagnose"]}
+                for it in items:
+                    it.update({k: v for k, v in bestand.get(it["nr"], {}).items() if k in ("tipp", "ziel")})
+                bogen["diagnose"] = items
             name = test_name(stunde["einheit"], bogen["name"])
             kennung = f"test-{name}"
-            stunde["uebungen"] = [u for u in stunde.get("uebungen") or [] if u["set"] != kennung]
+            if any(u["set"] == kennung for u in stunde.get("uebungen") or []):
+                stunde["uebungen"] = [u for u in stunde["uebungen"] if u["set"] != kennung]
             aufgaben = quelle.with_suffix(".test.yaml")
             if not aufgaben.is_file():
                 continue
             daten = YAML(typ="safe").load(aufgaben.read_text(encoding="utf-8"))
-            test = kompetenztest(daten, items, aufgaben.name)
-            inhalt = (json.dumps(test, ensure_ascii=False, indent=1) + "\n").encode()
-            datei = ziel / "tests" / f"{name}.json"
-            datei.parent.mkdir(exist_ok=True)
-            datei.write_bytes(inhalt)
-            geschrieben.append(datei.relative_to(ziel).as_posix())
+            if items:
+                test = kompetenztest(daten, items, aufgaben.name)
+            elif kopfuebung.ist_kopfuebung(daten):
+                test = kopfuebung.kompetenztest(daten, aufgaben.name)
+            else:
+                raise ValueError(f"{aufgaben.name}: `titel` und `aufgaben` erwartet.")
+            if not stunde.get("uebungen"):
+                stunde["uebungen"] = []
+            geschrieben.append(_eintragen(stunde, bogen, ziel, name, test, daten.get("thema")))
             for it in items:
                 it["test"] = kennung
-            stunde["uebungen"].append({
-                "set": kennung, "titel": test["titel"], "titel_alt": test["titel"],
-                "url": f"/{ziel.name}/tests/{name}.json", "pflicht": False,
-                "gruppe": bogen.get("titel") or bogen["name"], "sha256": hashlib.sha256(inhalt).hexdigest(),
-                **({"thema_alt": str(daten["thema"])} if daten.get("thema") else {})})
     return geschrieben
