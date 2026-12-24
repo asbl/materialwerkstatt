@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
@@ -167,37 +168,42 @@ def test_catalog_shares_discovery_and_metadata_after_a_save(application_without_
     application = application_without_workers
     for name in ("a.qmd", "b.qmd"):
         (tmp_path / name).write_text("---\ntitle: Blatt\n---\nWurzel\n")
+    other = tmp_path / "unverändert"
+    other.mkdir()
     application.extensions["material_runtime"].services.documents.invalidate_qmd_cache()
     client = application.test_client()
-    walks, reads = [], []
-    walk, read = catalog_module.os.walk, Path.read_text
+    scans, reads = [], []
+    scandir, read = catalog_module.os.scandir, Path.read_text
 
-    def counted_walk(*args, **kwargs):
-        walks.append(args[0])
-        return walk(*args, **kwargs)
+    def counted_scandir(directory):
+        if directory in (tmp_path, other):
+            scans.append(directory)
+        return scandir(directory)
 
     def counted_read(path, *args, **kwargs):
         if path.suffix == ".qmd":
             reads.append(path.name)
         return read(path, *args, **kwargs)
 
-    monkeypatch.setattr(catalog_module.os, "walk", counted_walk)
+    monkeypatch.setattr(catalog_module.os, "scandir", counted_scandir)
     monkeypatch.setattr(Path, "read_text", counted_read)
     assert client.get("/api/qmds").status_code == 200
-    assert len(walks) == 1
+    assert sorted(scans) == [tmp_path, other]
+    scans.clear()
     reads.clear()
     assert len(client.get("/api/search?q=wurzel").json["results"]) == 2
-    assert reads == []
-    assert len(walks) == 1
+    assert reads == [] and scans == []
     assert client.post("/api/document", json={"path": "a.qmd", "text": "Neue Wurzel"}).status_code == 200
     reads.clear()
     assert client.get("/api/qmds").status_code == 200
     assert "b.qmd" not in reads
-    assert len(walks) == 1
+    # Atomares Speichern ändert den Ordner: Nur er wird neu gelesen, alle anderen bleiben zwischengespeichert.
+    assert scans == [tmp_path]
+    scans.clear()
     # External creation is detected without waiting for TTL expiry.
     (tmp_path / "c.qmd").write_text("Wurzel")
     assert len(client.get("/api/search?q=wurzel").json["results"]) == 3
-    assert len(walks) == 2
+    assert scans == [tmp_path]
 
 
 @pytest.mark.parametrize("relative_dir", [".", "nested"])
@@ -208,15 +214,17 @@ def test_catalog_detects_file_created_during_scan(tmp_path, monkeypatch, relativ
     folder.mkdir(exist_ok=True)
     source = folder / "new.md"
     catalog = catalog_module.SourceCatalog(AppConfig(tmp_path))
-    walk = catalog_module.os.walk
+    scandir = catalog_module.os.scandir
 
-    def walk_with_new_file(root):
-        for directory, children, filenames in walk(root):
-            if Path(directory) == folder and not source.is_symlink():
-                source.symlink_to(folder / "absent.md")
-            yield directory, children, filenames
+    @contextmanager
+    def scandir_with_new_file(directory):
+        with scandir(directory) as entries:
+            listed = list(entries)
+        if directory == folder and not source.is_symlink():
+            source.symlink_to(folder / "absent.md")
+        yield listed
 
-    monkeypatch.setattr(catalog_module.os, "walk", walk_with_new_file)
+    monkeypatch.setattr(catalog_module.os, "scandir", scandir_with_new_file)
     assert catalog.sources(".md") == []
     assert catalog.sources(".md") == [source]
 
