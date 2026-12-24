@@ -94,6 +94,28 @@ def test_ungueltige_angaben_werden_gemeldet_nicht_korrigiert(lernapps, spec, tei
     assert sets == [] and len(fehler) == 1 and teil in fehler[0] and fehler[0].startswith("ab.qmd:")
 
 
+@pytest.mark.parametrize("angaben,standard,gesperrt", [
+    ({}, "F", None),
+    ({"profiles": ["F", "S"]}, "F", "Fuchs"),
+    ({"profiles": ["S", "Fuchs"]}, "S", "F"),
+    ({"profiles": ["Fuchs"]}, "Fuchs", "F"),
+    ({"timed": True}, "S", "F"),
+])
+def test_profil_passt_zum_modus(lernapps, angaben, standard, gesperrt):
+    """Ein Profil, in dem die App den Modus ausblendet, führte nur zur Übersicht statt zur Übung."""
+    manifest = lernapps / "apps/c8_punktefeld/manifest.json"
+    daten = json.loads(manifest.read_text(encoding="utf-8"))
+    daten["modes"][0].update(angaben)
+    manifest.write_text(json.dumps(daten), encoding="utf-8")
+    spec = {"app": "c8", "modus": "zerlegen", "stufe": 1}
+    sets, fehler = Uebungen(lernapps).aus_frontmatter({"uebungen": [spec]}, "ab.qmd")
+    assert fehler == []
+    assert dict(parse_qsl(urlsplit(Uebungen.url(sets[0], "klasse-05", "2026-12-09")).query))["profil"] == standard
+    if gesperrt:
+        sets, fehler = Uebungen(lernapps).aus_frontmatter({"uebungen": [{**spec, "profil": gesperrt}]}, "ab.qmd")
+        assert sets == [] and len(fehler) == 1 and f"nicht im Profil {gesperrt} (möglich: " in fehler[0]
+
+
 def test_nicht_gebaute_app_ist_ein_fehler(lernapps):
     (lernapps / "dist/c8_punktefeld.html").unlink()
     sets, fehler = Uebungen(lernapps).aus_frontmatter({"uebungen": ["c8_punktefeld/zerlegen/1"]}, "ab.qmd")

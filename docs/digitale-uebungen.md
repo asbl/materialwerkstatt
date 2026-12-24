@@ -17,7 +17,7 @@ uebungen:
     stufe: 1                    # Stufe, die der Modus kennt
     titel: "Nr. 2 a: Punktefeld zerlegen"   # optional
     pflicht: true               # optional, sonst freiwillig
-    profil: F                   # optional: F, S, Fuchs
+    profil: F                   # optional: F, S, Fuchs (sonst das leichteste, das der Modus anbietet)
     runde: 8                    # optional: Aufgaben je Runde (3–30)
   - c8_punktefeld/ergaenzen/1   # Kurzform app/modus/stufe
 ```
@@ -26,7 +26,7 @@ Die Übung erscheint in der Stunde, in der das Arbeitsblatt erscheint (gleiche R
 vorbei oder `vorab: true`, Häkchen gesetzt). Innerhalb der Stunde sind die Übungen natürlich nach
 Titel sortiert, Titel wie „Nr. 2: …“ ordnen sich also nach der Nummer. Im Zeitstrahl stehen sie
 gruppiert nach ihrem Arbeitsblatt (Manifestfeld `gruppe`); die Gruppen folgen ihrer kleinsten Nummer. Ungültige Angaben (unbekannte App, Modus oder Stufe,
-App nicht gebaut) stehen in der Vorschau unter „Übung wird nicht veröffentlicht“.
+ein Profil, in dem es den Modus nicht gibt, App nicht gebaut) stehen in der Vorschau unter „Übung wird nicht veröffentlicht“.
 
 Beim Bauen kopiert das Plugin die App-Datei nach `build/online/<klasse>/apps/`. Der Link im
 Zeitstrahl lautet `/<klasse>/apps/<app>.html?modus=…&stufe=…&lock=1&embed=1&set=…&stunde=…`;
