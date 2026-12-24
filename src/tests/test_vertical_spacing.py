@@ -21,7 +21,7 @@ def render(source, target):
 @pytest.mark.parametrize("name", ["abstand", "Abstand"])
 @pytest.mark.parametrize("distance,normalized", [
     ("1cm", "1cm"), ("0,5cm", "0.5cm"), ("2.5 mm", "2.5mm"),
-    ("12pt", "12pt"), ("0cm", "0cm"),
+    ("12pt", "12pt"), ("0cm", "0cm"), ("-1,5mm", "-1.5mm"),
 ])
 def test_vertical_spacing_between_paragraphs(target, name, distance, normalized):
     result = render(f"Davor\n\n[{name} {distance}]\n\nDanach", target)
@@ -35,10 +35,10 @@ def test_vertical_spacing_between_paragraphs(target, name, distance, normalized)
 
 @pytest.mark.parametrize("target", ["typst", "latex"])
 @pytest.mark.parametrize("marker", [
-    "[abstand]", "[abstand -1cm]", "[abstand abc]", "[abstand 1]",
+    "[abstand]", "[abstand -cm]", "[abstand abc]", "[abstand 1]",
     "[abstand 1.2.3cm]", "[abstand 1in]",
 ])
 def test_invalid_vertical_spacing_produces_helpful_error(target, marker):
     result = render(marker, target)
     assert result.returncode != 0
-    assert "Abstand: Bitte einen nicht negativen Abstand" in result.stderr
+    assert "Abstand: Bitte einen Abstand in cm, mm oder pt angeben" in result.stderr
