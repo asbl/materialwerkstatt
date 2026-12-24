@@ -7,7 +7,7 @@ import { recognizeElement } from "./shape-recognition";
 import { elementsInPolygon, polygonArea } from "./lasso";
 
 import { captureScene, sameSceneVersion, sameReferences, sameContent, validateScene } from "./scene-state";
-import { onlineDeckUrl } from "./online-deck.js";
+import { onlineDeckUrl, onlineSaveUrl } from "./online-deck.js";
 import { sortSlides, newSlide, isBackground, duplicateSlide } from "./slide-tools";
 import { DrawingOptions, Dropup, GeometryGuide, Icon } from "./DrawingTools";
 import { PresentationScene, belongsToSlide, solutionStep } from "./presentation-scene";
@@ -590,7 +590,10 @@ export default function App() {
         else setLoadError("Deck konnte nicht geladen werden.");
         return;
       }
-      applyScene(scene, decodeURIComponent(url.pathname.split("/").pop()));
+      // ?entwurf= hält lokale Sicherungen mehrerer gleichnamiger Fassungen getrennt.
+      const entwurf = new URLSearchParams(window.location.search).get("entwurf");
+      applyScene(scene, decodeURIComponent(url.pathname.split("/").pop()),
+        entwurf ? { draftIdentity: `copy:${entwurf}` } : {});
     };
     fetch(url, { mode: "same-origin", credentials: "same-origin", cache: "no-cache" })
       .then(response => {
@@ -811,6 +814,30 @@ export default function App() {
       setDirtyState(newer);
       if (!newer) await draftControlsRef.current?.clearSaved();
     };
+    const saveTarget = materialPathRef.current ? null : onlineSaveUrl(
+      new URLSearchParams(window.location.search).get("save"), window.location.href);
+    if (saveTarget) {
+      savingRef.current = true;
+      setSaveState("saving");
+      try {
+        const response = await fetch(saveTarget, {
+          method: "POST", mode: "same-origin", headers: { "Content-Type": "application/json" }, body: scene,
+        });
+        if (!response.ok) {
+          const detail = await response.json().then(data => data.detail, () => null);
+          throw new Error(detail || (response.status === 404 ? "Adresse abgelaufen, bitte neu öffnen" : `HTTP ${response.status}`));
+        }
+        await markSaved();
+        setSaveState("saved");
+        return true;
+      } catch (error) {
+        setSaveState("error");
+        setNotice(`Speichern fehlgeschlagen: ${error.message || "unbekannte Ursache"}`);
+        return false;
+      } finally {
+        savingRef.current = false;
+      }
+    }
     if (!materialPathRef.current) {
       const url = URL.createObjectURL(new Blob([scene], { type: "application/json" }));
       const a = document.createElement("a");
@@ -1413,7 +1440,9 @@ export default function App() {
     ? annotationsMode
       ? "Nur Anmerkungen separat speichern (Strg+S); das Deck bleibt unberührt"
       : "Gesamte Szene in die Deck-Datei speichern (Strg+S)"
-    : "Als .excalidraw speichern (Strg+S)";
+    : onlineSaveUrl(new URLSearchParams(window.location.search).get("save"), window.location.href)
+      ? "Eigene Fassung in Classroom speichern (Strg+S)"
+      : "Als .excalidraw speichern (Strg+S)";
   const saveLabel =
     saveState === "saving"
       ? "Speichert …"
