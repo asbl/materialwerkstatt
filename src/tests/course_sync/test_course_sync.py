@@ -128,6 +128,22 @@ print("quadrat")
         self.assertIn("[[[PYTHON_QUESTION:12eck]]]", rendered_source)
         self.assertIn("[[[PYTHON_QUESTION:quadrat]]]", rendered_source)
 
+    def test_sql_question_keeps_database_from_mdx(self) -> None:
+        source = (
+            '<SQLQuestion identifier="s1" title="IN" database="{db}" gradingMethod="bySolution" />\n\n'
+            "```sql question:s1 solution\nSELECT name FROM world\n```\n"
+        )
+        hashes = set()
+        for database in ("world23", "movie"):
+            (self.course_dir / "index.mdx").write_text(source.format(db=database), encoding="utf-8")
+            question = parse_course(self.course_dir)[1][0]
+            self.assertEqual(
+                build_h5p_content(question)["databaseSettings"],
+                {"select_db": "from_defaults", "selectDatabase": database},
+            )
+            hashes.add(compute_question_hash(question))
+        self.assertEqual(len(hashes), 2, "Eine andere Datenbank muss das Paket neu bauen.")
+
     def test_parse_course_defaults_plain_python_questions_to_skulpt(self) -> None:
         (self.course_dir / "index.mdx").write_text(
             """# Python Kurs

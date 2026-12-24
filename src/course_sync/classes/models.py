@@ -50,6 +50,7 @@ class CourseActivity(H5PContentsMixin):
     pre_code: str = ""
     post_code: str = ""
     grading_method: str = "please_choose"
+    database: str = ""
     due_date: str = ""
     show_console: bool = True
     allow_adding_files: bool = False
