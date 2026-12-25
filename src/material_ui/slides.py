@@ -233,9 +233,10 @@ class SlidesService:
         design = resolved_slide_design(text, source, self.config.root)
         digest = hashlib.sha256((render_content(text, source) + json.dumps(design, sort_keys=True, ensure_ascii=False)).encode('utf-8'))
         from material_core.publication_assets import has_private_blocks
+        from material_renderer import resource_path
         if has_private_blocks(text):
             digest.update(b"public-content-v1")
-            digest.update((Path(__file__).parents[1] / "material_core/public_content.lua").read_bytes())
+            digest.update(resource_path("public_content.lua").read_bytes())
         dependencies = set()
 
         def visit(blocks):

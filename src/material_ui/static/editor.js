@@ -1,5 +1,5 @@
 // Adapter zwischen der Anwendung und dem CodeMirror-6-Editor-Bundle
-// (`static/editor.bundle.js`, gebaut aus `src/editor-app/`). Der Adapter hält
+// (`src/material_editor/static/editor.bundle.js`, gebaut aus `src/editor-app/`). Der Adapter hält
 // die Anwendungsschnittstelle stabil: Text lesen/schreiben, Speichern und
 // Rendern auslösen, Status pflegen. Faltung, Hervorhebung, Autovervoll-
 //ständigung, Suche/Ersetzen und Undo liegen im Bundle.
@@ -21,7 +21,7 @@ export function createEditorController({
 
   function initEditorExtensions() {
     if (!window.MaterialEditor) {
-      setStatus("Editor-Bundle fehlt. Bitte `npm run build` in src/editor-app ausführen und neu laden.", "error");
+      setStatus("Editor-Bundle fehlt. Bitte `inv editor-bundle` ausführen und neu laden.", "error");
       return;
     }
     editor = window.MaterialEditor.create(elements.editorHost, {

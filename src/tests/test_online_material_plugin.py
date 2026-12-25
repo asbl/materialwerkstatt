@@ -1266,6 +1266,41 @@ def test_stage_materials_qmd_html_und_quelle_ins_paket(tmp_path):
     assert eintrag["url"] == m["url"] and eintrag["quelle"] == m["quelle"]
 
 
+def test_arbeitsblatt_liefert_bereinigte_quelle_mit_pdf_ins_paket(tmp_path):
+    assert publication.quelle_frei("worksheet", True, "eigen", None)
+    assert not publication.quelle_frei("worksheet", True, "eigen", False)
+    assert not publication.quelle_frei("worksheet", True, "", None)
+    assert not publication.quelle_frei("worksheet", False, "eigen", True)
+    assert not publication.quelle_frei("qmd", True, "eigen", None)
+
+    source = tmp_path / "unterricht/ab_plus.qmd"
+    source.parent.mkdir(parents=True)
+    source.write_text("---\ntitle: Plus\nauthor: Privat\n---\n# Aufgabe\n\n::: {.solution}\nGEHEIM\n:::\n", encoding="utf-8")
+    pdf = tmp_path / "build/pdf/ab_plus.pdf"
+    pdf.parent.mkdir(parents=True)
+    pdf.write_bytes(b"%PDF-plus")
+    u = unit(data={"titel": "A", "thema": "T", "fertig": True, "einsatz": [{"datum": "2026-12-01"}]})
+    meta = {"ab_plus.qmd": {"titel": "Plus", "online": True, "pdf": "build/pdf/ab_plus.pdf", "quelle": "unterricht/ab_plus.qmd"}}
+    candidates = publication.collect_candidates([entry(u, {"ab_plus.qmd": {"kind": "worksheet"}}, meta)], TODAY)
+    manifest = publication.build_manifest("klasse-05", candidates, {}, {}, {}, "2026-12-04T10:00:00+00:00")
+    target = tmp_path / "build/online/klasse-05"
+    publication.stage_materials(tmp_path, target, manifest)
+
+    item = manifest["stunden"][0]["material"][0]
+    assert "url" not in item and item["quelle"].startswith("lehrkraft/") and item["quelle"].endswith("ab_plus.qmd")
+    assert item["renderpaket"].startswith("lehrkraft/")
+    text = (target / item["quelle"]).read_text(encoding="utf-8")
+    assert "# Aufgabe" in text and "GEHEIM" not in text and "Privat" not in text
+    assert {a["role"] for a in item["artifacts"]} == {"pdf", "quelle", "renderpaket"}
+    assert item["renderpaket"].endswith(".render.zip")
+    assert item["hashes"]["renderpaket"] == publication.file_hash(target / item["renderpaket"])
+    with zipfile.ZipFile(target / item["renderpaket"]) as paket:
+        paketmanifest = json.loads(paket.read("manifest.json"))
+        assert paketmanifest["schema"] == "material-renderer.bundle/1"
+        assert b"GEHEIM" not in paket.read(paketmanifest["source"])
+    assert item["sha256"] == item["hashes"]["pdf"]
+
+
 def test_stage_materials_qmd_erhaelt_verzeichnisse_und_prueft_kollisionen(tmp_path):
     from copy import deepcopy
 

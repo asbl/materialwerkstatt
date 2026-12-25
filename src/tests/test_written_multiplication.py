@@ -120,8 +120,8 @@ Text
 def test_editor_validates_written_model_options():
     script=f'''
 import assert from 'node:assert/strict';
-import {{SHORTCUTS}} from {(ROOT / 'src/material_ui/static/shortcuts.js').as_uri()!r};
-import {{shortcutFields, shortcutErrors}} from {(ROOT / 'src/material_ui/static/shortcut-options.js').as_uri()!r};
+import {{SHORTCUTS}} from {(ROOT / 'src/editor-app/src/shortcuts.js').as_uri()!r};
+import {{shortcutFields, shortcutErrors}} from {(ROOT / 'src/editor-app/src/shortcut-options.js').as_uri()!r};
 const item=SHORTCUTS.find(i=>i.id==='modell-schriftlich');
 const fields=shortcutFields(item), values=fields.map(f=>f.value);
 assert.deepEqual(fields[1].choices,['ja','nein']);

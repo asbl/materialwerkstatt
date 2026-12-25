@@ -30,7 +30,8 @@ import { createEditorController } from "./editor.js";
 import { createTemplateController } from "./templates.js";
 import { createModalController } from "./modals.js";
 import { createThemeController } from "./theme.js";
-import { createShortcutController, SHORTCUTS } from "./shortcuts.js";
+// Editor und Shortcut-Katalog kommen aus dem gemeinsamen Paket material-editor.
+const { createShortcutController, SHORTCUTS } = window.MaterialEditor;
 import { createPickerController } from "./picker.js";
 import { createRenderPanelController } from "./render-panel.js";
 import { createJobsController } from "./jobs-panel.js";

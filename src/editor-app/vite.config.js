@@ -8,7 +8,8 @@ export default {
       formats: ["iife"],
       fileName: () => "editor.bundle.js"
     },
-    outDir: resolve(__dirname, "../material_ui/static"),
+    // Ein Artefakt für Material-UI (offline) und Classroom (online).
+    outDir: resolve(__dirname, "../material_editor/static"),
     emptyOutDir: false,
     minify: true,
     sourcemap: false

@@ -47,6 +47,7 @@ audit/
 /.vscode/
 # Present-App (inv deck-present): Build-Output wird lokal erzeugt
 /src/excalideck/present/dist/
+/packages/material-editor/dist/
 
 # --- Zugangsdaten ------------------------------------------------------------------------
 # Lokale Zugangsdaten (Moodle u.a.) -- niemals committen, .env.example bleibt versioniert

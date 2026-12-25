@@ -141,7 +141,7 @@ Die Berührungspunkte im Einzelnen:
 | Neue-Dokument-Typ | `newKursFields` in `index.html`, `static/new-document.js` | eigener Zweig im Anlage-Dialog („Kurs (H5P)“) |
 | Index-Einträge | `static/picker.js` (`courseEntryForPath`) | Ordnerliste (`navigation.js`), Tabs und Wiederherstellung offener Tabs (`static/tabs.js`, `app.js`) |
 | Desktop-Starter | `desktop.py`, `static/windows.js` | öffnet Kurs-MDX (`index.mdx`, `chapters/*.mdx`) als Kursansicht über `?path=` |
-| Kurs-Shortcuts | `static/shortcuts.js` | eigener Baustein-Katalog im Kursmodus |
+| Kurs-Shortcuts | `src/editor-app/src/shortcuts.js` | eigener Baustein-Katalog im Kursmodus |
 | Tests | `src/tests/test_material_ui*.py` | Kurs-Speichern/-Konflikte, H5P-Startup u. a.; ziehen mit bzw. laufen gegen das Plugin weiter |
 
 **Vorhandene Infrastruktur, an der Plugins andocken (nutzen statt neu bauen)**
@@ -390,7 +390,7 @@ Abbildung des Inventars auf die Haken (Zustand nach M2/M4):
 | Kursmodus-Zweige in `editor.js`, `document-session.js`, `render-panel.js`, `chat-panel.js` | bleiben im Kern, fragen aber den aktiven Workspace-Modus statt `state.course.kursMode` (Schnittstelle `ownedMode(path)`). Draft-`localStorage`-Schlüssel bleiben unverändert – keine Datenverluste | Editor- und Session-Module |
 | `preview.prewarm()` beim Serverstart | `ctx.lifecycle.on_start(...)`, nur wenn das Plugin aktiviert ist | `app.py`, `plugins/kurse` |
 | Desktop-Starter öffnet Kurs-MDX als Kursansicht | unverändert – der Starter reicht `?path=` weiter; die Auflösung übernimmt der registrierte Path-Resolver im Frontend | `desktop.py` unverändert |
-| Kurs-Shortcuts | `ctx.shortcuts.kind("kurs")` – pluginspezifischer Baustein-Katalog im Kursmodus | `static/shortcuts.js` |
+| Kurs-Shortcuts | `ctx.shortcuts.kind("kurs")` – pluginspezifischer Baustein-Katalog im Kursmodus | `src/editor-app/src/shortcuts.js` |
 | Kurs-Tests | ziehen nach `src/tests/test_plugins_kurse.py` (u. a. Kurs-Speichern/-Konflikte, H5P-Startup) | `src/tests/` |
 
 Was bewusst nicht passiert: Die Remote-Moodle-Grenzregel für KI-Agenten bleibt

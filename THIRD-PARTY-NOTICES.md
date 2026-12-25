@@ -34,7 +34,7 @@ Die Schriften duerfen mit Software gebuendelt, aber nicht allein verkauft werden
 
 - `src/course_sync/vendor/h5p-cli-1.1.5.tgz`: npm-Paket `h5p-cli`, MIT, (c) H5P Group.
   Der Lizenztext liegt im Archiv unter `package/LICENSE`; siehe `src/course_sync/vendor/NOTICE`.
-- `src/material_ui/static/editor.bundle.js`: erzeugtes Bundle (Vite) aus `src/editor-app/`;
+- `src/material_editor/static/editor.bundle.js`: erzeugtes Bundle (Vite) aus `src/editor-app/`;
   enthaelt CodeMirror 6 (MIT, (c) Marijn Haverbeke und andere).
 - `src/excalideck/present/`: baut gegen Excalidraw (MIT), `@excalimath/core`, React (MIT).
   Das Build-Ergebnis `dist/` ist nicht versioniert.

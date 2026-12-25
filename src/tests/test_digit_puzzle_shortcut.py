@@ -80,8 +80,8 @@ def test_latex_uses_the_same_diagram_as_an_embedded_pdf(tmp_path):
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='Node fehlt')
 def test_editor_shortcut_configuration_matches_filter_parameters():
-    shortcuts = (ROOT / 'src/material_ui/static/shortcuts.js').as_uri()
-    options = (ROOT / 'src/material_ui/static/shortcut-options.js').as_uri()
+    shortcuts = (ROOT / 'src/editor-app/src/shortcuts.js').as_uri()
+    options = (ROOT / 'src/editor-app/src/shortcut-options.js').as_uri()
     code = f'''
 import assert from 'node:assert/strict';
 import {{ SHORTCUTS }} from {json.dumps(shortcuts)};

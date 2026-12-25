@@ -40,7 +40,9 @@ kennt ihn) — kein paralleles Kind erfinden:
 
 Regeln (Server, PR #23 und Review-Korrekturen): `qmd` benötigt `url`; `presentation`
 benötigt mindestens `pdf` oder `url`, beide sind auch gemeinsam möglich. `quelle` ist
-optional und wird nur nach gesonderter Freigabe mit `online_quelle: true` ausgeliefert.
+optional. Arbeitsblätter mit `online: true` und freier Lizenz liefern sie immer mit, damit
+Lehrkräfte in Classroom eine eigene Fassung anlegen können; `online_quelle: false` schließt
+ein Blatt aus. Dokumente und Folien liefern sie nur mit `online_quelle: true`.
 `public_qmd()` übernimmt dabei nur öffentliche Kopfangaben und entfernt HTML-Kommentare;
 der freigegebene Lesetext bleibt erhalten. Lokale Referenzen müssen im Paket vorhanden
 sein, externe HTTP(S)-Verweise bleiben Links. Excalideck benötigt zusätzlich das lokale

@@ -6,8 +6,9 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from flask import Flask, url_for
+from flask import Flask, Response, url_for
 
+import material_editor
 from material_core.dotenv import load_dotenv_file
 from material_ui.config import AppConfig
 from material_ui.desktop import application_version
@@ -96,6 +97,15 @@ def create_app(runtime: RuntimeState | None = None, config: AppConfig | None = N
     desktop_version = application_version()
     app.config["MATERIAL_ASSET_VERSION"] = desktop_version
 
+    @app.get("/material-editor/editor.bundle.js")
+    def editor_bundle():
+        # Dieselbe Datei, die Classroom als Paket installiert.
+        return Response(
+            material_editor.bundle_path().read_bytes(),
+            mimetype="text/javascript; charset=utf-8",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
     @app.context_processor
     def asset_context():
         def asset_url(filename):
@@ -108,7 +118,8 @@ def create_app(runtime: RuntimeState | None = None, config: AppConfig | None = N
                                    asset_url(path.relative_to(static_root).as_posix())
                                    for path in static_root.rglob("*.js")}}
             app.extensions["material_module_imports"] = imports
-        return {"asset_url": asset_url, "module_imports": imports}
+        return {"asset_url": asset_url, "module_imports": imports,
+                "editor_bundle_url": f"/material-editor/editor.bundle.js?v={material_editor.bundle_version()}"}
 
     runtime = app.extensions["material_runtime"]
     register_server_routes(app, runtime, desktop_version)

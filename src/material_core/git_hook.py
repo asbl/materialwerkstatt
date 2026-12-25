@@ -46,7 +46,7 @@ def find_python(code):
                   code / ".venv/bin/python", sys.executable)
     for python in candidates:
         if python and Path(python).is_file():
-            probe = subprocess.run([str(python), "-I", "-c", "import ruamel.yaml"], capture_output=True)
+            probe = subprocess.run([str(python), "-I", "-c", "import ruamel.yaml, material_renderer"], capture_output=True)
             if probe.returncode == 0:
                 return str(python)
     return None
@@ -73,7 +73,7 @@ def main():
     code = find_code(root)
     python = code and find_python(code)
     if not python:
-        missing = "Python mit ruamel.yaml" if code else "Material-UI zu diesem Ordner (Einstellungen, Reiter Ordner)"
+        missing = "Python mit ruamel.yaml und material-renderer" if code else "Material-UI zu diesem Ordner (Einstellungen, Reiter Ordner)"
         print(f"Konventionspruefung nicht moeglich: {missing} nicht gefunden.\n"
               "Commit abgebrochen; bewusst ohne Pruefung mit `git commit --no-verify`.", file=sys.stderr)
         return 1
