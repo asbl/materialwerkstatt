@@ -42,7 +42,7 @@ jobs:
         working-directory: src/excalideck/present
       - run: inv oss-pruefen
       # Tests, die private Kursinhalte oder H5P-Libraries brauchen, ueberspringen sich mit Begruendung.
-      - run: python -m pytest -p xdist -n auto -q -rfEs
+      - run: python -m pytest -p xdist -n auto -q -rfEs --durations=60 --durations-min=1
   praesentation:
     # Eigener Job: braucht weder LaTeX noch LibreOffice und muss nicht auf die Testsuite warten.
     runs-on: ubuntu-latest
