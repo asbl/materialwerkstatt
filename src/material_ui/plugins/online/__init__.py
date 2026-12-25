@@ -88,7 +88,7 @@ class PublicationPlan:
         test_yaml = {}
         for day in source["stunden"]:
             for item in day["material"]:
-                if not item.get("diagnose"):
+                if item.get("kind") == "loesung":
                     continue
                 quelle = root / (day.get("einheit") or "") / item["name"]
                 aufgaben = quelle.with_suffix(".test.yaml")
