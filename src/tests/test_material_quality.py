@@ -245,7 +245,8 @@ def test_browser_offline_and_notes(application, tmp_path, monkeypatch):
         browser = pw.chromium.launch()
         page = browser.new_page()
         page.set_default_timeout(7000)
-        page.goto(url, wait_until='networkidle')
+        # Nicht auf networkidle warten: Der PDF-Rahmen wird headless abgebrochen und gilt dann nie als fertig.
+        page.goto(url, wait_until='domcontentloaded')
         page.locator('#viewButton-units').click()
         card = page.locator(f'[data-unit-path="{folder}"]')
         if card.get_attribute("open") is None:

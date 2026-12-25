@@ -2059,7 +2059,8 @@ def test_browser_unit_planning_creates_and_cancels_lesson(app_with_kalender):
         browser = pw.chromium.launch(headless=True)
         page = browser.new_page()
         page.add_init_script('localStorage.setItem("material-ui:active-view", "units")')
-        page.goto(url, wait_until='networkidle')
+        # Nicht auf networkidle warten: Ein abgebrochener PDF-Rahmen gilt headless nie als fertig.
+        page.goto(url, wait_until='domcontentloaded')
         page.wait_for_selector('.unit-plan-assigned', state='attached')
         assert page.locator('[data-groups] > .unit-plan-day').count() == 0
         assert page.locator('.unit-planning').count() == 0
@@ -2090,7 +2091,7 @@ def test_browser_unit_planning_creates_and_cancels_lesson(app_with_kalender):
             key=f'free-{hour}', title='05C MA', start=f'{tomorrow}T{hour}:00:00+01:00',
             end=f'{tomorrow}T10:00:00+01:00', startDate=tomorrow, endDate=tomorrow,
         ) for hour in ['08', '09']]])
-        page.reload(wait_until='networkidle')
+        page.reload(wait_until='domcontentloaded')
         free_day = page.locator('[data-groups] > .unit-plan-day')
         free_day.wait_for()
         assert free_day.count() == 1
