@@ -43,6 +43,7 @@ Repository = "https://github.com/asbl/materialwerkstatt"
 [project.optional-dependencies]
 dev = [
   "pytest>=8,<10",
+  "pytest-xdist>=3.6,<4",
   # Die Kalendertests bauen Fehlerobjekte von requests nach (caldav 3 bringt es nicht mehr mit).
   "requests>=2,<3",
 ]
