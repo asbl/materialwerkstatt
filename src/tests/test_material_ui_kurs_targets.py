@@ -230,7 +230,8 @@ def test_target_routes_create_list_update(tmp_path, monkeypatch):
 
 
 def test_browser_adds_and_edits_target_in_sync_view(tmp_path, monkeypatch):
-    sync_api = pytest.importorskip("playwright.sync_api")
+    pytest.importorskip("playwright.sync_api")
+    from geteilter_browser import sync_playwright
     import material_ui.app as material_app
     from test_material_ui import LiveServer, free_port
 
@@ -242,7 +243,7 @@ def test_browser_adds_and_edits_target_in_sync_view(tmp_path, monkeypatch):
     (course_dir / "chapters" / "k1.mdx").write_text("# Kapitel 1\n", encoding="utf-8")
     app = material_app.create_app()
     try:
-        with LiveServer(app, free_port()) as url, sync_api.sync_playwright() as playwright:
+        with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page()
             page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
