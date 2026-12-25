@@ -1133,6 +1133,22 @@ def test_revision_beruecksichtigt_test_yaml(tmp_path, bogen):
     assert plan.revision(tmp_path) == vorher
 
 
+def test_kompetenztest_ueben_verweis_je_nummer(tmp_path):
+    """`ueben` im .test.yaml landet je Kompetenz im Test (Lernapp nach einem Fehler)."""
+    ordner = tmp_path / "unterricht/thema/einheit"
+    ordner.mkdir(parents=True)
+    (ordner / "selbstdiagnose.qmd").write_text("## 1 Zahlen\n", encoding="utf-8")
+    yaml_datei = ordner / "selbstdiagnose.test.yaml"
+    yaml_datei.write_text(
+        "titel: Teste dich\nueben:\n  1: {app: c3_einmaleins, modus: blitz, stufe: 3}\n"
+        "nummern:\n  1:\n    - {typ: auswahl, text: 2 + 2, optionen: [{text: '4', richtig: true}]}\n",
+        encoding="utf-8")
+    items = diagnose.eintraege((ordner / "selbstdiagnose.qmd").read_text(encoding="utf-8"))
+    test = diagnose.kompetenztest(YAML(typ="safe").load(yaml_datei.read_text(encoding="utf-8")),
+                                  items, yaml_datei.name)
+    assert test["kompetenzen"][0]["ueben"] == {"app": "c3_einmaleins", "modus": "blitz", "stufe": 3}
+
+
 def test_ist_selbstdiagnose_nach_name_oder_frontmatter():
     assert publication.ist_selbstdiagnose("selbstdiagnose.qmd")
     assert not publication.ist_selbstdiagnose("selbstdiagnose_loesungen.qmd")

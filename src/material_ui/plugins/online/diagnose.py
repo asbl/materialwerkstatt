@@ -87,6 +87,8 @@ def kompetenztest(quelle: dict, items: list[dict], datei: str) -> dict:
     if not isinstance(nummern, dict) or not nummern or not isinstance(quelle.get("titel"), str):
         raise ValueError(f"{datei}: `titel` und `nummern` erwartet.")
     aufgaben = {str(nr): liste for nr, liste in nummern.items()}
+    ueben = {str(nr): wert for nr, wert in (quelle.get("ueben") or {}).items()} \
+        if isinstance(quelle.get("ueben"), dict) else {}
     bogen_nummern = {it["nr"] for it in items}
     unbekannt = aufgaben.keys() - bogen_nummern
     if unbekannt:
@@ -96,6 +98,12 @@ def kompetenztest(quelle: dict, items: list[dict], datei: str) -> dict:
         raise ValueError(f"{datei}: Nummern ohne Aufgaben: {', '.join(sorted(fehlend))}")
     if any(not isinstance(liste, list) or not liste for liste in aufgaben.values()):
         raise ValueError(f"{datei}: Jede Nummer braucht mindestens eine Aufgabe.")
+    if ueben.keys() - bogen_nummern:
+        raise ValueError(f"{datei}: Übungsverweise für unbekannte Nummern: "
+                         f"{', '.join(sorted(ueben.keys() - bogen_nummern))}")
+    for nr, wert in ueben.items():
+        if not isinstance(wert, dict) or set(wert) != {"app", "modus", "stufe"}:
+            raise ValueError(f"{datei}, Nr. {nr}: `ueben` braucht app, modus und stufe.")
     kompetenzen = []
     for it in items:
         saetze, benutzt, liste = it.get("kompetenzen") or [], set(), []
@@ -112,7 +120,8 @@ def kompetenztest(quelle: dict, items: list[dict], datei: str) -> dict:
         if fehlt:
             raise ValueError(f"{datei}, Nr. {it['nr']}: Keine Aufgabe zu „{saetze[min(fehlt) - 1]}“")
         kompetenzen.append({"id": it["nr"], "titel": it["text"], "aufgaben": liste,
-                            **({"tipp": it["tipp"]} if it.get("tipp") else {})})
+                            **({"tipp": it["tipp"]} if it.get("tipp") else {}),
+                            **({"ueben": ueben[it["nr"]]} if it["nr"] in ueben else {})})
     return {"schema": "classroom.test/1", "titel": quelle["titel"], "kompetenzen": kompetenzen}
 
 
