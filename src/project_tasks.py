@@ -518,7 +518,7 @@ def build_assets(_ctx) -> None:
 
 @task(name="editor-bundle")
 def editor_bundle(_ctx) -> None:
-    """Build the CodeMirror editor bundle for material-ui (src/editor-app -> static/editor.bundle.js)."""
+    """Build the shared editor bundle (src/editor-app -> src/material_editor/static/editor.bundle.js)."""
     _run(["npm", "run", "build"], cwd=CODE_DIR / "src" / "editor-app")
 
 

@@ -1,0 +1,18 @@
+# Nur der gemeinsame Editor, ohne die Abhängigkeiten der Materialwerkstatt (siehe README.md).
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "material-editor"
+version = "0.1.0"
+description = "Gemeinsamer QMD-Editor mit Shortcut-Katalog für Materialwerkstatt und Classroom."
+license = "MIT"
+requires-python = ">=3.12"
+
+[tool.setuptools]
+packages = ["material_editor"]
+package-dir = { "" = "../../src" }
+
+[tool.setuptools.package-data]
+material_editor = ["static/*"]

@@ -32,6 +32,7 @@ dependencies = [
   "PyYAML>=6,<7",
   "ruamel.yaml>=0.18,<0.20",
   "pymupdf>=1.24,<3",
+  "material-renderer @ https://github.com/asbl/material-renderer/archive/d8ad502ca5a035a17fb88c53168c6ea2d9d1a014.tar.gz",
   "numpy>=1.26,<3",
   "httpx>=0.27,<1",
   "mcp>=2,<3",
@@ -67,11 +68,12 @@ course-sync = "course_sync.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["course_sync*", "material_ui*", "wissensbasis*", "material_core*", "excalideck*"]
+include = ["course_sync*", "material_ui*", "material_editor*", "wissensbasis*", "material_core*", "excalideck*"]
 
 [tool.setuptools.package-data]
 "course_sync.classes" = ["templates/*.html"]
 "material_ui" = ["templates/*.html", "static/*", "plugins/*/plugin.json", "plugins/*/assets/*"]
+"material_editor" = ["static/*"]
 "material_core" = ["*.json", "*.lua"]
 
 

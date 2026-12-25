@@ -1,6 +1,6 @@
-// CodeMirror-6-Editor fuer die Material-UI. Wird per Vite als
-// `static/editor.bundle.js` gebaut (IIFE, global `MaterialEditor`) und von
-// `static/editor.js` als Adapter angebunden. Die Bedienoberflaeche
+// CodeMirror-6-Editor fuer Material-UI und Classroom. Wird per Vite als
+// `src/material_editor/static/editor.bundle.js` gebaut (IIFE, global `MaterialEditor`).
+// Die Material-UI bindet ihn ueber `static/editor.js` als Adapter an. Die Bedienoberflaeche
 // (Bausteine, Statustext, Speichern/Rendern) bleibt in den ungebauten
 // Modulen; dieser Bundle erhält sie als Optionen.
 import { EditorView, Decoration, ViewPlugin, keymap, lineNumbers, highlightActiveLine, drawSelection } from "@codemirror/view";
@@ -10,6 +10,16 @@ import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { codeFolding, foldGutter, foldService, foldEffect, unfoldEffect, foldedRanges, foldable, bracketMatching, indentUnit } from "@codemirror/language";
 import { autocompletion, closeBrackets, closeCompletion } from "@codemirror/autocomplete";
 import { diagnosticsEffect, diagnosticsField } from "./diagnostics.js";
+import { SHORTCUTS, SHORTCUT_TAGS, createShortcutController } from "./shortcuts.js";
+import { shortcutFields, configuredShortcut, shortcutErrors, showShortcutOptions } from "./shortcut-options.js";
+import { SHORTCUT_EXAMPLES } from "./shortcut-examples.js";
+import editorCss from "./editor.css?inline";
+
+export {
+  SHORTCUTS, SHORTCUT_TAGS, SHORTCUT_EXAMPLES,
+  shortcutFields, configuredShortcut, shortcutErrors, showShortcutOptions,
+  createShortcutController
+};
 
 const AUTOCOMPLETE_TRIGGER = /\[([A-Za-zÄÖÜäöü][A-Za-z0-9-]*)$/;
 const AUTOCOMPLETE_LIMIT = 8;
@@ -314,6 +324,25 @@ function editorPhrases() {
   };
 }
 
+const editorStyles = new CSSStyleSheet();
+editorStyles.replaceSync(editorCss);
+
+// `isolated` legt den Editor in ein Shadow-DOM. Nur dort bindet CodeMirror seine Stile als
+// Stylesheet-Objekt statt als <style> ein. <style> sperrt die CSP von Classroom.
+function editorParent(host, isolated) {
+  let parent = host;
+  if (isolated) {
+    parent = document.createElement("div");
+    parent.className = "editor-host";
+    host.attachShadow({ mode: "open" }).append(parent);
+  }
+  const root = parent.getRootNode();
+  if (!root.adoptedStyleSheets.includes(editorStyles)) {
+    root.adoptedStyleSheets = [...root.adoptedStyleSheets, editorStyles];
+  }
+  return parent;
+}
+
 export function create(host, options = {}) {
   const shortcuts = options.shortcuts || [];
   const normalizeSearch = options.normalizeSearch || ((value) => value.toLowerCase());
@@ -428,7 +457,7 @@ export function create(host, options = {}) {
   }
 
   const view = new EditorView({
-    parent: host,
+    parent: editorParent(host, options.isolated),
     state: EditorState.create({ doc: "", extensions: buildExtensions() })
   });
 

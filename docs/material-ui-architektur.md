@@ -129,7 +129,7 @@ Der Rahmen der Oberfläche folgt wenigen Regeln, die für neue Ansichten und Plu
   der letzten Einheit klappen bis auf die nächsten fünf hinter „N weitere offene Stunden anzeigen“.
 - **Frontmatter im Editor eingeklappt.** Frontmatter ab fünf Zeilen ist beim Öffnen eingeklappt
   („Metadaten · Titel“); kürzeres bleibt sichtbar. Der Editor wird aus `src/editor-app` mit
-  `npm run build` gebaut.
+  `inv editor-bundle` gebaut.
 - **PDF-Vorschau mit einer Leiste.** Die Leiste des eingebauten PDF-Viewers ist ausgeblendet
   (`#toolbar=0&navpanes=0`); „PDF im Tab öffnen“ öffnet die volle Bedienung (Seiten, Zoom, Suche, Drucken).
 - **Schmale Fenster.** Unter 1200 px ist der Index eine Schublade mit abgedunkeltem Hintergrund; ein
@@ -166,3 +166,19 @@ Helle und dunkle Paletten sind getrennt wählbar, dazu eine Akzentfarbe:
   zurück. Der Umschalter im Kopfmenü wechselt weiterhin nur die Betriebsart.
 - Neue Paletten oder Akzente brauchen einen Eintrag im Katalog und einen Block in
   `app-themes.css`; `test_material_ui_chrome.py` vergleicht beides.
+
+## Gemeinsame Render-Engine und Online-Arbeitsblattkopien
+
+Die Build-Implementierung liegt im eigenständigen Paket `material-renderer`. Die bisherigen
+`material_core`-Module sind Kompatibilitäts-Aliase auf dieses Paket; Lua-Filter und Vorlagen
+haben ebenfalls nur eine kanonische Ablage. Die Werkstatt setzt `MATERIAL_RENDERER_SUPPORT`
+auf ihren freigegebenen Support-Bestand und `MATERIAL_RENDERER_DESIGNS` auf ihren Designkatalog.
+
+Beim Veröffentlichen eines Arbeitsblatts mit freigegebener `quelle` erzeugt
+`plugins/online/publication.py` zusätzlich ein optionales `renderpaket` nach Schema
+`material-renderer.bundle/1`. Es enthält die portable bereinigte QMD, erlaubte Assets und ein
+validiertes Profil. Dasselbe portable QMD wird als `quelle` abgelegt. Private `_local`-Inhalte
+und beliebige Filter werden nicht kopiert; öffentliche Fallbacks und nicht paketierbare
+Abhängigkeiten werden als Warnung beziehungsweise Fehler sichtbar. Classroom rendert damit
+über den separaten `material-renderer`-Dienst dieselbe Engine wie die Werkstatt, ohne eine
+zweite Implementierung zu besitzen.

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import importlib.util
 import json
 import os
 import re
@@ -312,6 +313,16 @@ class CliChatProvider:
         paths = [str(plugins_dir)]
         if (src_dir / "material_ui").is_dir():
             paths.append(str(src_dir))
+        # Die Engine ist ein eigenes Paket. Auch ein MCP-Prozess ohne
+        # editable Install muss ihren Quell- oder Installationspfad sehen.
+        try:
+            spec = importlib.util.find_spec("material_renderer")
+        except (ImportError, ValueError):
+            spec = None
+        if spec is not None and spec.origin:
+            renderer_src = Path(spec.origin).resolve().parent.parent
+            if (renderer_src / "material_renderer").is_dir():
+                paths.append(str(renderer_src))
         env["PYTHONPATH"] = os.pathsep.join([*paths, env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
         return env
 

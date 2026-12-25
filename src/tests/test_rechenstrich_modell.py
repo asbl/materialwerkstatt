@@ -76,7 +76,7 @@ def test_open_line_accepts_empty_jumps_parameter(render_exam_lua):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node fehlt")
 def test_editor_omits_empty_jumps_for_open_line():
-    static = Path(__file__).resolve().parents[1] / "material_ui/static"
+    static = Path(__file__).resolve().parents[1] / "editor-app/src"
     script = f"""
 import assert from 'node:assert/strict';
 import {{ SHORTCUTS }} from {json.dumps((static / 'shortcuts.js').as_uri())};

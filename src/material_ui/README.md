@@ -292,9 +292,9 @@ Dokumentwechsel wird das bisherige Protokoll verworfen.
   (Status, Speichern/Rendern auslösen) bleibt hier, Editor-Kern liegt gebündelt vor.
 - `../editor-app/`: CodeMirror-6-Editor-Kern (QMD-Hervorhebung, Faltung, Suche,
   Autovervollständigung, Undo). Wird per `inv editor-bundle` (bzw. `npm run build`
-  in `src/editor-app/`) zu `static/editor.bundle.js` gebaut; nach Änderungen an
-  `src/editor-app/src/main.js` neu bauen, sonst bleibt die Oberfläche auf dem
-  alten Stand.
+  in `src/editor-app/`) zu `src/material_editor/static/editor.bundle.js` gebaut; nach
+  Änderungen dort neu bauen, sonst bleibt die Oberfläche auf dem alten Stand.
+  Classroom nutzt dieselbe Datei (siehe `packages/material-editor/README.md`).
 - `static/workspace-modes.js`, `static/path-resolvers.js`: Kern-Registries für Plugin-Arbeitsmodi und Pfad-Resolver; die Kurs-UI liegt im Plugin (`plugins/kurse/assets/`).
 - `static/images.js`: Bildbearbeitung und Canvas-Ressourcen.
 - `static/templates.js`: Template-Auswahl über die serverseitige Metadaten-API.
@@ -303,7 +303,7 @@ Dokumentwechsel wird das bisherige Protokoll verworfen.
   dunklen Paletten und der Akzentfarben sowie die Betriebsart System/hell/dunkel; die Farbwerte
   stehen in den Stylesheets, die Wahl liegt in `localStorage`, das Boot-Skript setzt sie vor dem
   ersten Aufbau (siehe `docs/material-ui-architektur.md`, „Farbschema“).
-- `static/shortcuts.js`: Shortcut-Liste und Baustein-Autocomplete im Editor.
+- `../editor-app/src/shortcuts.js`: Shortcut-Liste und Baustein-Autocomplete im Editor.
 - `static/picker.js`: Materialauswahl mit Facets, Scoring und Volltexttreffern.
 - `static/tabs.js`: Tab-Leiste der geöffneten Dokumente mit Persistenz.
 - `static/windows.js`: Fenster-Herzschlag und Übernahme weitergeleiteter Öffnen-Anforderungen.

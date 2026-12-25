@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 from material_core import state
-from material_core.filesystem import atomic_write_text
 from material_ui.errors import InvalidInput
 
 PASSWORD_PLACEHOLDER = "••••"
@@ -83,6 +82,8 @@ class PluginStorage:
                 return default
 
     def write_json(self, relative: Path, data: Any, *, private: bool = False) -> None:
+        # Erst beim Schreiben laden: der Systemcheck liest mit python -S ohne installierte Engine.
+        from material_core.filesystem import atomic_write_text
         mode = _SETTINGS_MODE if private else None
         with self.lock:
             relative.parent.mkdir(parents=True, exist_ok=True)
@@ -137,6 +138,7 @@ class PluginEnabledStore:
             return self._read().get(plugin_id, default)
 
     def set_enabled(self, plugin_id: str, enabled: bool) -> None:
+        from material_core.filesystem import atomic_write_text
         with self.lock:
             entries = self._read()
             entries[plugin_id] = enabled

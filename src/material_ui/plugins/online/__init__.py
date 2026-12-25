@@ -288,10 +288,10 @@ def register(ctx) -> None:
                                  if online and publication.ist_selbstdiagnose(name, metadata) else []),
                     # Fördermaterial (`rolle: foerder`) steht auf der Einstiegsseite in einem eigenen Bereich.
                     "rolle": publication.rolle(metadata),
-                    # Gerendertes HTML + Quelle (Build-Quellpfade; stage_materials schreibt Web-Pfade).
-                    **({"html": _output(path, html_art, metadata),
-                        "quelle": path.relative_to(root).as_posix() if metadata.get("online_quelle") is True else None,
-                        "html_art": html_art} if html_art else {}),
+                    # Build-Quellpfade; stage_materials schreibt Web-Pfade.
+                    **({"quelle": path.relative_to(root).as_posix()}
+                       if publication.quelle_frei(kind, online, lizenz, metadata.get("online_quelle")) and not klausur else {}),
+                    **({"html": _output(path, html_art, metadata), "html_art": html_art} if html_art else {}),
                 }
             unit_sets = []
             if auswahl is not None:

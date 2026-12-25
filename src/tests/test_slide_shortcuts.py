@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def catalogue():
     if not shutil.which('node'):
         return []
-    uri = (ROOT / 'src/material_ui/static/shortcuts.js').as_uri()
+    uri = (ROOT / 'src/editor-app/src/shortcuts.js').as_uri()
     result = subprocess.run(['node', '--input-type=module', '-e',
         f'import {{ SHORTCUTS }} from {json.dumps(uri)}; console.log(JSON.stringify(SHORTCUTS));'],
         capture_output=True, text=True, check=True)

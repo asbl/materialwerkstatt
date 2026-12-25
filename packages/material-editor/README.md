@@ -1,0 +1,15 @@
+# material-editor
+
+Ein Editor für zwei Anwendungen: CodeMirror 6, Tastenkürzel, Shortcut-Katalog und Aussehen liegen
+nur in `src/editor-app/`. `inv editor-bundle` baut daraus `src/material_editor/static/editor.bundle.js`.
+
+- **Materialwerkstatt:** nutzt die Datei direkt. Änderungen sind nach dem Bau und Neuladen da.
+- **Classroom:** installiert `src/material_editor` als Paket aus einem festen Commit, wie Core und
+  Frontend auch. Eine Änderung kommt an, wenn dort der Commit angehoben wird:
+
+  ```
+  material-editor @ https://github.com/asbl/materialwerkstatt/archive/<commit>.tar.gz#subdirectory=packages/material-editor
+  ```
+
+  Die Zeile steht in `online-material/requirements.txt` und in `.github/workflows/tests.yml` von
+  `classroom_frontend`.

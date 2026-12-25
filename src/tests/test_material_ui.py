@@ -733,10 +733,11 @@ def test_editor_grid_css_pins_extension_shell_to_editor_row():
     assert "grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;" in css
     assert ".editor-shell {\n  grid-row: 4;" in css
     assert ".editor-host {\n  position: absolute;\n  inset: 0;\n}" in css
-    assert ".editor-host .cm-content {" in css
-    assert ".qmd-token-command {" in css
-    assert ".qmd-fold-placeholder {" in css
-    assert ".cm-flash-line {" in css
+    editor_css = (Path(__file__).resolve().parents[1] / "editor-app" / "src" / "editor.css").read_text(encoding="utf-8")
+    assert ".editor-host .cm-content {" in editor_css
+    assert ".qmd-token-command {" in editor_css
+    assert ".qmd-fold-placeholder {" in editor_css
+    assert ".cm-flash-line {" in editor_css
     assert ".editor-status {\n  grid-row: 5;" in css
     assert ".render-panel {\n  position: absolute;" in css
     assert ".render-panel[hidden] {\n  display: none;\n}" in css
@@ -768,7 +769,7 @@ def test_editor_template_loads_bundle_and_keeps_status_and_toggles():
     )
 
     assert '<div id="editorHost" class="editor-host" role="region" aria-label="QMD-Editor" tabindex="-1"></div>' in template
-    assert '<script src="{{ asset_url(\'editor.bundle.js\') }}"></script>' in template
+    assert '<script src="{{ editor_bundle_url }}"></script>' in template
     assert 'type="importmap"' in template
     assert 'id="editorStatus"' in template
     assert 'id="autoSave"' in template
@@ -782,7 +783,7 @@ def test_editor_javascript_keeps_extension_points_for_comfort_features():
     base = Path(__file__).resolve().parents[1] / "material_ui"
     adapter = (base / "static" / "editor.js").read_text(encoding="utf-8")
     bundle_source = (base.parent / "editor-app" / "src" / "main.js").read_text(encoding="utf-8")
-    assert (base / "static" / "editor.bundle.js").is_file()
+    assert (base.parent / "material_editor" / "static" / "editor.bundle.js").is_file()
 
     assert "export function resolveSaveAction(kursMode)" in adapter
     assert "window.MaterialEditor.create(elements.editorHost" in adapter
@@ -943,6 +944,7 @@ def test_jobs_modal_lists_session_jobs(material_root):
     with LiveServer(app, free_port()) as url, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         page = browser.new_page()
+        page.add_init_script('localStorage.setItem("material-ui:auto-render", "false")')
         page.goto(url, wait_until="networkidle")
         page.click("#headerMenuToggle")
         page.click("#showJobs")

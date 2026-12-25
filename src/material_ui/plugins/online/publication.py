@@ -235,8 +235,8 @@ def collect_candidates(entries, today, klasse=None):
                 **({"diagnose": list(m["diagnose"])} if m.get("diagnose") and not klausur else {}),
                 "rolle": m.get("rolle") or "unterricht",
                 # URL-basierte Materialien (Kind qmd, Folien): gerendertes HTML + Quelle statt/zusätzlich PDF.
-                **({"html": m["html"], "quelle": m.get("quelle"), "html_art": m.get("html_art", "neutral")}
-                   if m.get("html") else {}),
+                **({"html": m["html"], "html_art": m.get("html_art", "neutral")} if m.get("html") else {}),
+                **({"quelle": m["quelle"]} if m.get("quelle") and not klausur else {}),
             })
         # Termine der Klausur dieser Einheit (Einsatz einer gesperrten Klausurdatei): Eine Stunde
         # mit Selbstdiagnosebogen davor bleibt bis zum Vortag „Heute dran“ (siehe build_manifest).
@@ -381,6 +381,16 @@ class PublicationArtifact:
     neutral: Path | None = None    # Quelle, aus der die öffentliche PDF-Fassung entsteht
 
 
+def quelle_frei(kind, online, lizenz, freigabe):
+    """Geht die bereinigte QMD-Quelle mit ins Paket?
+
+    Arbeitsblätter immer, damit Lehrkräfte in Classroom eine eigene Fassung anlegen können
+    (`online_quelle: false` schließt ein Blatt aus). Dokumente und Folien nur mit `online_quelle: true`."""
+    if not online or not lizenz_frei(lizenz):
+        return False
+    return freigabe is not False if kind == "worksheet" else freigabe is True
+
+
 def artifacts(root, manifest):
     """Gemeinsamer Dateiplan für Revision und Staging, vor dem ersten Schreibzugriff geprüft."""
     try:
@@ -396,13 +406,21 @@ def artifacts(root, manifest):
             unit = Path(day.get("einheit", ""))
             folder = unit / Path(item["name"]).parent
             web = Path("folien" if item.get("kind") == "presentation" else "dokumente") / folder
+            # Neue Arbeitsblatt-Quellen und Renderpakete sind Lehrerartefakte. Ältere
+            # QMD-/Folienpakete ohne Renderpaket behalten ihre bisherigen Pfade.
+            lehrkraft = item.get("kind") == "worksheet"
+            quell_base = Path("lehrkraft") / folder if lehrkraft else web
             files = []
             # Classroom leitet Material-IDs aus dem PDF-Pfad ab: Einheit deshalb unverändert mit `__`.
             pdf_base = Path("material") / unit.as_posix().replace("/", "__") / Path(item["name"]).parent
-            for field, base in (("pdf", pdf_base), ("quelle", web), ("url", web)):
-                if not item.get(field):
+            fields = [("pdf", pdf_base), ("quelle", quell_base), ("url", web)]
+            if lehrkraft and item.get("quelle"):
+                fields.append(("renderpaket", quell_base))
+            for field, base in fields:
+                source_field = "quelle" if field == "renderpaket" else field
+                if not item.get(source_field):
                     continue
-                src = root / item[field]
+                src = root / item[source_field]
                 if not src.resolve().is_relative_to(root.resolve()):
                     raise ValueError(f"Ungültige Quelle: {item['name']}")
                 if field == "url" and item.get("html_art") == "excalideck":
@@ -418,7 +436,8 @@ def artifacts(root, manifest):
                     quelle = root / unit / item["name"]
                     if quelle.is_file() and src.is_relative_to(root / "build/pdf") and lizenz_frei(item.get("lizenz")):
                         neutral = quelle
-                files.append(PublicationArtifact(field, src, base / src.name, folder, neutral))
+                target_name = src.with_suffix(".render.zip").name if field == "renderpaket" else src.name
+                files.append(PublicationArtifact(field, src, base / target_name, folder, neutral))
                 if field == "url" and item.get("html_art") == "folien":
                     if VIEWER_FILE is None:
                         raise ValueError("Folien-Writer nicht verfügbar.")
@@ -435,12 +454,29 @@ def artifacts(root, manifest):
 def stage_materials(root, target, manifest, apps=None, *, warnings=None):
     """Paket einmal je Ziel schreiben, für jeden Einsatz dieselben Prüfsummen verwenden."""
     from material_core.publication_assets import public_pdf, public_qmd
+    from material_renderer.bundle import build_bundle, bundle_source
 
     root, target = Path(root), Path(target)
     from .package_links import PackageLinks, destinations
-    plan = list(artifacts(root, manifest))
-    paths = destinations(root, plan)
     warnings = set() if warnings is None else warnings
+    renderpakete = {}
+    plan = []
+    for item, files in artifacts(root, manifest):
+        kept = []
+        for artifact in files:
+            if artifact.kind == "renderpaket":
+                key = artifact.source.resolve()
+                if key not in renderpakete:
+                    try:
+                        renderpakete[key] = build_bundle(root, artifact.source)
+                    except Exception as error:  # ein nicht paketierbares Blatt blockiert nicht das übrige Paket
+                        renderpakete[key] = None
+                        warnings.add(f"{item['name']}: Online-Renderpaket nicht erstellt: {error}")
+                if renderpakete[key] is None:
+                    continue
+            kept.append(artifact)
+        plan.append((item, kept))
+    paths = destinations(root, plan)
     if target.exists():
         shutil.rmtree(target)
     (target / "material").mkdir(parents=True)
@@ -460,7 +496,10 @@ def stage_materials(root, target, manifest, apps=None, *, warnings=None):
                     html = PackageLinks(artifact, paths, warnings).rewrite(src.read_text(encoding="utf-8"))
                     dst.write_text(html, encoding="utf-8")
                 elif field == "quelle":
-                    dst.write_text(public_qmd(src), encoding="utf-8")
+                    paket = renderpakete.get(src.resolve())
+                    dst.write_text(bundle_source(paket) if paket else public_qmd(src), encoding="utf-8")
+                elif field == "renderpaket":
+                    dst.write_bytes(renderpakete[src.resolve()])
                 else:
                     shutil.copy2(src, dst)
                 hashes[path] = file_hash(dst)
@@ -484,7 +523,7 @@ def stage_materials(root, target, manifest, apps=None, *, warnings=None):
             item["url"] = "viewer/excalideck/index.html?deck=" + quote("../../" + item["deck"])
         if checksums:
             item["sha256"] = next(checksums[k] for k in ("pdf", "deck", "url") if k in checksums)
-            if item.get("url"):
+            if item.get("url") or item.get("quelle"):
                 item["hashes"] = checksums
                 item["artifacts"] = [
                     {"role": a.kind, "path": a.target.as_posix(), "sha256": checksums[a.kind]}
@@ -530,7 +569,7 @@ def manifest_changes(previous, current):
                     item_kind = "Lösung" if item.get("kind") == "loesung" else kind
                     key = (*slot, item_kind, item.get(identity), item.get("zu"))
                     details = {field: item.get(field) for field in
-                               ("titel", "pdf", "rolle", "lizenz", "url", "quelle", "deck", "hashes", "pflicht", "gruppe", "diagnose")}
+                               ("titel", "pdf", "rolle", "lizenz", "url", "quelle", "renderpaket", "deck", "hashes", "pflicht", "gruppe", "diagnose")}
                     details.update(due=stunde.get("due"), stunde=stunde.get("titel"))
                     label = {"datum": slot[0], "lerngruppe": slot[1], "stunde": stunde.get("titel"),
                              "art": item_kind, "titel": item.get("titel") or item.get(identity)}
@@ -616,7 +655,6 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
         pflicht = set(online.get("pflicht") or [])
         material, sets = [], []
         for m in c["materials"]:
-            # Quelldownload nur bei gesonderter Freigabe.
             if not (m["online"] and (m["pdf"] or m.get("html"))):
                 continue
             # dict(m): Kopie — stage_materials schreibt die Web-Pfade ins Manifest, die
@@ -624,8 +662,8 @@ def build_manifest(klasse, candidates, ends, sets_by_unit, angebote, generated, 
             item = {k: v for k, v in m.items() if k not in ("loesung", "uebungen", "klausur", "html", "quelle")}
             if m.get("html"):
                 item["url"] = m["html"]
-                if m.get("quelle"):
-                    item["quelle"] = m["quelle"]
+            if m.get("quelle"):
+                item["quelle"] = m["quelle"]
             material.append(item)
             loesung = m.get("loesung")
             if loesung_frei(loesung, datum, loesungen_bis.get(c.get("klasse"))):

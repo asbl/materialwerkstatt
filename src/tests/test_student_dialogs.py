@@ -126,8 +126,8 @@ def test_gallery_renders_two_compact_pages_with_aligned_speakers(tmp_path):
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='Node fehlt')
 def test_editor_dialogue_shortcuts_offer_multiline_text_and_figure_choices():
-    shortcuts = (ROOT / 'src/material_ui/static/shortcuts.js').as_uri()
-    options = (ROOT / 'src/material_ui/static/shortcut-options.js').as_uri()
+    shortcuts = (ROOT / 'src/editor-app/src/shortcuts.js').as_uri()
+    options = (ROOT / 'src/editor-app/src/shortcut-options.js').as_uri()
     script = f'''
 import assert from 'node:assert/strict';
 import {{ SHORTCUTS }} from {json.dumps(shortcuts)};

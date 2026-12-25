@@ -54,6 +54,12 @@ def application_version() -> str:
         for directory, names, files in os.walk(source_root / package):
             names[:] = [name for name in names if name not in {"node_modules", "dist", "__pycache__"}]
             sources.extend(Path(directory) / name for name in files)
+    # Die ausgelagerte Engine darf beim Aktualisieren nicht unsichtbar bleiben.
+    import material_renderer
+    renderer_root = Path(material_renderer.__file__).resolve().parent
+    for directory, names, files in os.walk(renderer_root):
+        names[:] = [name for name in names if name not in {"node_modules", "dist", "__pycache__"}]
+        sources.extend(Path(directory) / name for name in files)
     # Auch nachinstallierte Plugins (XDG-Verzeichnis oder MATERIAL_UI_PLUGIN_PATHS)
     # veraendern den Serverstand; der Starter startet sie deshalb mit neu.
     from material_ui.plugins.paths import external_plugin_directories
@@ -64,13 +70,16 @@ def application_version() -> str:
             names[:] = [name for name in names if name not in {"node_modules", "dist", "__pycache__", ".git"}]
             sources.extend(Path(directory) / name for name in files)
     for source in sorted(sources):
-        if source.is_file() and source.suffix in {".py", ".lua", ".js", ".jsx", ".css", ".html", ".svg", ".json"}:
+        if source.is_file() and source.suffix in {".py", ".lua", ".js", ".jsx", ".css", ".html", ".svg", ".json", ".typst", ".tex"}:
             try:
                 key = source.relative_to(source_root).as_posix()
             except ValueError:
-                # Nachinstallierte Plugins liegen ausserhalb des Quellbaums; ihr absoluter
-                # Pfad stabalisiert den Fingerprint zusaetzlich zum Inhalt.
-                key = source.as_posix()
+                try:
+                    key = (Path("material_renderer") / source.relative_to(renderer_root)).as_posix()
+                except ValueError:
+                    # Nachinstallierte Plugins liegen ausserhalb des Quellbaums; ihr absoluter
+                    # Pfad stabalisiert den Fingerprint zusaetzlich zum Inhalt.
+                    key = source.as_posix()
             digest.update(key.encode())
             digest.update(source.read_bytes())
     return digest.hexdigest()
