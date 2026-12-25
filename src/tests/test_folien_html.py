@@ -149,12 +149,13 @@ def test_void_elemente_erhalten_foliengrenzen(tag):
 
 
 def test_private_notizen_im_browser(tmp_path):
-    playwright = pytest.importorskip("playwright.sync_api")
+    pytest.importorskip("playwright.sync_api")
+    from geteilter_browser import sync_playwright
     src = tmp_path / "slide.qmd"
     src.write_text("---\ntitle: Titel\nformat: html\n---\n\n## A\n\nText<br>Weiter\n\n"
                    "::: {.notes}\nTestnotiz\n:::\n\n## B\n\nEnde\n")
     dest = fh.folien_html(tmp_path, src)
-    with playwright.sync_playwright() as pw:
+    with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page()
         page.goto(dest.as_uri() + "#folie-2")

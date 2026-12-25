@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -95,11 +96,10 @@ def test_slides_http_returns_a_job_before_generation_finishes(application, tmp_p
         assert duplicate.json["job_id"] == identifier
     finally:
         release.set()
-        runtime = application.extensions["material_runtime"]
-        with runtime.worker_lock:
-            workers = list(runtime.workers)
-        for worker in workers:
-            worker.join(5)
+    # Nur auf diesen Auftrag warten: Die dauerhaften Hintergrund-Threads enden erst mit der Anwendung.
+    deadline = time.monotonic() + 5
+    while client.get(f"/api/jobs/{identifier}").json["running"] and time.monotonic() < deadline:
+        time.sleep(0.02)
     record = client.get(f"/api/jobs/{identifier}").json
     assert record["ok"] is True
     assert record["generated"] is True

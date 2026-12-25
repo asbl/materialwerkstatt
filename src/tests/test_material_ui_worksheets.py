@@ -232,7 +232,8 @@ def live(app):
 
 
 def test_browser_discussion_actions_create_resume_and_keep_previous(worksheet_app):
-    from playwright.sync_api import sync_playwright, expect
+    from geteilter_browser import sync_playwright
+    from playwright.sync_api import expect
     app, _, root = worksheet_app
     owner = 'unterricht/ab_test.qmd'
     client = app.test_client()
@@ -285,7 +286,8 @@ def test_browser_discussion_actions_create_resume_and_keep_previous(worksheet_ap
 
 @needs_present_app
 def test_browser_discussion_and_crop(worksheet_app):
-    from playwright.sync_api import sync_playwright, expect
+    from geteilter_browser import sync_playwright
+    from playwright.sync_api import expect
     app, _, root = worksheet_app
     with live(app) as url, sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
@@ -368,7 +370,8 @@ def test_browser_discussion_and_crop(worksheet_app):
 
 @needs_present_app
 def test_browser_chips_zoom_and_pan_in_worksheet_dialog(worksheet_app):
-    from playwright.sync_api import sync_playwright, expect
+    from geteilter_browser import sync_playwright
+    from playwright.sync_api import expect
     app, _, _ = worksheet_app
     with live(app) as url, sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
@@ -463,7 +466,8 @@ def test_browser_chips_zoom_and_pan_in_worksheet_dialog(worksheet_app):
 
 @needs_present_app
 def test_browser_rectangle_collects_tasks_and_inserts_them_into_markdown(worksheet_app):
-    from playwright.sync_api import sync_playwright, expect
+    from geteilter_browser import sync_playwright
+    from playwright.sync_api import expect
     app, _, root = worksheet_app
     client = app.test_client()
     with live(app) as url, sync_playwright() as pw:
@@ -622,7 +626,8 @@ def test_folder_rename_and_failed_rename_keep_associations(worksheet_app, monkey
 
 @needs_present_app
 def test_browser_rebuilds_stale_pdfs_before_showing_or_cropping(worksheet_app, monkeypatch):
-    from playwright.sync_api import sync_playwright, expect
+    from geteilter_browser import sync_playwright
+    from playwright.sync_api import expect
     app, runtime, root = worksheet_app
     builds = runtime.services.builds
     owner = root / 'unterricht/ab_test.qmd'
@@ -763,7 +768,8 @@ def test_empty_discussions_and_fragments_do_not_mutate_saved_scene(worksheet_app
 
 
 def test_browser_has_no_solution_sidebar(worksheet_app):
-    from playwright.sync_api import sync_playwright, expect
+    from geteilter_browser import sync_playwright
+    from playwright.sync_api import expect
     app, _, _ = worksheet_app
     with live(app) as url, sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)

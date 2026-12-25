@@ -19,7 +19,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 try:
-    from playwright.sync_api import sync_playwright
+    from geteilter_browser import sync_playwright
 except ModuleNotFoundError:  # pragma: no cover - haengt von der lokalen Testumgebung ab
     sync_playwright = None
 

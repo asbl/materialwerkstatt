@@ -16,7 +16,7 @@ from material_ui.plugins.versions import parse_version
 from test_material_ui import LiveServer, free_port
 
 try:
-    from playwright.sync_api import sync_playwright
+    from geteilter_browser import sync_playwright
 except ModuleNotFoundError:  # pragma: no cover - haengt von der lokalen Testumgebung ab
     sync_playwright = None
 
