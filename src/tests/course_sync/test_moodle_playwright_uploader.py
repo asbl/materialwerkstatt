@@ -1532,20 +1532,17 @@ Weiterer Text.
 
     def _render_html(self, body: str):  # type: ignore[no-untyped-def]
         try:
-            from playwright.sync_api import sync_playwright
+            from geteilter_browser import sync_playwright
         except ModuleNotFoundError:
             self.skipTest("playwright is not installed")
 
         try:
-            playwright = sync_playwright().start()
-            browser = playwright.chromium.launch(headless=True)
+            playwright = sync_playwright()
+            browser = playwright.__enter__().chromium.launch(headless=True)
         except Exception as error:  # pragma: no cover - depends on local browser install
             self.skipTest(f"no Chromium browser available for playwright: {error}")
 
-        # addCleanup runs registered callbacks in reverse order, so register stop() first
-        # to ensure browser.close() runs before the underlying event loop is torn down.
-        self.addCleanup(playwright.stop)
-        self.addCleanup(browser.close)
+        self.addCleanup(playwright.__exit__, None, None, None)
         page = browser.new_page()
         page.set_content(f"<!doctype html><html><body>{body}</body></html>")
         return page

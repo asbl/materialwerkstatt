@@ -728,6 +728,11 @@ def test_codex_model_can_be_configured(config):
 def test_chat_mcp_tools_are_declared_read_only():
     from material_ui_plugins.chat.mcp_server import server
 
+    try:  # asyncio.run braucht einen Thread ohne laufende Schleife
+        import geteilter_browser
+        geteilter_browser.schliessen()
+    except ModuleNotFoundError:
+        pass
     registered = asyncio.run(server.list_tools())
     assert {tool.name for tool in registered} == {
         "search_wissen", "search_unterricht", "read_file", "propose_document_edit", "show_task_image",

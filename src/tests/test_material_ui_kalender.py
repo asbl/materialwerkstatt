@@ -14,7 +14,7 @@ from material_ui.app import create_app
 from material_ui.config import AppConfig
 
 try:
-    from playwright.sync_api import sync_playwright
+    from geteilter_browser import sync_playwright
 except ModuleNotFoundError:  # pragma: no cover - haengt von der lokalen Testumgebung ab
     sync_playwright = None
 

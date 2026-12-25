@@ -24,7 +24,7 @@ from material_ui.documents import DocumentService  # noqa: E402
 from material_ui.rendering import render_detail, render_error_summary  # noqa: E402
 
 try:
-    from playwright.sync_api import sync_playwright
+    from geteilter_browser import sync_playwright
 except ModuleNotFoundError:  # pragma: no cover - depends on local test environment
     sync_playwright = None
 

@@ -25,7 +25,7 @@ from material_ui import deck_routes
 from material_ui.runtime import RuntimeState, runtime_scope
 
 try:
-    from playwright.sync_api import sync_playwright
+    from geteilter_browser import sync_playwright
 except ModuleNotFoundError:  # pragma: no cover - depends on local test environment
     sync_playwright = None
 
