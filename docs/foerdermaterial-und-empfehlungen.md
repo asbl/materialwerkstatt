@@ -91,3 +91,40 @@ Die allgemeine Unterrichtsabdeckung „eingeführt/geübt/geprüft“ bleibt vom
 personenbezogenen Kompetenzstand getrennt. Bestehende Förderblätter werden in
 diesem Schritt noch nicht verschoben; UI, Buildintegration und Migration sind
 ein eigener Folgeschritt.
+
+## Förderplan aus einer Diagnose (Pilot Rechenbausteine)
+
+Für die Hybrid-Rechenbausteine (Mathematik Klasse 5) erzeugt `inv foerderplan.erzeugen`
+aus einer persönlichen Diagnosedatei einen Förderplan als QMD und optional als PDF.
+Die Eingabe liegt ausschließlich unter `foerderempfehlungen/` (z. B.
+`foerderempfehlungen/klasse-05/rechenbausteine-testkind.yaml`):
+
+```yaml
+schema: 1
+name: Vorname Nachname
+klasse: 5a
+schuljahr: 2026/27
+lehrkraft: Lehrkraft Name
+fach: Mathematik
+datum: '2026-12-28'
+einheit: unterricht/mathematik/klasse-05/rechenbausteine-hybrid
+diagnose:
+  a: [1, 3]   # Nummern aus der Selbstdiagnose mit Förderbedarf
+  b: [2]
+```
+
+```sh
+inv foerderplan.erzeugen --datei foerderempfehlungen/klasse-05/rechenbausteine-testkind.yaml
+inv foerderplan.erzeugen --datei foerderempfehlungen/klasse-05/rechenbausteine-testkind.yaml --pdf
+```
+
+Der Generator liest zu jedem Baustein das Förderblatt und die Selbstdiagnose der
+Einheit, übernimmt die Abschnittstitel und die Online-Übungen aus `.test.yaml`
+und schreibt nach `foerderempfehlungen/foerderplaene/<datum>-<name>.qmd` (dazu
+eine private PDF-Fassung mit `foerderplan-template.typst`). Das PDF wird in
+einem temporären Ordner unter `foerderempfehlungen/` gerendert und nach
+`foerderempfehlungen/foerderplaene/` verschoben; Projekt-`build/` und Git bleiben
+unberührt. Fehlende Bausteine, Nummern oder ungültige Felder brechen mit einer
+klaren Meldung ab. Die Ablage ist auf diese Pilotvorlage (Bausteine A–O mit
+Förderblatt und Selbstdiagnose) zugeschnitten; eine allgemeine Förderplan-UI
+und die Anbindung an individuelle Testergebnisse aus Classroom folgen später.
