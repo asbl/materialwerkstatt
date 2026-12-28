@@ -239,3 +239,32 @@ def test_abgebrochene_kompression_ohne_ersatz_wird_verworfen(tmp_path):
     assert modul._ausstehende_kompression(daten, tmp_path) == 0
     assert list(daten["eintraege"]) == [alt]
     assert "komprimierung" not in daten["eintraege"][alt]
+
+
+def test_ocr_erschlossene_holt_offene_restseiten_nach(tmp_path, monkeypatch):
+    """Auch bei Status ok bleiben liegengebliebene Seiten (Abbruch, Fehlerseite) offen."""
+    from wissensbasis import extract
+
+    datei = _pdf(tmp_path, "wissen/arbeitsblatt/test/seite.pdf")
+    summe = modul.pruefsumme(datei)
+    daten = {"version": 1, "eintraege": {summe: {
+        "pfad": "arbeitsblatt/test/seite.pdf", "erschlossen": "2026-12-26T00:00:00+00:00",
+        "text": {"status": "ok", "einheit": "seite", "einheiten": 2, "zeichen": 100},
+    }}}
+    modul.manifest_speichern(tmp_path, daten)
+    seiten = [{"p": 1, "t": "x" * 100}, {"p": 2, "t": "", "ocr": True, "fehler": True}]
+    monkeypatch.setattr(extract, "load_pages", lambda sha: seiten)
+    monkeypatch.setattr(extract, "text_status", lambda fmt, pages, einheit: {
+        "status": "ok", "einheit": "seite", "einheiten": 2, "zeichen": 100, "ocr_seiten": 1})
+    aufrufe = []
+
+    def fake_ocr_document(dokument, **kwargs):
+        aufrufe.append(dokument["pfad"])
+        dokument["text"] = {"status": "ok", "einheit": "seite", "einheiten": 2, "zeichen": 100, "ocr_seiten": 2}
+        return 1
+
+    monkeypatch.setattr(extract, "ocr_document", fake_ocr_document)
+    zaehler = modul.ocr_erschlossene(root=tmp_path, log=lambda *args: None)
+    assert aufrufe == ["wissen/arbeitsblatt/test/seite.pdf"]
+    assert zaehler["erkannt"] == 1
+    assert modul.manifest_laden(tmp_path)["eintraege"][summe]["text"]["ocr_seiten"] == 2
