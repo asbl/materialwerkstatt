@@ -3,7 +3,7 @@ export function register(ctx) {
   ctx.views.register({
     id: "foerderplan",
     title: "Förderplanung",
-    label: "Förderplan",
+    label: "Fördern",
     group: "planung",
     icon: "worksheet",
     order: 48,
