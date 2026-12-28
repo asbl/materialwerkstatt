@@ -104,6 +104,69 @@ def lade(datei: Path, root: Path) -> dict:
     return _validate(data, root)
 
 
+def verfuegbare_einheiten(root: Path) -> list[dict]:
+    """Einheiten mit Rechenbaustein-Förderblättern und ihre Nummern für die Oberfläche."""
+    root = Path(root).resolve()
+    basis = root / "unterricht"
+    ergebnis = []
+    if not basis.is_dir():
+        return ergebnis
+    for directory, children, files in os.walk(basis):
+        parent = Path(directory)
+        children[:] = sorted(
+            name for name in children
+            if not name.startswith(".")
+            and name not in {"build", "kurse", "libraries", "node_modules", "assets"}
+            and not (parent / name).is_symlink()
+        )
+        foerderungen = sorted(name for name in files if re.fullmatch(r"[a-z]-.+-foerderung\.qmd", name))
+        if not foerderungen:
+            continue
+        bausteine = []
+        for name in foerderungen:
+            code = name[0]
+            foerder_datei = parent / name
+            selbstdiagnosen = [path for path in sorted(parent.glob(f"{code}-*-selbstdiagnose.qmd"))
+                               if "nachtest" not in path.name]
+            if not selbstdiagnosen:
+                continue
+            titel = _ftitel(selbstdiagnosen[0]) or _ftitel(foerder_datei) or f"Baustein {code.upper()}"
+            titel = re.split(r"\s+[–-]\s+", titel, maxsplit=1)[0].strip() or f"Baustein {code.upper()}"
+            bausteine.append({
+                "code": code,
+                "titel": titel,
+                "nummern": [{"nummer": number, "titel": title}
+                            for number, title in sorted(_abschnitte(foerder_datei).items())],
+            })
+        if not bausteine:
+            continue
+        einheit_titel = ""
+        manifest = parent / "einheit.yaml"
+        if manifest.is_file():
+            try:
+                daten = YAML(typ="safe").load(manifest.read_text(encoding="utf-8"))
+                if isinstance(daten, dict) and isinstance(daten.get("titel"), str):
+                    einheit_titel = daten["titel"].strip()
+            except (OSError, ValueError):
+                pass
+        ergebnis.append({
+            "einheit": parent.relative_to(root).as_posix(),
+            "titel": einheit_titel or parent.name,
+            "bausteine": bausteine,
+        })
+    return sorted(ergebnis, key=lambda item: (item["einheit"], item["titel"]))
+
+
+def datei_pfad(root: Path, name: str, typ: str = "pdf") -> Path:
+    """Sicherer Zugriff auf eine erzeugte Förderplandatei (nur foerderempfehlungen/foerderplaene)."""
+    if typ not in {"pdf", "qmd"} or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name or ""):
+        raise ValueError("Ungültiger Dateiname.")
+    ziel = (privater_bereich(root) / "foerderplaene" / f"{name}.{typ}").resolve()
+    if not ziel.is_relative_to((privater_bereich(root) / "foerderplaene").resolve()) or not ziel.is_file():
+        raise ValueError("Datei nicht gefunden.")
+    return ziel
+
+
 def _ftitel(path: Path) -> str:
     try:
         meta = read_metadata(path.read_text(encoding="utf-8"))
