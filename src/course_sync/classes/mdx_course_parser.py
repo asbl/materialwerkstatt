@@ -15,6 +15,47 @@ class MdxCourseParser:
     """Parses MDX course files into strongly typed question blocks."""
 
     _chapter_re = re.compile(r"<Chapter(?P<attrs>.*?)\/>", re.DOTALL)
+    _COMMON_QUESTION_ATTRS = frozenset({
+        "identifier", "title", "instructions", "previewUrl", "preview-url",
+        "h5pLibrary", "h5p-library", "packageUrl", "package-url",
+        "rawPackage", "raw-package", "h5pMetadataPath", "h5p-metadata-path",
+        "h5pContentPath", "h5p-content-path", "sourcePackagePath", "source-package-path",
+        "h5pSubdir", "h5p-subdir", "gradingMethod", "grading-method",
+        "dueDate", "due-date", "duedate", "showConsole", "h5p",
+    })
+    _TAG_ATTRS = {
+        "PythonQuestion": _COMMON_QUESTION_ATTRS | {"runner", "packages", "allowAddingFiles"},
+        "JavaQuestion": _COMMON_QUESTION_ATTRS | {"allowAddingFiles"},
+        "SQLQuestion": _COMMON_QUESTION_ATTRS | {"database"},
+        "AutomataQuestion": _COMMON_QUESTION_ATTRS | {"automatonType"},
+    }
+    _CHAPTER_ATTRS = frozenset({"src", "title", "dueDate", "due-date", "duedate", "synced", "hidden"})
+
+    def _validate_tag_attrs(self, tag_name: str, attrs: dict[str, object], location: str) -> None:
+        if tag_name == "Chapter":
+            allowed = self._CHAPTER_ATTRS
+        else:
+            allowed = self._TAG_ATTRS.get(tag_name)
+        if allowed is None:
+            return
+        unknown = sorted(set(attrs) - allowed)
+        if unknown:
+            raise ValueError(
+                f"Unbekannte Attribute für <{tag_name}> in {location}: {', '.join(unknown)}."
+            )
+
+    def _validate_question_content(self, mdx_path: Path, question: PythonQuestionBlock) -> None:
+        if question.main_library != "H5P.SQLQuestion":
+            return
+        if not str(question.database or "").strip():
+            raise ValueError(
+                f"SQLQuestion '{question.identifier}' in {mdx_path} benötigt ein database-Attribut."
+            )
+        if question.grading_method == "bySolution" and not str(question.solution_code or "").strip():
+            raise ValueError(
+                f"SQLQuestion '{question.identifier}' in {mdx_path} ist auf gradingMethod=bySolution "
+                "gestellt, hat aber keinen solution-Codeblock."
+            )
 
     def __init__(
         self,
@@ -292,6 +333,7 @@ class MdxCourseParser:
         for match in self._chapter_re.finditer(source):
             chunks.append(source[last_end:match.start()])
             attrs = self.parse_tag_attributes(match.group("attrs"))
+            self._validate_tag_attrs("Chapter", attrs, f"{course_dir / 'index.mdx'}")
             chapter_src = str(attrs.get("src", "")).strip()
             if not chapter_src:
                 raise ValueError("Chapter benötigt ein src-Attribut.")
@@ -528,6 +570,7 @@ class MdxCourseParser:
         for match in tag_matches:
             attrs = self.parse_tag_attributes(match.group("attrs"))
             tag_name = match.group("tag") if "tag" in self._tag_re.groupindex else ""
+            self._validate_tag_attrs(tag_name, attrs, str(mdx_path))
             if tag_name in _TAG_TO_LIBRARY and "h5pLibrary" not in attrs and "h5p-library" not in attrs:
                 attrs = {**attrs, "h5pLibrary": _TAG_TO_LIBRARY[tag_name]}
             identifier = str(attrs.get("identifier", "")).strip()
@@ -620,6 +663,7 @@ class MdxCourseParser:
                 question.source_package_path = ""
                 question.source_package_path_inferred = False
             self._validate_question_runner(mdx_path, question)
+            self._validate_question_content(mdx_path, question)
 
         def strip_question_fence(match: re.Match[str]) -> str:
             spec = match.group("spec").strip()

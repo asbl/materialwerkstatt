@@ -152,7 +152,7 @@ class SQLQuestion(H5PContentType):
     def build_content_json(self) -> dict[str, object]:
         grading_method = self.grading_method
         if grading_method == "please_choose":
-            grading_method = "bySolution"
+            grading_method = "none"
 
         return {
             "contentType": "text_and_ide",

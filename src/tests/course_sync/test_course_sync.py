@@ -144,6 +144,68 @@ print("quadrat")
             hashes.add(compute_question_hash(question))
         self.assertEqual(len(hashes), 2, "Eine andere Datenbank muss das Paket neu bauen.")
 
+    def test_sql_trial_question_gets_none_and_needs_no_solution(self) -> None:
+        (self.course_dir / "index.mdx").write_text(
+            '<SQLQuestion identifier="probe" title="Probieren" database="world" />\n',
+            encoding="utf-8",
+        )
+
+        question = parse_course(self.course_dir)[1][0]
+        payload = build_h5p_content(question)
+
+        self.assertEqual(payload["gradingSettings"]["gradingMethod"], "none")
+        self.assertEqual(payload["gradingSettings"]["solution"], "")
+        self.assertEqual(payload["databaseSettings"]["selectDatabase"], "world")
+
+    def test_sql_question_requires_database_and_solution_for_by_solution(self) -> None:
+        index = self.course_dir / "index.mdx"
+        index.write_text('<SQLQuestion identifier="s1" title="SQL" gradingMethod="bySolution" />\n'
+                         '```sql question:s1 solution\nSELECT 1\n```\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"SQLQuestion 's1'.*database-Attribut"):
+            parse_course(self.course_dir)
+
+        index.write_text('<SQLQuestion identifier="s1" title="SQL" database="world" gradingMethod="bySolution" />\n',
+                         encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"SQLQuestion 's1'.*solution-Codeblock"):
+            parse_course(self.course_dir)
+
+        index.write_text('<SQLQuestion identifier="s1" title="SQL" database="world" gradingMethod="bySolution" />\n'
+                         '```sql question:s1 solution\n   \n```\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"SQLQuestion 's1'.*solution-Codeblock"):
+            parse_course(self.course_dir)
+
+        index.write_text('<SQLQuestion identifier="s1" title="SQL" database="world" gradingMethod="bySolution" />\n'
+                         '```sql question:s1 solution\nSELECT 1\n```\n', encoding="utf-8")
+        payload = build_h5p_content(parse_course(self.course_dir)[1][0])
+        self.assertEqual(payload["gradingSettings"]["gradingMethod"], "bySolution")
+        self.assertEqual(payload["gradingSettings"]["solution"].strip(), "SELECT 1")
+
+    def test_unknown_mdx_attributes_are_rejected_for_each_tag_type(self) -> None:
+        chapter = self.course_dir / "chapters" / "start.mdx"
+        chapter.parent.mkdir(exist_ok=True)
+        chapter.write_text('<PythonQuestion identifier="p1" title="P" />\n', encoding="utf-8")
+        cases = [
+            ("PythonQuestion", '<PythonQuestion identifier="p1" title="P" runnr="pyodide" />',
+             "Unbekannte Attribute für <PythonQuestion>", "runnr"),
+            ("JavaQuestion", '<JavaQuestion identifier="p1" title="P" databse="world" />',
+             "Unbekannte Attribute für <JavaQuestion>", "databse"),
+            ("SQLQuestion", '<SQLQuestion identifier="p1" title="P" database="world" gradingMethode="bySolution" />',
+             "Unbekannte Attribute für <SQLQuestion>", "gradingMethode"),
+            ("AutomataQuestion", '<AutomataQuestion identifier="p1" title="P" automatonTyp="NFA" />',
+             "Unbekannte Attribute für <AutomataQuestion>", "automatonTyp"),
+        ]
+        for name, tag, message, attribute in cases:
+            with self.subTest(name=name):
+                (self.course_dir / "index.mdx").write_text(tag + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message) as context:
+                    parse_course(self.course_dir)
+                self.assertIn(attribute, str(context.exception))
+
+        (self.course_dir / "index.mdx").write_text(
+            '<Chapter src="./chapters/start.mdx" titel="Start" />\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"Unbekannte Attribute für <Chapter>.*titel"):
+            parse_course(self.course_dir)
+
     def test_parse_course_defaults_plain_python_questions_to_skulpt(self) -> None:
         (self.course_dir / "index.mdx").write_text(
             """# Python Kurs
@@ -574,7 +636,9 @@ pythonRunner: skulpt
         chapter.parent.mkdir(exist_ok=True)
         for tag, solution in (("SQLQuestion", "sql"), ("JavaQuestion", "java"), ("AutomataQuestion", "json"), ("PythonQuestion", "python")):
             with self.subTest(tag):
-                chapter.write_text(f'<{tag} identifier="a1" title="A" gradingMethod="bySolution" />\n', encoding="utf-8")
+                database = ' database="world"' if tag == "SQLQuestion" else ""
+                solution_block = "\n```sql question:a1 solution\nSELECT 1\n```\n" if tag == "SQLQuestion" else ""
+                chapter.write_text(f'<{tag} identifier="a1" title="A" gradingMethod="bySolution"{database} />{solution_block}\n', encoding="utf-8")
                 hashes = []
                 for date in ("", "11.01.2027 23:59", "12.01.2027 23:59"):
                     index.write_text(f'<Chapter src="./chapters/start.mdx"{f" dueDate={chr(34)}{date}{chr(34)}" if date else ""} />\n',
