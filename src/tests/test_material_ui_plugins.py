@@ -145,6 +145,8 @@ def test_manifest_rejects_invalid_entries(tmp_path):
         load_manifest(directory, "user")
     directory = write_plugin(tmp_path / "plugins", manifest={**TEST_PLUGIN_MANIFEST, "capabilities": ["state-write", "personal-data"]})
     assert load_manifest(directory, "user").capabilities == ("state-write", "personal-data")
+    directory = write_plugin(tmp_path / "plugins", manifest={**TEST_PLUGIN_MANIFEST, "capabilities": ["network-inbound"]})
+    assert load_manifest(directory, "user").capabilities == ("network-inbound",)
     directory = write_plugin(tmp_path / "plugins", manifest={**TEST_PLUGIN_MANIFEST, "jsEntry": "../geheim.js"})
     with pytest.raises(ManifestError):
         load_manifest(directory, "user")
