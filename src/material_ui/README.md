@@ -637,6 +637,18 @@ reicht Kurs-MDX unverändert als `?path=` durch; die Auflösung übernimmt der
 registrierte Resolver. Abschaltbar über `inv plugin-disable kurse` (nach Neustart
 entfallen Kurs-Routen, Kurs-Einträge im Index und die Kurs-Ansicht).
 
+## Förderplanungs-Plugin (`foerderplan`)
+
+Die Ansicht **Förderplanung** erzeugt aus einer Diagnose einen persönlichen
+Förderplan für die Rechenbausteine hybrid. Sie listet Einheiten mit
+`*-foerderung.qmd` und `*-selbstdiagnose.qmd` aus `unterricht/`, zeigt je
+Baustein die Nummern aus dem Förderblatt und schreibt QMD und optional PDF
+ausschließlich unter `foerderempfehlungen/foerderplaene/`
+(`material_core.foerderplanung`, `inv foerderplan.erzeugen`). Die Plugin-API
+liegt unter `/api/plugins/foerderplan/` (`GET einheiten`, `POST vorschau`,
+`POST erzeugen`, `GET datei`) und antwortet mit `Cache-Control: no-store`.
+Details stehen in `docs/foerdermaterial-und-empfehlungen.md`.
+
 ## Schulbuch-Plugin (`schulbuecher`)
 
 Die Ansicht **Schulbücher** zeigt die PDFs aus

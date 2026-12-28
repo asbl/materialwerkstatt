@@ -125,6 +125,16 @@ eine private PDF-Fassung mit `foerderplan-template.typst`). Das PDF wird in
 einem temporären Ordner unter `foerderempfehlungen/` gerendert und nach
 `foerderempfehlungen/foerderplaene/` verschoben; Projekt-`build/` und Git bleiben
 unberührt. Fehlende Bausteine, Nummern oder ungültige Felder brechen mit einer
-klaren Meldung ab. Die Ablage ist auf diese Pilotvorlage (Bausteine A–O mit
-Förderblatt und Selbstdiagnose) zugeschnitten; eine allgemeine Förderplan-UI
-und die Anbindung an individuelle Testergebnisse aus Classroom folgen später.
+klaren Meldung ab.
+
+In der Material-UI zeigt die eingebaute Plugin-Ansicht **Förderplanung** die
+Einheiten mit passenden Förderblättern als Auswahl. Nach Eingabe von Name,
+Klasse, Schuljahr, Lehrkraft, Fach und Datum werden die Nummern je Baustein
+angekreuzt, eine Vorschau angezeigt und der Förderplan als QMD und optional als
+PDF erzeugt. Die beiden Dateien lassen sich direkt aus der Ansicht
+herunterladen. Die Plugin-API liegt unter `/api/plugins/foerderplan/…`
+(`einheiten`, `vorschau`, `erzeugen`, `datei`) und antwortet mit
+`Cache-Control: no-store`. Die Ablage ist auf diese Pilotvorlage (Bausteine A–O
+mit Förderblatt und Selbstdiagnose) zugeschnitten; eine allgemeine
+Förderplan-UI für andere Fächer und die Anbindung an individuelle Testergebnisse
+aus Classroom folgen später.
