@@ -798,6 +798,17 @@ class MoodleWorkflows:
                     if not multiple_choice.get("allowMultiple") and correct_count > 1:
                         issues.append({"severity": "error", "path": str(package_path), "message": "Multiple-Choice-Aufgabe erlaubt nur eine Antwort, hat aber mehrere korrekte Optionen."})
 
+            if str(metadata.get("mainLibrary") or "") == "H5P.SQLQuestion":
+                database_settings = content.get("databaseSettings") if isinstance(content, dict) else {}
+                database_settings = database_settings if isinstance(database_settings, dict) else {}
+                if not str(database_settings.get("selectDatabase") or "").strip():
+                    issues.append({"severity": "error", "path": str(package_path), "message": "SQL-Aufgabe hat keine Datenbank (databaseSettings.selectDatabase)."})
+                grading_settings = content.get("gradingSettings") if isinstance(content, dict) else {}
+                grading_settings = grading_settings if isinstance(grading_settings, dict) else {}
+                if (str(grading_settings.get("gradingMethod") or "") == "bySolution"
+                        and not str(grading_settings.get("solution") or "").strip()):
+                    issues.append({"severity": "error", "path": str(package_path), "message": "SQL-Aufgabe ist auf bySolution gestellt, hat aber keine Musterlösung."})
+
         hashes_dir = build_dir / "hashes"
         hash_files = {path.relative_to(hashes_dir) for path in hashes_dir.glob("**/*.build-hash")}
         expected_hashes = {
