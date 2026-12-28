@@ -185,7 +185,7 @@ dasselbe Integrationsmuster, das der Marketplace-Thread beim Spiele-Broker gerad
   "description": "Klassenpakete, Arbeitsblätter, Folien und Übungs-Apps aus der Materialwerkstatt; Übersicht verlinkt ausschließlich öffentliche Lesefassungen ohne Autorangaben.",
   "api_base": "https://material.it-teaching.de/plugin/api/v1",
   "join_url": "https://material.it-teaching.de/",
-  "capabilities": ["status", "overview"]
+  "capabilities": ["status", "overview", "launch"]
 }
 ```
 
@@ -198,7 +198,13 @@ ein; optionaler Eintrag im Verzeichnis-Feed (`OM_PLUGIN_DIRECTORY_URL`).
 (`classroom_frontend`, PR #49). Die Version im Manifest/Status ist die Version des
 laufenden Servers; `repository` zeigt auf `asbl/materialwerkstatt`. Ohne gesetztes
 `MATERIAL_PLUGIN_API_TOKEN` (oder `..._FILE`) antworten Manifest und API mit 404.
-Die nginx-Regeln stehen in `deploy/material-domain.nginx` des Server-Repos.
+Die Routen sind sowohl im Altbetrieb (`app/main.py`) als auch im Classroom-Betrieb
+auf der Materialdomain (`app/classroom_runtime.py`, Host-Portal) registriert. Im
+Classroom-Betrieb kommen Bestand und Links aus den aktiven Klassen-Releases
+(`/classroom/seite/<klasse>?seite=…` für Dokumente/Folien,
+`/classroom/katalog-datei/<klasse>/…` für PDFs/Vorschaubilder); im Altbetrieb aus
+den Webroot-Manifesten. Die nginx-Regeln stehen in `deploy/material-domain.nginx`
+des Server-Repos.
 
 ### 7.3 Endpunkte
 
@@ -223,20 +229,26 @@ datenminimiert wie im Protokoll gefordert. Das Protokoll erwartet die Liste unte
 | `klasse` | Klassenordner (`klasse-05` …) | |
 | `titel` | `material[].titel` | |
 | `kind` | `material[].kind` (`worksheet`/`presentation`/`qmd`) | nur diese drei Arten |
-| `url` | `material[].url` (neutrales HTML, HTML-Folien oder Present-Viewer) bzw. `material[].pdf` | nur freigegebene Fassungen; HTML ohne aktive Inhalte und ohne externes Nachladen |
+| `url` | `material[].url` (neutrales HTML, HTML-Folien oder Present-Viewer) bzw. `material[].pdf` | absolute URL der freigegebenen Fassung; im Classroom-Betrieb auf die Lehrkraftrouten der Classroom-Domain, im Altbetrieb direkt unter der Materialdomain |
 | `thumb` | `material[].thumb` | optionales Vorschaubild |
 | — | `author`, nicht freigegebene `quelle`- und Print-PDF-Dateien | **bewusst nicht enthalten** (Datenminimierung); der Classroom-Adapter verwirft Unbekanntes zusätzlich |
 
 Die Antwort wird so begrenzt, dass sie unter dem 64-KiB-Limit des Protokolls bleibt
 (`status.material.eintraege` nennt die Gesamtzahl).
 
-`POST <api_base>/launch` (sobald die Spezifikation im Marketplace-Thread final ist;
-dortiger Stand: Single-Use-Ticket, Classroom redirectet die Lehrkraft nur auf die
-Ticket-URL): Abbildung „Folien präsentieren" als Lehrkraft-Aktion — Ticket für die
-jeweilige lokale `material[].url` unter `https://material.it-teaching.de/{klasse}/`;
-bei Excalideck `viewer/excalideck/index.html?deck=…&ticket=…`. Launch-Ziel muss wegen
-der Herkunfts-Regel auf material.it-teaching.de liegen; externe Verweise werden nicht
-als Launch-Ziel verwendet.
+`POST <api_base>/launch` (Bearer) ist umgesetzt: Body `{"user": "<classroom-user>",
+"optionen": {"url": "<übersicht-url>"}}`. Startbar sind nur veröffentlichte
+Präsentationen; die Antwort enthält eine einmalige, 300 s gültige `launch_url` auf
+`https://material.it-teaching.de/plugin/launch?ticket=…` mit gleicher Herkunft wie
+`api_base`. Beim Einlösen leitet der Dienst per 303 auf die Materialdomain weiter:
+im Classroom-Betrieb auf `/inhalt/<kurzlebiges-ticket>/…` (Lehrkraft-Ticket aus
+Release und Betrachterprüfsumme, 12 h), im Altbetrieb auf die veröffentlichte
+Webroot-URL. Externe Verweise werden nicht als Launch-Ziel verwendet.
+
+In der Übersicht rendert der Classroom-Adapter für Präsentationen den Knopf
+**Präsentieren**, der `optionen.url` als Formularfeld an `/classroom/plugins/material/start`
+übergibt; der generische Starten-Knopf der Marketplace-Karte entfällt dafür
+(`LAUNCH_UEBER_KARTEN`).
 
 ### 7.4 Konsequenzen für diesen Plan
 
@@ -251,10 +263,9 @@ als Launch-Ziel verwendet.
 
 ### 7.5 Offene Abstimmung
 
-- `status` und `overview` sind umgesetzt. **Offen bleibt `launch`** (Folien präsentieren):
-  Das Protokoll sieht inzwischen Bearer-POST `/launch` mit Single-Use-Ticket und
-  gleicher Herkunft vor; das Material-Plugin adoptiert die finale Form im
-  Marketplace-Thread, statt eine eigene zu definieren.
+- `status`, `overview` und `launch` sind umgesetzt. Für den Betrieb auf dem Server
+  müssen noch die nginx-Regeln aus `deploy/material-domain.nginx` nachgezogen und
+  `MATERIAL_PLUGIN_API_TOKEN` in der geschützten `.env` gesetzt werden.
 - Abstimmungsnotiz an den Marketplace-Thread wurde am 2026-12-19 gesendet.
 - Audit 2026-12-19: Scanner-Lücken geschlossen (iframe-srcdoc rekursiv, aktive Inhalte
   wie Script/Event-Handler/javascript:-URLs werden blockiert), Lua-Filter als
