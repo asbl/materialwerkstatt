@@ -30,6 +30,9 @@ namespace.add_collection(Collection.from_module(_course_sync_tasks), name="kurse
 import lernstand_tasks as _lernstand_tasks
 namespace.add_collection(Collection.from_module(_lernstand_tasks), name="lernstand")
 
+import foerderplan_tasks as _foerderplan_tasks
+namespace.add_collection(Collection.from_module(_foerderplan_tasks), name="foerderplan")
+
 # Optional packages own their Invoke tasks. The tools repository has no dependency
 # on an individual plugin; uninstalling one simply removes its task namespace.
 # Plugins receive the content workspace (blog/, unterricht/ ...), not the code directory.
