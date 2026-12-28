@@ -193,6 +193,13 @@ Gleiche-Herkunft-Pflicht ist erfüllt (alles auf material.it-teaching.de). Insta
 wie bei jedem Plugin: Admin trägt Manifest-URL + API-Token unter `/classroom/plugins`
 ein; optionaler Eintrag im Verzeichnis-Feed (`OM_PLUGIN_DIRECTORY_URL`).
 
+**Umsetzungsstand 28.12.2026:** Manifest und API liegen im Server-Repo
+(`online-material`, PR #77), die Übersicht im Classroom-Frontend-Adapter
+(`classroom_frontend`, PR #49). Die Version im Manifest/Status ist die Version des
+laufenden Servers; `repository` zeigt auf `asbl/materialwerkstatt`. Ohne gesetztes
+`MATERIAL_PLUGIN_API_TOKEN` (oder `..._FILE`) antworten Manifest und API mit 404.
+Die nginx-Regeln stehen in `deploy/material-domain.nginx` des Server-Repos.
+
 ### 7.3 Endpunkte
 
 `GET <api_base>/status` (Bearer, Read-Only-Token `MATERIAL_PLUGIN_API_TOKEN`, getrennt
@@ -207,15 +214,21 @@ vom schreibenden `PUBLISH_KEY`):
 ```
 
 `GET <api_base>/overview` — Mapping auf den Artefakt-Vertrag (Abschnitt 2), konsequent
-datenminimiert wie im Protokoll gefordert:
+datenminimiert wie im Protokoll gefordert. Das Protokoll erwartet die Liste unter
+`cards`; jede Karte ist ein deduplizierter Materialeintrag mit absolutem Link auf
+`<base_url>/<klasse>/…`:
 
 | Overview-Feld | Quelle | Bemerkung |
 |---|---|---|
+| `klasse` | Klassenordner (`klasse-05` …) | |
 | `titel` | `material[].titel` | |
-| `kind` | `material[].kind` (`worksheet`/`presentation`/`qmd`) | |
+| `kind` | `material[].kind` (`worksheet`/`presentation`/`qmd`) | nur diese drei Arten |
 | `url` | `material[].url` (neutrales HTML, HTML-Folien oder Present-Viewer) bzw. `material[].pdf` | nur freigegebene Fassungen; HTML ohne aktive Inhalte und ohne externes Nachladen |
-| `thumb` | `material[].thumb` | Vorschaubild |
-| — | `author`, nicht freigegebene `quelle`- und Print-PDF-Dateien | **bewusst nicht enthalten** (Datenminimierung) |
+| `thumb` | `material[].thumb` | optionales Vorschaubild |
+| — | `author`, nicht freigegebene `quelle`- und Print-PDF-Dateien | **bewusst nicht enthalten** (Datenminimierung); der Classroom-Adapter verwirft Unbekanntes zusätzlich |
+
+Die Antwort wird so begrenzt, dass sie unter dem 64-KiB-Limit des Protokolls bleibt
+(`status.material.eintraege` nennt die Gesamtzahl).
 
 `POST <api_base>/launch` (sobald die Spezifikation im Marketplace-Thread final ist;
 dortiger Stand: Single-Use-Ticket, Classroom redirectet die Lehrkraft nur auf die
@@ -238,11 +251,10 @@ als Launch-Ziel verwendet.
 
 ### 7.5 Offene Abstimmung
 
-- Die `launch`-Spezifikation entsteht gerade im Marketplace-Thread (Core-Modelle drin,
-  DB/Frontend/E2E offen). Das Material-Plugin **adoptiert die finale Form**, statt eine
-  eigene zu definieren; bis dahin plant Abschnitt 7.3 nur mit `status`/`overview`.
-- Der Marketplace-Code in `classroom_core`/`classroom_frontend` ist derzeit uncommitted
-  (auf dem Player-Vertrag-Stand aufgesetzt) — das Protokoll kann sich noch bewegen.
+- `status` und `overview` sind umgesetzt. **Offen bleibt `launch`** (Folien präsentieren):
+  Das Protokoll sieht inzwischen Bearer-POST `/launch` mit Single-Use-Ticket und
+  gleicher Herkunft vor; das Material-Plugin adoptiert die finale Form im
+  Marketplace-Thread, statt eine eigene zu definieren.
 - Abstimmungsnotiz an den Marketplace-Thread wurde am 2026-12-19 gesendet.
 - Audit 2026-12-19: Scanner-Lücken geschlossen (iframe-srcdoc rekursiv, aktive Inhalte
   wie Script/Event-Handler/javascript:-URLs werden blockiert), Lua-Filter als
