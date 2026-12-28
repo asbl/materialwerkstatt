@@ -290,17 +290,30 @@ def extract_missing(documents: list[dict], workers: int = 6) -> dict[str, int]:
     return counts
 
 
+def _render_page(pdf: Path, number: int, target: Path) -> Path:
+    """Render one page to a grayscale PNG; MuPDF is the fallback for page trees poppler cannot read."""
+    ausgabe = target.with_suffix(".png")
+    try:
+        subprocess.run(
+            ["pdftoppm", "-r", "200", "-gray", "-png", "-singlefile", "-f", str(number), "-l", str(number), str(pdf), str(target)],
+            check=True, capture_output=True, timeout=OCR_TIMEOUT,
+        )
+    except (subprocess.SubprocessError, OSError):
+        try:
+            with pymupdf.open(pdf) as document:
+                document[number - 1].get_pixmap(dpi=200, colorspace=pymupdf.csGRAY).save(str(ausgabe))
+        except Exception as error:  # noqa: BLE001 - poppler and MuPDF both failed on this page
+            raise OcrError(f"Seite {number}: {type(error).__name__}") from error
+    return ausgabe
+
+
 def _ocr_page(pdf: Path, number: int | None, image: Path | None = None, language: str = OCR_DEFAULT_LANGUAGE) -> str:
     """Recognise one page. Raises OcrError instead of letting a damaged page abort a multi-hour run."""
     try:
         with tempfile.TemporaryDirectory() as directory:
             if image is None:
                 target = Path(directory) / "page"
-                subprocess.run(
-                    ["pdftoppm", "-r", "200", "-gray", "-png", "-singlefile", "-f", str(number), "-l", str(number), str(pdf), str(target)],
-                    check=True, capture_output=True, timeout=OCR_TIMEOUT,
-                )
-                image = target.with_suffix(".png")
+                image = _render_page(pdf, number, target)
             if language not in OCR_LANGUAGES:
                 language = OCR_DEFAULT_LANGUAGE
             text = engine.recognise(image, language, OCR_TIMEOUT)
@@ -316,7 +329,8 @@ def ocr_document(doc: dict, workers: int = 6, log=print) -> int:
     refresh_language = needs_ocr_language_refresh(doc)
     pending = [
         page for page in pages
-        if (len(page["t"].strip()) < EMPTY_PAGE_CHARS and not page.get("ocr")) or (refresh_language and page.get("ocr"))
+        if (len(page["t"].strip()) < EMPTY_PAGE_CHARS and (not page.get("ocr") or page.get("fehler")))
+        or (refresh_language and page.get("ocr"))
     ]
     if not pending:
         return 0
@@ -337,6 +351,8 @@ def ocr_document(doc: dict, workers: int = 6, log=print) -> int:
             page["t"], page["ocr"] = text or "", True
             if text is None:
                 page["fehler"] = True
+            else:
+                page.pop("fehler", None)
             done += 1
             if done % 25 == 0:
                 save_pages(doc["sha256"], pages)

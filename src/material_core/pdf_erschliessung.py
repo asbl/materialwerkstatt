@@ -244,6 +244,16 @@ def _ausstehende_kompression(daten: dict, root: Path, log=print) -> int:
     return nachgezogen
 
 
+def _offene_ocr_seiten(seiten: list[dict]) -> int:
+    """Seiten ohne brauchbaren Text, die noch nicht erkannt wurden oder deren Erkennung scheiterte."""
+    from wissensbasis import extract
+
+    return sum(
+        1 for seite in seiten
+        if len(seite["t"].strip()) < extract.EMPTY_PAGE_CHARS and (not seite.get("ocr") or seite.get("fehler"))
+    )
+
+
 def ocr_erschlossene(root: Path = ROOT_DIR, match: str | None = None, limit: int | None = None,
                      log=print) -> dict:
     """Scans unter wissen/ erkennen, die keine brauchbare Textebene haben.
@@ -277,7 +287,7 @@ def ocr_erschlossene(root: Path = ROOT_DIR, match: str | None = None, limit: int
                 zaehler["nicht_lesbar"] += 1
                 continue
             dokument["text"] = extract.text_status(dokument["format"], seiten, OCR_FORMATE[dokument["format"]])
-            if dokument["text"]["status"] != "needs_ocr":
+            if dokument["text"]["status"] != "needs_ocr" and not _offene_ocr_seiten(seiten):
                 eintrag["text"] = dokument["text"]
                 zaehler["text_vorhanden"] += 1
                 continue

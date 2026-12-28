@@ -196,6 +196,46 @@ def test_ocr_page_error_is_recorded_and_the_run_continues(project, monkeypatch):
 
 
 @needs_tools
+def test_ocr_page_falls_back_to_mupdf_when_poppler_fails(project, monkeypatch):
+    path = books(project) / "kaputt.pdf"
+    make_scan_pdf(path, pages=1, seed=3)
+    real_run = extract.subprocess.run
+
+    def ohne_poppler(cmd, *args, **kwargs):
+        if cmd and str(cmd[0]) == "pdftoppm":
+            raise extract.subprocess.CalledProcessError(1, cmd)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(extract.subprocess, "run", ohne_poppler)
+    seite = extract._ocr_page(path, 1)
+    assert "bruch" in seite.lower() or "grundvorstellung" in seite.lower()
+
+
+@needs_tools
+def test_failed_ocr_pages_are_retried_on_the_next_run(project, monkeypatch):
+    make_scan_pdf(books(project) / "a.pdf", pages=2, seed=1)
+    real = extract._ocr_page
+    failed = []
+
+    def flaky(pdf, number, image=None, language="deu"):
+        if number == 2 and not failed:
+            failed.append(number)
+            raise extract.OcrError("Seite kaputt")
+        return real(pdf, number, image, language)
+
+    monkeypatch.setattr(extract, "_ocr_page", flaky)
+    pipeline.update("testfach", ocr_all=True)
+    doc = doc_of("a.pdf")
+    assert doc["text"].get("ocr_fehlerseiten") == 1
+    monkeypatch.setattr(extract, "_ocr_page", real)
+    extract.ocr_document(doc)
+    pages = extract.load_pages(doc["sha256"])
+    assert not any(page.get("fehler") for page in pages)
+    assert len(pages[1]["t"].strip()) >= extract.EMPTY_PAGE_CHARS
+    assert not doc["text"].get("ocr_fehlerseiten")
+
+
+@needs_tools
 def test_exception_in_one_pdf_does_not_stop_compression_of_the_others(project, monkeypatch):
     make_scan_pdf(books(project) / "a.pdf", seed=1)
     make_scan_pdf(books(project) / "b.pdf", seed=2)
