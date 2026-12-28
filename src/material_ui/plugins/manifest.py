@@ -13,7 +13,7 @@ ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 INTERFACE_KEY_PATTERN = re.compile(r"@[a-z0-9][a-z0-9-]*")   # dependsOn-Ziel für ein Interface
 INTERFACE_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")    # provides-Eintrag (ohne @)
 # `personal-data`: das Plugin verarbeitet personenbezogene Daten (z. B. Schülerdaten) und legt sie selbst ab.
-KNOWN_CAPABILITIES = frozenset({"network-outbound", "personal-data", "repo-read", "state-write"})
+KNOWN_CAPABILITIES = frozenset({"network-outbound", "network-inbound", "personal-data", "repo-read", "state-write"})
 ASSET_SUFFIXES = {".js", ".css", ".svg", ".json", ".html"}
 
 
