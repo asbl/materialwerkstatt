@@ -5,18 +5,22 @@ import os
 from flask import jsonify, request
 
 from material_ui.errors import InvalidInput
+from material_ui.umfragen import register_umfragen
 from material_ui.protocol import API_VERSION, CAPABILITIES
 from material_core import workspace
 
 
 def register_server_routes(app, runtime, desktop_version: str):
     config = runtime.config
+    umfragen = register_umfragen(app, workspace.CODE_ROOT.parent / "umfragen" / "auswertung-app")
 
     @app.get("/")
     def index():
         from flask import render_template
 
-        return render_template("index.html", csrf_token=app.config["MATERIAL_CSRF_TOKEN"])
+        return render_template(
+            "index.html", csrf_token=app.config["MATERIAL_CSRF_TOKEN"], umfragen_available=umfragen
+        )
 
     @app.get("/api/protocol")
     def protocol():

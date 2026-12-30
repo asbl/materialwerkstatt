@@ -140,6 +140,12 @@
   white-space: nowrap;
 }
 
+.header-menu-panel a {
+  padding: 7px 10px;
+  text-decoration: none;
+  border-radius: var(--radius-lg);
+}
+
 .header-menu-panel .toolbar-toggle {
   margin: 0;
   border-color: transparent;
