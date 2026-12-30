@@ -364,6 +364,7 @@ body:has(> .startup-screen) > :is(.skip-link, .app-header, .workspace, [role="al
   display: none;
 }
 
+.header-menu-panel a,
 .header-menu-panel button {
   justify-content: flex-start;
   background: transparent;
@@ -372,6 +373,7 @@ body:has(> .startup-screen) > :is(.skip-link, .app-header, .workspace, [role="al
   white-space: nowrap;
 }
 
+.header-menu-panel a:hover,
 .header-menu-panel button:hover {
   background: color-mix(in srgb, var(--accent) 10%, var(--panel));
   border-color: var(--accent);

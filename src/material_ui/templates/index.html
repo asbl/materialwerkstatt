@@ -101,6 +101,10 @@
           </div>
           <label class="toolbar-toggle"><input id="autoSave" type="checkbox" checked> Auto-Speichern</label>
           <label class="toolbar-toggle"><input id="autoRender" type="checkbox" checked> Auto-Render</label>
+          {% if umfragen_available %}
+          <a href="{{ url_for('umfrage_asset', asset='index.html') }}" target="_blank" rel="noopener noreferrer">Umfragen auswerten ↗</a>
+          <a href="{{ url_for('umfrage_asset', asset='editor.html') }}" target="_blank" rel="noopener noreferrer">Fragebogen gestalten ↗</a>
+          {% endif %}
           <button id="showSettings" type="button" aria-haspopup="dialog" aria-controls="settingsModal" title="Einstellungen und Marketplace öffnen">{{ icon('settings') }} <span>Einstellungen</span></button>
           <button id="showJobs" type="button" aria-haspopup="dialog" aria-controls="jobsModal" title="Letzte Aufträge anzeigen">{{ icon('history') }} <span>Aufträge</span></button>
           <button id="restartServer" type="button" title="Material-UI-Server neu starten">{{ icon('refresh') }} <span>Server neu starten</span></button>
