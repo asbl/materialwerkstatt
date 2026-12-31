@@ -4,7 +4,14 @@ Ein Editor für zwei Anwendungen: CodeMirror 6, Tastenkürzel, Shortcut-Katalog 
 nur in `src/editor-app/`. `inv editor-bundle` baut daraus `src/material_editor/static/editor.bundle.js`.
 
 - **Materialwerkstatt:** nutzt die Datei direkt. Änderungen sind nach dem Bau und Neuladen da.
-- **Classroom:** installiert `src/material_editor` als Paket aus einem festen Commit, wie Core und
+- **Classroom (Rust):** bindet diesen Ordner als Crate auf einem festen Commit ein. `BUNDLE` enthält
+  das gebaute Bundle; Aktualisieren heißt, `rev` in `Cargo.toml` anzuheben.
+
+  ```
+  material-editor = { git = "https://github.com/asbl/materialwerkstatt", rev = "<commit>" }
+  ```
+
+- **Classroom (Python, älter):** installiert `src/material_editor` als Paket aus einem festen Commit, wie Core und
   Frontend auch. Eine Änderung kommt an, wenn dort der Commit angehoben wird:
 
   ```

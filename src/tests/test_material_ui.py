@@ -2555,6 +2555,29 @@ def test_shortcut_validation_completion_and_focus(material_root):
         browser.close()
 
 
+def test_shortcut_completion_with_umlauts_and_named_parameters(material_root):
+    if sync_playwright is None:
+        pytest.skip("Playwright ist nicht installiert")
+    write_qmd(material_root / "unterricht" / "blatt.qmd")
+    with LiveServer(material_app.create_app(), free_port()) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1000, "height": 800})
+        page.add_init_script("localStorage.setItem('material-ui:auto-render', 'false'); if (!localStorage.getItem('material-ui:active-view')) localStorage.setItem('material-ui:active-view', 'folder')")
+        page.goto(f"{url}/?path=unterricht/blatt.qmd", wait_until="networkidle")
+        page.wait_for_selector(".editor-host .cm-content")
+        page.click(".cm-content")
+        page.keyboard.press("Control+A")
+        page.keyboard.type("[Schül")
+        page.locator('.cm-tooltip-autocomplete [role="option"]').first.wait_for()
+        page.keyboard.press("Escape")
+        page.click("#shortcutsHelp")
+        page.locator('.shortcut-card[data-id="modell-bruchrechteck"]').click()
+        form = page.locator(".shortcut-settings")
+        assert form.get_by_label("Werte", exact=True).input_value().startswith("1/8")
+        assert form.get_by_label("Bildbreite", exact=True).count() == 1
+        browser.close()
+
+
 def test_course_shortcut_multiline_yaml_and_active_due_date(material_root, monkeypatch):
     from ruamel.yaml import YAML
 

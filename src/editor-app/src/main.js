@@ -13,15 +13,17 @@ import { diagnosticsEffect, diagnosticsField } from "./diagnostics.js";
 import { SHORTCUTS, SHORTCUT_TAGS, createShortcutController } from "./shortcuts.js";
 import { shortcutFields, configuredShortcut, shortcutErrors, showShortcutOptions } from "./shortcut-options.js";
 import { SHORTCUT_EXAMPLES } from "./shortcut-examples.js";
+import { bausteinAuswahl } from "./bausteine.js";
 import editorCss from "./editor.css?inline";
+import bausteineCss from "./bausteine.css?inline";
 
 export {
   SHORTCUTS, SHORTCUT_TAGS, SHORTCUT_EXAMPLES,
   shortcutFields, configuredShortcut, shortcutErrors, showShortcutOptions,
-  createShortcutController
+  createShortcutController, bausteinAuswahl
 };
 
-const AUTOCOMPLETE_TRIGGER = /\[([A-Za-zÄÖÜäöü][A-Za-z0-9-]*)$/;
+const AUTOCOMPLETE_TRIGGER = /\[([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9-]*)$/;
 const AUTOCOMPLETE_LIMIT = 8;
 const FLASH_MS = 1800;
 
@@ -299,7 +301,7 @@ function bausteinCompletions(shortcuts, normalizeSearch, onShortcut) {
           setTimeout(() => onShortcut(item.id), 0);
         }
       })),
-      validFor: /^[A-Za-zÄÖÜäöü0-9-]*$/
+      validFor: /^[A-Za-zÄÖÜäöüß0-9-]*$/
     };
   };
 }
@@ -326,6 +328,12 @@ function editorPhrases() {
 
 const editorStyles = new CSSStyleSheet();
 editorStyles.replaceSync(editorCss);
+
+// Die Bausteinauswahl steht außerhalb des Editors im Dokument. Als Stylesheet-Objekt, damit
+// auch eine strenge CSP die Stile zulässt.
+const bausteineStyles = new CSSStyleSheet();
+bausteineStyles.replaceSync(bausteineCss);
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, bausteineStyles];
 
 // `isolated` legt den Editor in ein Shadow-DOM. Nur dort bindet CodeMirror seine Stile als
 // Stylesheet-Objekt statt als <style> ein. <style> sperrt die CSP von Classroom.
