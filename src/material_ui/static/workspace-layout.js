@@ -85,22 +85,16 @@ export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoa
   }
 
   function bindPreviewControls() {
-    const viewButtons = [...document.querySelectorAll("[data-workspace-view]")];
     const narrow = matchMedia("(max-width: 1199px)");
-    let preferredView = null;
-    try { preferredView = localStorage.getItem("material-ui:workspace-view"); } catch {}
-    const applyView = () => {
-      const view = ["edit", "preview", "split"].includes(preferredView) ? preferredView : narrow.matches ? "edit" : "split";
-      elements.workspace.dataset.view = view;
-      for (const item of viewButtons) item.setAttribute("aria-pressed", String(item.dataset.workspaceView === view));
-      window.dispatchEvent(new Event("resize"));
-    };
-    for (const item of viewButtons) item.addEventListener("click", () => {
-      preferredView = item.dataset.workspaceView;
-      try { localStorage.setItem("material-ui:workspace-view", preferredView); } catch {}
-      applyView();
+    const resizer = document.getElementById("previewResizer");
+    const editorPane = document.querySelector(".editor-pane");
+    const preview = document.querySelector(".preview-pane");
+    const ansicht = window.MaterialEditor.geteilteAnsicht({
+      behaelter: elements.workspace,
+      schalter: [...document.querySelectorAll("[data-workspace-view]")],
+      trenner: resizer, links: editorPane, rechts: preview, schmal: narrow,
+      schluessel: "material-ui:workspace-view"
     });
-    narrow.addEventListener("change", applyView);
     const navigation = document.getElementById("workspaceNavigation");
     const closeNavigation = () => {
       const wasOpen = elements.workspace.classList.contains("navigation-open");
@@ -138,44 +132,8 @@ export function createWorkspaceLayout({ elements, uiIcon, ensureChatProvidersLoa
     document.addEventListener("material-document-opened", event => {
       if (narrow.matches && event.detail?.path) closeNavigation();
     });
-    applyView();
-    const resizer = document.getElementById("previewResizer");
+    ansicht.anwenden();
     const button = document.getElementById("togglePdfFullscreen");
-    const editorPane = document.querySelector(".editor-pane");
-    const preview = document.querySelector(".preview-pane");
-    let previewShare = 50;
-    const setShare = (share) => {
-      previewShare = Math.min(80, Math.max(20, share));
-      elements.workspace.style.setProperty("--editor-share", `${100 - previewShare}fr`);
-      elements.workspace.style.setProperty("--preview-share", `${previewShare}fr`);
-      resizer.setAttribute("aria-valuenow", String(Math.round(previewShare)));
-    };
-    resizer.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      resizer.setPointerCapture(event.pointerId);
-      resizer.classList.add("active");
-      document.body.classList.add("resizing-preview");
-      const startX = event.clientX;
-      const startShare = previewShare;
-      const width = editorPane.getBoundingClientRect().width + preview.getBoundingClientRect().width;
-      const move = (moveEvent) => setShare(startShare - (moveEvent.clientX - startX) / width * 100);
-      const finish = () => {
-        resizer.classList.remove("active");
-        document.body.classList.remove("resizing-preview");
-        resizer.removeEventListener("pointermove", move);
-        resizer.removeEventListener("lostpointercapture", finish);
-      };
-      resizer.addEventListener("pointermove", move);
-      resizer.addEventListener("lostpointercapture", finish);
-    });
-    resizer.addEventListener("keydown", (event) => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      if (event.key === "Home") setShare(20);
-      else if (event.key === "End") setShare(80);
-      else setShare(previewShare + (event.key === "ArrowLeft" ? 5 : -5));
-    });
     const setFullscreen = (active) => {
       document.body.classList.toggle("pdf-fullscreen", active);
       const label = active ? "PDF-Vollbild schließen (Esc)" : "PDF-Vollbild öffnen";

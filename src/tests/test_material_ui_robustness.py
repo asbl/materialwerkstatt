@@ -369,10 +369,11 @@ def test_drafts_handle_storage_failure_and_keep_other_repositories():
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js ist nicht installiert")
-    module = (Path(material_app.__file__).parent / "static" / "drafts.js").as_uri()
+    module = (Path(__file__).resolve().parents[1] / "editor-app/src/entwuerfe.js").as_uri()
     result = subprocess.run([node, "--input-type=module", "-e", f'''
 import assert from "node:assert/strict";
-import {{ readDraft, writeDraft, removeDraft }} from {json.dumps(module)};
+import {{ entwurfsSpeicher }} from {json.dumps(module)};
+const {{ readDraft, writeDraft, removeDraft }} = entwurfsSpeicher("material-ui:draft");
 const records = new Map();
 globalThis.localStorage = {{
   getItem: key => records.get(key) || null,

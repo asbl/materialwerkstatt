@@ -1,0 +1,87 @@
+/* Diff-Ansicht im Wiederherstellungs- und Versionsdialog */
+.diff-view {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  margin-bottom: 10px;
+}
+
+.diff-head {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.diff-body {
+  max-height: 40vh;
+  overflow: auto;
+  font: var(--fs-xs)/1.5 ui-monospace, "DejaVu Sans Mono", monospace;
+}
+
+.diff-line {
+  display: flex;
+  gap: 6px;
+  padding: 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  min-height: 1.5em;
+}
+
+.diff-text {
+  min-width: 0;
+}
+
+.diff-row,
+.diff-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.diff-row > :first-child,
+.diff-columns > :first-child {
+  border-right: 1px solid var(--border);
+}
+
+.diff-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font: var(--fs-sm)/1.5 system-ui, sans-serif;
+}
+
+.diff-columns strong {
+  padding: 8px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.diff-sign {
+  flex: none;
+  width: 1em;
+  color: var(--muted);
+  user-select: none;
+}
+
+.diff-line-add {
+  background: color-mix(in srgb, #2e9e5b 16%, transparent);
+}
+
+.diff-line-del {
+  background: color-mix(in srgb, #d24545 16%, transparent);
+}
+
+.diff-word-changed {
+  background: color-mix(in srgb, var(--token-highlight) 45%, transparent);
+  border-radius: var(--radius-xs);
+}
+
+.diff-gap {
+  padding: 2px 10px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  border-block: 1px dashed var(--border);
+}

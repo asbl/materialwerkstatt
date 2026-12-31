@@ -14,13 +14,18 @@ import { SHORTCUTS, SHORTCUT_TAGS, createShortcutController } from "./shortcuts.
 import { shortcutFields, configuredShortcut, shortcutErrors, showShortcutOptions } from "./shortcut-options.js";
 import { SHORTCUT_EXAMPLES } from "./shortcut-examples.js";
 import { bausteinAuswahl } from "./bausteine.js";
+import { diffLines, renderDiff } from "./vergleich.js";
+import { entwurfsSpeicher } from "./entwuerfe.js";
+import { geteilteAnsicht } from "./teilung.js";
 import editorCss from "./editor.css?inline";
 import bausteineCss from "./bausteine.css?inline";
+import vergleichCss from "./vergleich.css?inline";
 
 export {
   SHORTCUTS, SHORTCUT_TAGS, SHORTCUT_EXAMPLES,
   shortcutFields, configuredShortcut, shortcutErrors, showShortcutOptions,
-  createShortcutController, bausteinAuswahl
+  createShortcutController, bausteinAuswahl,
+  diffLines, renderDiff, entwurfsSpeicher, geteilteAnsicht
 };
 
 const AUTOCOMPLETE_TRIGGER = /\[([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9-]*)$/;
@@ -329,11 +334,11 @@ function editorPhrases() {
 const editorStyles = new CSSStyleSheet();
 editorStyles.replaceSync(editorCss);
 
-// Die Bausteinauswahl steht außerhalb des Editors im Dokument. Als Stylesheet-Objekt, damit
+// Bausteinauswahl und Vergleich stehen außerhalb des Editors im Dokument. Als Stylesheet-Objekt, damit
 // auch eine strenge CSP die Stile zulässt.
-const bausteineStyles = new CSSStyleSheet();
-bausteineStyles.replaceSync(bausteineCss);
-document.adoptedStyleSheets = [...document.adoptedStyleSheets, bausteineStyles];
+const dokumentStyles = new CSSStyleSheet();
+dokumentStyles.replaceSync(bausteineCss + vergleichCss);
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, dokumentStyles];
 
 // `isolated` legt den Editor in ein Shadow-DOM. Nur dort bindet CodeMirror seine Stile als
 // Stylesheet-Objekt statt als <style> ein. <style> sperrt die CSP von Classroom.
