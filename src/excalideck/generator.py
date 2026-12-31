@@ -33,6 +33,7 @@ from excalideck.outline import (
     ModelBlock,
     Slide,
     TextBlock,
+    SolutionMark,
     parse_outline,
 )
 from material_core import template_roots
@@ -525,8 +526,19 @@ def _layout_blocks(scene, blocks, x: float, y: float, width: float, outline: Dec
     """
     right = x
     index = 0
+    step, step_start = 0, 0
     while index < len(blocks):
         block = blocks[index]
+        if isinstance(block, SolutionMark):
+            if block.step:
+                step, step_start = block.step, len(children)
+            else:
+                # Alles seit der Anfangsmarke erscheint erst mit diesem Schritt.
+                for element in children[step_start:]:
+                    element.solution_step = step
+                step = 0
+            index += 1
+            continue
         if isinstance(block, (ModelBlock, ImageBlock)):
             # Aufeinanderfolgende Bilder liegen nebeneinander: Jedes bekommt
             # einen fairen Anteil der Spaltenbreite, damit etwa zwei
@@ -586,7 +598,7 @@ def _layout_blocks(scene, blocks, x: float, y: float, width: float, outline: Dec
             text = _text_element(
                 scene, "\n".join(block.lines), block.fontsize,
                 outline.heading_font if block.kind in HEADING_KINDS else outline.text_font,
-                MARKER_RED if block.kind == "rot" else content_color,
+                MARKER_RED if step or block.kind == "rot" else content_color,
                 width=width - block.fontsize * 0.2 if design and design.get("writing_grid") else None,
             )
             text.position(x, y)
@@ -729,7 +741,9 @@ def _frame_slide(scene, slide: Slide, x_offset: float, children: list) -> None:
     frame.elements(*children)
 
 
-def _build_slide(scene, slide: Slide, x_offset: float, base_dir: Path, outline: DeckOutline, number: int = 1) -> tuple[float, float]:
+def _build_slide(scene, slide: Slide, x_offset: float, base_dir: Path, outline: DeckOutline, number: int = 1,
+                 steps: dict | None = None) -> tuple[float, float]:
+    steps = {} if steps is None else steps
     y = SLIDE_MARGIN
     right = 0.0
     design = outline.design if outline.design is not None else design_by_id(outline.design_id)
@@ -767,10 +781,13 @@ def _build_slide(scene, slide: Slide, x_offset: float, base_dir: Path, outline: 
     )
     right = max(right, right_edge - x_offset)
     _frame_slide(scene, slide, x_offset, children)
+    steps.update({element._id: element.solution_step for element in children if hasattr(element, "solution_step")})
     return bottom, right
 
 
-def _build_scene(outline: DeckOutline, scene, base_dir: Path):
+def _build_scene(outline: DeckOutline, scene, base_dir: Path) -> dict:
+    """Folien aufbauen; liefert Element-ID -> Aufdeckschritt."""
+    steps: dict = {}
     x_offset = 0.0
     design = outline.design if outline.design is not None else design_by_id(outline.design_id)
     writing = design and design.get("writing_grid")
@@ -785,7 +802,7 @@ def _build_scene(outline: DeckOutline, scene, base_dir: Path):
         # Rueckgabewerte sind die Unterkante des letzten Blocks (inkl.
         # BLOCK_GAP) und der rechteste Rand; Content darunter/dahinter
         # wuerde aus der festen Foliengroesse herausragen.
-        bottom, right = _build_slide(scene, slide, x_offset, base_dir, outline, number)
+        bottom, right = _build_slide(scene, slide, x_offset, base_dir, outline, number, steps)
         content_bottom = 804 if outline.design_id else SLIDE_HEIGHT
         if bottom - BLOCK_GAP > content_bottom:
             warnings.warn(
@@ -800,6 +817,7 @@ def _build_scene(outline: DeckOutline, scene, base_dir: Path):
                 stacklevel=3,
             )
         x_offset += SLIDE_PITCH
+    return steps
 
 
 def _slide_key(title: str) -> str:
@@ -817,6 +835,19 @@ def _slide_keys(slides) -> list[str]:
         counts[base] = counts.get(base, 0) + 1
         keys.append(base if counts[base] == 1 else f'{base}#{counts[base]}')
     return keys
+
+
+def _mark_solution_steps(output: Path, steps: dict) -> None:
+    """Aufdeckschritte als `customData.solutionStep` an die Elemente schreiben."""
+    if not steps:
+        return
+    data = json.loads(output.read_text(encoding='utf-8'))
+    for element in data.get('elements', []):
+        if element.get('id') in steps:
+            custom = element.get('customData')
+            element['customData'] = {**(custom if isinstance(custom, dict) else {}),
+                                     'solutionStep': steps[element['id']]}
+    output.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
 
 
 def _mark_slide_keys(output: Path, keys: list[str]) -> None:
@@ -859,8 +890,9 @@ def generate_deck(
     if not outline.slides:
         raise ValueError(f"Outline ohne Folien: {outline_path}")
     scene = _import_scene_builder()()
-    _build_scene(outline, scene, outline_path.parent)
+    steps = _build_scene(outline, scene, outline_path.parent)
     output.parent.mkdir(parents=True, exist_ok=True)
     scene.save(str(output))
+    _mark_solution_steps(output, steps)
     _mark_slide_keys(output, _slide_keys(outline.slides))
     return output

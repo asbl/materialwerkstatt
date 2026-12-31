@@ -372,6 +372,8 @@
 /* Marker und Radierer sollen nicht verwechselt werden: sichtbarer Text plus
    Farbspur (Marker) bzw. weggewischte Linie (Radierer) im Icon. */
 .deck-tool-label { font-size: 12px; }
+/* Feste Breite, damit beim Wechsel zu „verdecken“ nichts verrutscht. */
+.deck-toolbar .deck-reveal { min-width: 132px; font-weight: 600; }
 
 .deck-marker-swatch {
   width: 10px;

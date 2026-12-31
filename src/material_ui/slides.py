@@ -12,7 +12,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 
 from excalideck.generator import generate_deck
 from excalideck.processes import process_scope
-from excalideck.outline import ImageBlock, ModelBlock, parse_outline
+from excalideck.outline import ImageBlock, ModelBlock, SolutionMark, parse_outline
 from material_core.designs import template_slide_design, resolved_slide_design
 from material_core.render_inputs import render_content
 from material_core.builds import OUTPUT_ARTIFACT_DIR, OUTPUT_ROOT
@@ -241,7 +241,10 @@ class SlidesService:
 
         def visit(blocks):
             for block in blocks:
-                if isinstance(block, ImageBlock):
+                if isinstance(block, SolutionMark):
+                    # Decks von vor den Aufdeckschritten gelten als veraltet.
+                    digest.update(b"solution-steps-v1")
+                elif isinstance(block, ImageBlock):
                     dependencies.add((source.parent / block.path).resolve())
                 elif isinstance(block, ModelBlock):
                     from excalideck.generator import MODEL_FILTER

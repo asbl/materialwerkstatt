@@ -45,6 +45,13 @@ def run_lesson_checks(browser, url, directory, check):
     check("Präsentation blendet Nachbarfolie aus", p.evaluate("window.__excalidrawNative.getSceneElements().find(e=>e.id==='frame-2').opacity") == 0)
     check("Kanonische Nachbarfolie bleibt vollständig erhalten", p.evaluate("window.__excalidraw.getSceneElements().find(e=>e.id==='frame-2').opacity") == 100)
     check("Lösung ist zunächst verdeckt", p.evaluate("window.__excalidrawNative.getSceneElements().find(e=>e.id==='solution').opacity") == 0)
+    deckkraft = "window.__excalidrawNative.getSceneElements().find(e=>e.id==='solution').opacity"
+    p.get_by_role("button",name="Lösung zeigen",exact=True).click()
+    p.wait_for_timeout(100)
+    check("Leistenknopf deckt die Lösung auf", p.evaluate(deckkraft) == 100)
+    p.get_by_role("button",name="Lösung verdecken",exact=True).click()
+    p.wait_for_timeout(100)
+    check("Leistenknopf verdeckt die Lösung wieder", p.evaluate(deckkraft) == 0)
     p.get_by_role("button",name="Lösungsschritte",exact=True).click()
     p.get_by_role("button",name="Nächsten Lösungsschritt zeigen",exact=True).click()
     p.wait_for_timeout(100)

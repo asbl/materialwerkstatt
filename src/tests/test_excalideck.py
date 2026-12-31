@@ -1079,3 +1079,31 @@ def test_answer_area_is_a_rectangle_and_roundtrips_to_markdown(tmp_path):
     areas = [e for e in deck["elements"] if e["type"] == "rectangle"]
     assert len(areas) == 1
     assert areas[0]["height"] == 220
+
+
+def test_solution_blocks_become_reveal_steps(tmp_path: Path) -> None:
+    source = tmp_path / "loesungen.md"
+    source.write_text(
+        "## A\n\nAufgabe\n\n[Lösung: 1]\nErste\n[/Lösung]\n\n"
+        "[Lösung: 2]\n[Infobox: Weg]\nZweite\n[/Infobox]\n[/Lösung]\n\n"
+        "## B\n\n[Erwartungshorizont]\nDritte\n[/Erwartungshorizont]\n",
+        encoding="utf-8",
+    )
+    elements = json.loads(generate_deck(source).read_text(encoding="utf-8"))["elements"]
+    steps = {e["text"]: e.get("customData", {}).get("solutionStep") for e in elements if e["type"] == "text"}
+    assert steps == {"A": None, "Aufgabe": None, "Erste": 1, "Weg": 2, "Zweite": 2, "B": None, "Dritte": 1}
+    printable = render_printable_qmd(parse_outline(source), base_dir=tmp_path)
+    assert "[Lösung: 1]" in printable and "[/Erwartungshorizont]" in printable
+
+
+@pytest.mark.parametrize("text", [
+    "## A\n[Lösung]\nx\n",
+    "## A\n[Lösung]\n## B\n[/Lösung]\n",
+    "## A\n[/Lösung]\n",
+    "## A\n[Infobox]\n[Lösung]\n[/Infobox]\n[/Lösung]\n",
+])
+def test_unbalanced_solution_blocks_are_rejected(tmp_path: Path, text: str) -> None:
+    source = tmp_path / "offen.md"
+    source.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="Lösung"):
+        parse_outline(source)
