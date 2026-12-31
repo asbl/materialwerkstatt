@@ -105,9 +105,11 @@ export function renderDiff(container, oldText, newText) {
   head.className = "diff-head";
   const added = entries.filter((entry) => entry.type === "add").length;
   const removed = entries.filter((entry) => entry.type === "del").length;
+  // Womit verglichen wird, kann die Anwendung benennen.
+  const { gegenueber = "der gespeicherten Datei", gleich = "Keine Unterschiede zur gespeicherten Datei." } = container.dataset;
   head.textContent = changed
-    ? `Vergleich · ${added} hinzugefügte, ${removed} entfernte Zeilen gegenüber der gespeicherten Datei`
-    : "Keine Unterschiede zur gespeicherten Datei.";
+    ? `Vergleich · ${added} hinzugefügte, ${removed} entfernte Zeilen gegenüber ${gegenueber}`
+    : gleich;
   container.append(head);
   const body = document.createElement("div");
   body.className = "diff-body";
