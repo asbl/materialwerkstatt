@@ -210,7 +210,7 @@ def test_diff_lines_marks_additions_deletions_and_keeps_context():
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js ist nicht installiert")
-    module = (Path(__file__).resolve().parents[1] / "material_ui/static/diff.js").as_uri()
+    module = (Path(__file__).resolve().parents[1] / "editor-app/src/vergleich.js").as_uri()
     script = '''
 import assert from "node:assert/strict";
 import { diffLines } from MODULE;

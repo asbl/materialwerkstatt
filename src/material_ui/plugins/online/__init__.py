@@ -514,6 +514,10 @@ def register(ctx) -> None:
             stage = Path(folder) / target.name
             try:
                 warnings = set()
+                erlaubt = delivery.accepts_teacher_decks(target.name)
+                if publication.add_teacher_decks(root, manifest, erlaubt) and not erlaubt:
+                    warnings.add("Decks zum Aufdecken der Lösungen fehlen: Dafür braucht es die direkte "
+                                 "Übertragung an einen aktuellen Classroom-Server (OM_PUBLISH_URL).")
                 copied = publication.stage_materials(root, stage, manifest, data.apps, warnings=warnings)
             except ValueError as error:
                 raise InvalidInput(str(error)) from error

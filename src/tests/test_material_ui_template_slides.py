@@ -614,3 +614,21 @@ def test_presentation_without_registered_design_opens_standard_deck(material_roo
     assert service.is_current(source)
     assert source.read_text() == text
     assert template_slide_design("---\ntemplate: exam-template.typst\n---\n", source) == (False, None)
+
+
+def test_annotations_move_with_their_slide_and_extra_slides_survive():
+    from material_ui.slides import frame_mapping, mapped_annotations
+
+    def scene(ident, x):
+        return {'elements': [{'id': ident, 'type': 'frame', 'x': x, 'y': 0, 'width': 1600, 'height': 900,
+                              'customData': {'slideKey': 'aufgabe'}}]}
+
+    stroke = {'id': 's', 'type': 'freedraw', 'x': 300, 'y': 400, 'frameId': 'alt',
+              'customData': {'annotationSlide': 'alt'}}
+    extra = {'id': 'extra', 'type': 'frame', 'x': 0, 'y': 1200, 'customData': {'insertAfter': 'alt'}}
+    on_extra = {'id': 't', 'type': 'freedraw', 'x': 100, 'y': 1300, 'frameId': 'extra',
+                'customData': {'annotationSlide': 'extra'}}
+    mapped = mapped_annotations([stroke, on_extra, extra], frame_mapping(scene('alt', 0), scene('neu', 1680)))
+    assert (mapped[0]['x'], mapped[0]['y'], mapped[0]['frameId']) == (1980, 400, 'neu')
+    assert mapped[1] == on_extra
+    assert (mapped[2]['customData']['insertAfter'], mapped[2]['y']) == ('neu', 1200)

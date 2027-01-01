@@ -64,6 +64,22 @@ def target_for(klasse):
     return "", "", ""
 
 
+def accepts_teacher_decks(klasse):
+    """Nimmt der Classroom-Server Lösungsdecks für Lehrkräfte an? Ohne Antwort: nein.
+
+    Ältere Server lehnten sonst das ganze Paket ab; ein statischer Webroot (rsync) kann sie nicht schützen."""
+    url = os.environ.get("OM_PUBLISH_URL", "").rstrip("/")
+    key = os.environ.get("OM_PUBLISH_KEY", "")
+    if not (url.startswith("https://") and key):
+        return False
+    try:
+        response = httpx.get(f"{url}/api/publish", params={"klasse": klasse},
+                             headers={"Authorization": f"Bearer {key}", "Cache-Control": "no-cache"}, timeout=20)
+    except httpx.HTTPError:
+        return False
+    return "teacher-decks" in response.headers.get("X-Material-Features", "")
+
+
 def published_manifest(target, klasse):
     transport, address, key = target
     try:

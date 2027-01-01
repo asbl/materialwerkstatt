@@ -17,7 +17,7 @@ import { startRevisionPoll } from "./revision-poll";
 import { useToolProfiles, profileKey, profileState } from "./tool-profiles";
 import FeatureBoundary from "./FeatureBoundary";
 import SlideOverview from "./SlideOverview";
-import { BackgroundPanel, SolutionPanel, ExportPanel } from "./LessonPanels";
+import { BackgroundPanel, SolutionPanel, ExportPanel, solutionSteps } from "./LessonPanels";
 import WorksheetImport from "./WorksheetImport";
 const MathTools = lazy(() => import("./MathTools"));
 
@@ -1238,6 +1238,13 @@ export default function App() {
 
   const currentFrame = slides[index];
   const revealed = revealedSteps[currentFrame?.id] ?? 0;
+  // Direktknopf der Leiste: erscheint nur bei Decks mit Lösungen und bleibt dann
+  // auf jeder Folie an derselben Stelle.
+  const sceneElements = apiRef.current?.getSceneElements() ?? [];
+  const deckHasSolutions = sceneElements.some((el) => solutionStep(el));
+  const slideSteps = currentFrame && deckHasSolutions ? solutionSteps(sceneElements, currentFrame) : [];
+  const nextStep = slideSteps.find((step) => step > revealed);
+  const revealNext = () => setRevealedSteps((old) => ({ ...old, [currentFrame.id]: nextStep ?? 0 }));
   useEffect(() => {
     projectionRef.current.configure({ presenting, isolate: isolateSlide, frame: currentFrame, revealed, revealedByFrame: revealedSteps });
     projectionRef.current.refresh(CaptureUpdateAction.NEVER);
@@ -1749,6 +1756,12 @@ export default function App() {
                 &rarr;
               </button>
             </div>
+            {deckHasSolutions && (
+              <button className="deck-reveal" onClick={revealNext} disabled={!slideSteps.length}
+                title={slideSteps.length ? `${slideSteps.filter((step) => step <= revealed).length} von ${slideSteps.length} Lösungsschritten sichtbar` : "Keine Lösung auf dieser Folie"}>
+                {slideSteps.length && nextStep === undefined ? "Lösung verdecken" : "Lösung zeigen"}
+              </button>
+            )}
             <span className="deck-toolbar-sep" />
             <div className="deck-toolbar-group">
               <button

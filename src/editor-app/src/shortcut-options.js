@@ -109,7 +109,7 @@ export function shortcutFields(item) {
   const fields = [...item.code.matchAll(/\{\{(.*?)\}\}/g)].map((match, index) => {
     const parameter = item.code.slice(0, match.index).match(/\b(\w+)=\s*$/)?.[1];
     const [label, help = ""] = PARAMETERS[parameter] || [];
-    const name = CODE_SHORTCUTS.has(item.id) ? "Python-Code" : LABELS[item.id]?.[index] || label || match[1];
+    const name = CODE_SHORTCUTS.has(item.id) ? "Python-Code" : LABELS[item.id]?.[index] || label || (parameter ? parameter[0].toUpperCase() + parameter.slice(1) : match[1]);
     return {
       key: parameter || name,
       tagValue: Boolean(parameter),

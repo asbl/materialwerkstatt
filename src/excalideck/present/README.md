@@ -255,8 +255,11 @@ Geometriehilfen, Formeleinfügung und Speichern/Wiederöffnen der neuen Objekte.
 3. **Lösungsschritte:** Im Menü mit dem Auge eine Auswahl einem nummerierten
    Schritt zuordnen. Für vorbereitete Originalinhalte ggf. den Hintergrundschutz
    ausschalten. Gebundene Beschriftungen und Gruppen werden mit markiert.
-   In der Präsentation beginnen Lösungen verdeckt; „Nächsten Lösungsschritt
-   zeigen“ deckt sie in aufsteigender Reihenfolge auf. Sichtbarkeit wird je
+   Beim Erzeugen aus einer QMD werden `[Lösung]`- und
+   `[Erwartungshorizont]`-Blöcke selbst zu Schritten.
+   In der Präsentation beginnen Lösungen verdeckt; „Lösung zeigen“ in der Leiste
+   (oder „Nächsten Lösungsschritt zeigen“ im Aufklapper) deckt sie in
+   aufsteigender Reihenfolge auf, danach verdeckt „Lösung verdecken“ sie wieder. Sichtbarkeit wird je
    Folie geführt. „Alle Lösungen verdecken“ startet die betreffende Folie neu.
    Im Bearbeitungsmodus bleiben alle Inhalte sichtbar. Die Markierung wird
    mitgespeichert; das vorübergehende Verdecken verändert keine Originalfarben

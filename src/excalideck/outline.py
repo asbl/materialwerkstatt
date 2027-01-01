@@ -46,6 +46,9 @@ from pathlib import Path
 
 import yaml
 from material_core.designs import design_by_id
+# Dieselbe Erkennung, mit der die Schülerfassung Lösungen entfernt.
+from material_core.public_solutions import _CLOSE as _SOLUTION_CLOSE_PATTERN
+from material_core.public_solutions import _OPEN as _SOLUTION_OPEN_PATTERN
 
 _IMAGE_PATTERN = re.compile(r"^!\[[^\]]*\]\(([^)]+)\)\s*(?:\{([^\n{}]*)\})?\s*$")
 # Kuerzel, die der Projektfilter (exam.lua) in eine Bild-SVG umsetzt; die
@@ -56,6 +59,8 @@ _ROT_PATTERN = re.compile(r"^\[Rot\s+([^\n]*)\]\s*$")
 # greift der Kasten-Default-Titel.
 _BOX_OPEN_PATTERN = re.compile(r"^\[(Infobox|Warnbox|Tippbox)(?::\s*(.*?))?\]$")
 _BOX_CLOSE_PATTERN = re.compile(r"^\[/(Infobox|Warnbox|Tippbox)\]$")
+_SOLUTION_UNCLOSED = "Nicht abgeschlossene Lösung: Abschluss [/Lösung] fehlt."
+_SOLUTION_SCOPE = "Lösung muss im selben Kasten bzw. in derselben Spalte beginnen und enden."
 BOX_KINDS = {"Infobox": "infobox", "Warnbox": "warnbox", "Tippbox": "tippbox"}
 BOX_DEFAULT_TITLES = {"infobox": "Info", "warnbox": "Warnung", "tippbox": "Tipp"}
 _BULLET_PATTERN = re.compile(r"^[-*]\s+(.*)$")
@@ -168,7 +173,19 @@ class ColumnsBlock:
     columns: tuple[ColumnBlock, ...]
 
 
-Block = SpacerBlock | TextBlock | ImageBlock | ModelBlock | AnswerBlock | BoxBlock | ColumnsBlock
+@dataclass(frozen=True)
+class SolutionMark:
+    """Anfang oder Ende eines `[Lösung]`- bzw. `[Erwartungshorizont]`-Blocks.
+
+    `step` zaehlt je Folie ab 1; das Ende traegt 0. Alles dazwischen deckt die
+    Present-App erst mit diesem Schritt auf. `marker` bleibt fuer die
+    druckbare QMD erhalten."""
+
+    marker: str
+    step: int
+
+
+Block = SpacerBlock | TextBlock | ImageBlock | ModelBlock | AnswerBlock | BoxBlock | ColumnsBlock | SolutionMark
 
 
 @dataclass(frozen=True)
@@ -235,6 +252,14 @@ class _Parser:
         self._columns: list[ColumnBlock] | None = None
         self._column_width: float | None = None
         self._column_blocks: list[Block] | None = None
+        # Offene Loesung: Ebene, in der sie begann ("folie", "kasten", "spalte").
+        self._solution_scope: str | None = None
+        self._solution_steps = 0
+
+    def _scope(self) -> str:
+        if self._box_kind:
+            return "kasten"
+        return "spalte" if self._column_blocks is not None else "folie"
 
     def _sink(self) -> list[Block]:
         """Aktuelle Blockliste: innerhalb eines Kastens die Kasten-Inhalte,
@@ -275,6 +300,8 @@ class _Parser:
                     raise ValueError(f"Nicht abgeschlossener Kasten: Abschluss [/{self._box_kind.capitalize()}] fehlt.")
                 if self._column_blocks is not None or self._columns is not None:
                     raise ValueError("Nicht abgeschlossene Spalten: Abschluss ::: fehlt vor der neuen Folie.")
+                if self._solution_scope:
+                    raise ValueError(_SOLUTION_UNCLOSED)
                 self._flush()
                 self._finish_slide()
                 self._current_title, self._current_id = _split_slide_id(stripped[3:].strip())
@@ -283,6 +310,8 @@ class _Parser:
                     raise ValueError(f"Nicht abgeschlossener Kasten: Abschluss [/{self._box_kind.capitalize()}] fehlt.")
                 if self._column_blocks is not None or self._columns is not None:
                     raise ValueError("Nicht abgeschlossene Spalten: Abschluss ::: fehlt vor der neuen Folie.")
+                if self._solution_scope:
+                    raise ValueError(_SOLUTION_UNCLOSED)
                 self._flush()
                 self._finish_slide()
                 heading, self._current_id = _split_slide_id(stripped[2:].strip())
@@ -303,6 +332,8 @@ class _Parser:
                             else f"[/{box_close.group(1)}] schliesst [{self._box_kind.capitalize()}] nicht."
                         )
                     self._flush()
+                    if self._solution_scope == "kasten":
+                        raise ValueError(_SOLUTION_SCOPE)
                     target = self._column_blocks if self._column_blocks is not None else self._blocks
                     target.append(BoxBlock(kind, self._box_title or BOX_DEFAULT_TITLES[kind], tuple(self._box_blocks)))
                     self._box_kind = None
@@ -316,6 +347,23 @@ class _Parser:
                     self._flush()
                     self._box_kind = BOX_KINDS[box_open.group(1)]
                     self._box_title = (box_open.group(2) or "").strip() or None
+                    continue
+                if _SOLUTION_OPEN_PATTERN.match(stripped):
+                    if self._solution_scope:
+                        raise ValueError("Lösungen in Lösungen werden nicht unterstützt.")
+                    self._flush()
+                    self._solution_steps += 1
+                    self._solution_scope = self._scope()
+                    self._sink().append(SolutionMark(stripped, self._solution_steps))
+                    continue
+                if _SOLUTION_CLOSE_PATTERN.match(stripped):
+                    if not self._solution_scope:
+                        raise ValueError("[/Lösung] ohne passenden Anfang")
+                    self._flush()
+                    if self._solution_scope != self._scope():
+                        raise ValueError(_SOLUTION_SCOPE)
+                    self._solution_scope = None
+                    self._sink().append(SolutionMark(stripped, 0))
                     continue
                 answer = re.fullmatch(r"\[Antwortkasten(?::\s*([0-9]+(?:[.,][0-9]+)?)\s*(cm|mm|pt))?\]", stripped)
                 if not answer and stripped.startswith("[Antwortkasten"):
@@ -374,6 +422,8 @@ class _Parser:
             raise ValueError(f"Nicht abgeschlossener Kasten: Abschluss [/{self._box_kind.capitalize()}] fehlt.")
         if self._column_blocks is not None or self._columns is not None:
             raise ValueError("Nicht abgeschlossene Spalten: Abschluss ::: fehlt.")
+        if self._solution_scope:
+            raise ValueError(_SOLUTION_UNCLOSED)
         self._flush()
         self._finish_slide()
         return self._deck_title, tuple(self._slides)
@@ -412,6 +462,8 @@ class _Parser:
             self._flush()
 
     def _close_div(self) -> None:
+        if self._column_blocks is not None and self._solution_scope == "spalte":
+            raise ValueError(_SOLUTION_SCOPE)
         if self._column_blocks is not None:
             self._flush()
             self._columns.append(ColumnBlock(tuple(self._column_blocks), self._column_width))
@@ -451,6 +503,7 @@ class _Parser:
         self._blocks = []
         self._current_title = None
         self._current_id = None
+        self._solution_steps = 0
 
 
 def parse_outline(path: Path, *, public: bool = False) -> DeckOutline:

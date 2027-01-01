@@ -18,9 +18,12 @@ export function BackgroundPanel({ apply, insert }) {
     <button disabled={!valid} onClick={() => insert({ kind, spacing, axisStep })}>Neue Folie mit Vorlage</button>
   </>;
 }
+export const solutionSteps = (elements, frame) =>
+  [...new Set(elements.filter((el) => belongsToSlide(el, frame)).map(solutionStep).filter(Boolean))].sort((a, b) => a - b);
+
 export function SolutionPanel({ api, frame, revealed, change, assign, revision }) {
   const elements = api.getSceneElements().filter((el) => belongsToSlide(el, frame));
-  const steps = [...new Set(elements.map(solutionStep).filter(Boolean))].sort((a, b) => a - b);
+  const steps = solutionSteps(elements, frame);
   const selection = api.getAppState().selectedElementIds;
   const count = elements.filter((el) => selection[el.id] && el.type !== "frame" && !el.customData?.slideBackground).length;
   const [step, setStep] = useState(1);

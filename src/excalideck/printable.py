@@ -27,6 +27,7 @@ from excalideck.outline import (
     ImageBlock,
     ModelBlock,
     Slide,
+    SolutionMark,
     TextBlock,
     parse_outline,
 )
@@ -70,7 +71,7 @@ def _needs_project_filter(outline: DeckOutline) -> bool:
     """Modell-Kuerzel und Box-Marker erst der Projektfilter (exam.lua) setzt;
     eigenstaendige Builds brauchen deshalb die explizite Filterangabe."""
     return any(
-        isinstance(block, (ModelBlock, SpacerBlock, AnswerBlock, BoxBlock, ColumnsBlock))
+        isinstance(block, (ModelBlock, SpacerBlock, AnswerBlock, BoxBlock, ColumnsBlock, SolutionMark))
         for slide in outline.slides
         for block in slide.blocks
     )
@@ -106,6 +107,9 @@ def _render_block(block: Block, lines: list[str]) -> None:
         return
     if isinstance(block, AnswerBlock):
         lines.extend([f"[Antwortkasten: {block.height_mm:g}mm]", ""])
+        return
+    if isinstance(block, SolutionMark):
+        lines.extend([block.marker, ""])
         return
     if isinstance(block, ModelBlock):
         # Kuerzel bleibt Text: Der Projektfilter zeichnet das Modell beim
