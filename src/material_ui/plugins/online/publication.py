@@ -515,6 +515,8 @@ def stage_materials(root, target, manifest, apps=None, *, warnings=None):
                     item["thumb"] = bild.relative_to(target).as_posix()
                     if item["thumb"] not in copied:
                         copied.append(item["thumb"])
+        if item.get("pdf") is None:
+            item.pop("pdf", None)
         if "deck" in checksums:
             if viewer_hash is None:
                 viewer = {k: v for k, v in hashes.items() if k.startswith("viewer/")}
@@ -550,6 +552,41 @@ def stage_materials(root, target, manifest, apps=None, *, warnings=None):
 def file_hash(path):
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def add_teacher_decks(root, manifest, erzeugen=True):
+    """Zu jedem erzeugten Foliensatz mit Lösungen ein Deck mit Aufdeckschritten, nur für Lehrkräfte.
+
+    Classroom liefert Dateien eines Eintrags mit `visibility: teacher` nur an Lehrkräfte aus.
+    Das Schülerdeck bleibt bereinigt. Verknüpfte Handdecks (`deck:`) sind nicht betroffen.
+    Liefert die Zahl der betroffenen Foliensätze, auch mit erzeugen=False."""
+    from excalideck.generator import generate_deck
+    from material_renderer.public_solutions import has_solutions
+
+    root = Path(root).resolve()
+    betroffen = 0
+    for day in manifest["stunden"]:
+        material = []
+        for item in day["material"]:
+            material.append(item)
+            if item.get("html_art") != "excalideck" or not str(item.get("url") or "").startswith("build/excalideck/"):
+                continue
+            source = root / day.get("einheit", "") / item["name"]
+            if not source.is_file() or not has_solutions(source.read_text(encoding="utf-8")):
+                continue
+            betroffen += 1
+            if not erzeugen:
+                continue
+            name = Path(item["name"])
+            name = name.with_name(f"{name.stem}-mit-loesungen{name.suffix}")
+            dest = (root / "build/excalideck-lehrkraft" / source.relative_to(root)).with_name(name.stem + ".excalidraw")
+            deck = generate_deck(source, output_path=dest, force=True)
+            teacher = {key: value for key, value in item.items() if key not in ("quelle", "diagnose")}
+            teacher.update(name=name.as_posix(), titel=f"{item.get('titel') or name.stem} (mit Lösungen)",
+                           pdf=None, visibility="teacher", url=deck.relative_to(root).as_posix())
+            material.append(teacher)
+        day["material"] = material
+    return betroffen
 
 
 def manifest_changes(previous, current):

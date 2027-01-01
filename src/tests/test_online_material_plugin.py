@@ -1560,6 +1560,8 @@ def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypa
     monkeypatch.setattr(BuildService, "build_document", fake_build_document)
     monkeypatch.setattr(BuildService, "pdf_is_current", lambda self, source, text=None: True)
     monkeypatch.setattr(deck_routes, "PRESENT_DIST", dist)
+    from material_ui.plugins.online import delivery
+    monkeypatch.setattr(delivery, "accepts_teacher_decks", lambda klasse: True)
 
     app = create_app(config=AppConfig(tmp_path))
     app.testing = True
@@ -1584,9 +1586,16 @@ def test_build_route_publiziert_excalideck_als_present_bundle(tmp_path, monkeypa
         # Schülerdeck aus bereinigter Quelle; eine Druckfassung mit Lösungen bleibt zurück.
         assert "GEHEIM" not in (target / eintrag["deck"]).read_text(encoding="utf-8")
         if loesung:
-            assert not eintrag.get("pdf") and not list((target / "material").rglob("*.pdf"))
+            assert "pdf" not in eintrag and not list((target / "material").rglob("*.pdf"))
+            # Zusätzlich ein Deck mit Aufdeckschritten, ausschließlich für Lehrkräfte.
+            lehrkraft = manifest["stunden"][0]["material"][1]
+            assert lehrkraft["visibility"] == "teacher" and lehrkraft["titel"].endswith("(mit Lösungen)")
+            assert lehrkraft["deck"] != eintrag["deck"] and "quelle" not in lehrkraft
+            deck = (target / lehrkraft["deck"]).read_text(encoding="utf-8")
+            assert "GEHEIM" in deck and "solutionStep" in deck
         else:
             assert eintrag["pdf"].startswith("material/") and (target / eintrag["pdf"]).is_file()
+            assert len(manifest["stunden"][0]["material"]) == 1
         # Ein zweiter Lauf baut nichts neu.
         erneut = client.get("/api/plugins/online-material/preview?klasse=05").get_json()
         assert not erneut["pdf_probleme"], erneut["pdf_probleme"]
