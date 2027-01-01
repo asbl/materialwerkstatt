@@ -101,7 +101,19 @@ def _by_frame_key(frames) -> dict:
     return {key: frame for key, frame in keyed if counts[key] == 1}
 
 
-def frame_mapping(old_scene, new_scene) -> dict:
+class FrameMapping(dict):
+    """Alte auf neue Frame-IDs; `offsets` nennt je alter ID die Verschiebung der Folie."""
+
+    def __init__(self, ids, old_frames, new_frames):
+        super().__init__(ids)
+        old = {frame['id']: frame for frame in old_frames}
+        new = {frame['id']: frame for frame in new_frames}
+        self.offsets = {a: ((new[b].get('x') or 0) - (old[a].get('x') or 0),
+                            (new[b].get('y') or 0) - (old[a].get('y') or 0))
+                        for a, b in ids.items()}
+
+
+def frame_mapping(old_scene, new_scene) -> FrameMapping:
     """Frame-IDs der alten auf die neue Deck-Fassung abbilden.
 
     Der Folienbau vergibt bei jedem Durchlauf neue Element-IDs; Anmerkungen
@@ -133,42 +145,55 @@ def frame_mapping(old_scene, new_scene) -> dict:
         old = old_by_rect.get(rect_key(frame))
         if old is not None and old.get('name') == frame.get('name'):
             mapping[old['id']] = frame['id']
-    return mapping
+    return FrameMapping(mapping, old_frames, new_frames)
 
 
-def remap_annotation(element, mapping):
-    """Eine Anmerkung auf neue Frame-IDs umschreiben; None, wenn unbildbar.
+def own_frames(elements) -> set:
+    """Zusatzfolien aus der Present-App: Ihre Frames liegen bei den Anmerkungen, nicht im Deck."""
+    return {element['id'] for element in elements if isinstance(element, dict)
+            and element.get('type') == 'frame' and isinstance(element.get('id'), str)}
 
-    Kehrt das Element unveraendert zurueck, wenn alle Bezuege schon zur
-    neuen Fassung passen; None bedeutet, dass die Ziel-Folie im neuen
-    Deck fehlt.
+
+def remap_annotation(element, mapping, own=frozenset()):
+    """Eine Anmerkung auf die neue Deck-Fassung umschreiben; None, wenn unbildbar.
+
+    Koordinaten sind absolut: Rückt die Folie, rückt die Anmerkung mit. Bezüge auf
+    Zusatzfolien (`own`) bleiben, wie sie sind. Kehrt das Element unverändert
+    zurück, wenn schon alles passt; None bedeutet, dass die Ziel-Folie fehlt.
     """
     if not isinstance(element, dict):
         return element
-    targets = annotation_targets(element)
-    if not targets <= set(mapping):
+    if not annotation_targets(element) - own <= set(mapping):
         return None
+    updated = dict(element)
     frame_id = element.get('frameId')
-    custom = element.get('customData')
-    slide = custom.get('annotationSlide') if isinstance(custom, dict) else None
-    if (not isinstance(frame_id, str) or mapping.get(frame_id) == frame_id) \
-            and (not isinstance(slide, str) or mapping.get(slide) == slide):
-        return element
-    updated = {**element}
     if isinstance(frame_id, str):
-        updated['frameId'] = mapping[frame_id]
-    if isinstance(custom, dict) and isinstance(slide, str):
-        updated['customData'] = {**custom, 'annotationSlide': mapping[slide]}
-    return updated
+        updated['frameId'] = mapping.get(frame_id, frame_id)
+    custom = element.get('customData')
+    slide = None
+    if isinstance(custom, dict):
+        slide = custom.get('annotationSlide')
+        changed = {key: mapping[custom[key]] for key in ('annotationSlide', 'insertAfter')
+                   if isinstance(custom.get(key), str) and custom[key] in mapping}
+        if changed:
+            updated['customData'] = {**custom, **changed}
+    anchor = slide if isinstance(slide, str) else frame_id
+    if isinstance(anchor, str) and anchor not in own:
+        dx, dy = getattr(mapping, 'offsets', {}).get(anchor, (0, 0))
+        for key, delta in (('x', dx), ('y', dy)):
+            if delta and isinstance(element.get(key), (int, float)):
+                updated[key] = element[key] + delta
+    return element if updated == element else updated
 
 
 def mapped_annotations(elements, mapping):
     """Alle Anmerkungen umschreiben; None, wenn eine nicht abgebildet werden kann."""
     if not isinstance(elements, list):
         return None
+    own = own_frames(elements)
     result = []
     for element in elements:
-        mapped = remap_annotation(element, mapping)
+        mapped = remap_annotation(element, mapping, own)
         if mapped is None:
             return None
         result.append(mapped)
@@ -396,7 +421,8 @@ class SlidesService:
                 sidecar.unlink(missing_ok=True)
                 return ('Gespeicherte Anmerkungen waren unlesbar und wurden verworfen. '
                         'Die Fassung davor liegt in der Sicherung des Decks.')
-            kept = [remap_annotation(element, mapping) for element in elements]
+            own = own_frames(elements)
+            kept = [remap_annotation(element, mapping, own) for element in elements]
             rebuilt = []
             dropped = 0
             for original, mapped in zip(elements, kept):
